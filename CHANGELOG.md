@@ -8,6 +8,20 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+## [1.1.1]
+
+### Behoben
+- **Sicherheitsupdates für die falsche Debian-Version.** Die CI holte die Updates des Betriebssystems aus Debian 12
+  (bookworm), das Image ist aber Debian 13 (trixie): Das Paket enthielt Rückschritte und Pakete, die es auf dem Pi gar
+  nicht gibt, das Einspielen scheiterte. Die Debian-Version kommt jetzt aus der Paketliste des Images; ist ein Paket
+  älter als im Image, bricht der Bau ab. Zudem plante apt fast jedes Paket auf die gleiche Version «neu» – ins Paket
+  kommen jetzt nur echt neuere Versionen und was sie neu brauchen (geprüft gegen die echten Quellen: 13 Pakete statt
+  über 800). Der Pi spielt ein Paket für eine andere Debian-Version nicht ein, «Mit Internet holen» nimmt die Quellen
+  der eigenen Version, und die Verwaltung zeigt bei «Fehler» den Grund. Die CI rechnet für jedes Image einzeln
+  (`deploy/os-pakete/`) und legt alles zusammen, nicht nur gegen das neuste – sonst fehlten Updates, die das
+  neue Image schon hat, auf Pi mit älterem Image. Wer 1.1.0 oder eine Testversion davor
+  eingespielt hat, bekommt die Updates des Betriebssystems mit dieser Version.
+
 ## [1.1.0]
 
 ### Neu

@@ -29,23 +29,30 @@ if args == ["update", "--error-on=any"]:
     sys.exit(int(os.environ.get("FAKE_UPDATE_RC", "0")))
 if args[:2] == ["-s", "dist-upgrade"]:
     print("Reading package lists...")
-    print("Inst openssl [3.0.11-1~deb12u2] (3.0.15-1~deb12u1 Debian-Security:12/stable-security [arm64]) []")
+    print("Inst libc6 [2.36-9+deb12u7] (2.36-9+deb12u7 Debian:12/stable [arm64])")   # Scheinupdate: gleiche Version
+    print(f"Inst openssl [{os.environ.get('FAKE_BEFORE', '3.0.11-1~deb12u2')}] (3.0.15-1~deb12u1 Debian-Security:12/stable-security [arm64]) []")
     print("Inst linux-image-6.6.62+rpt-rpi-2712 (1:6.6.62-1+rpt1 Raspberry Pi:stable [arm64])")
     print("Conf openssl (3.0.15-1~deb12u1 Debian-Security:12/stable-security [arm64])")
     sys.exit(0)
 if args[:2] == ["-s", "install"]:
+    # gezielt: was neuer ist, dazu neu Nötiges (Kernel, EXTRA) und ein Scheineintrag gleicher Version (wie bei apt)
+    print(f"Inst openssl [{os.environ.get('FAKE_BEFORE', '3.0.11-1~deb12u2')}] (3.0.15-1~deb12u1 Debian-Security:12/stable-security [arm64]) []")
+    print("Inst linux-image-6.6.62+rpt-rpi-2712 (1:6.6.62-1+rpt1 Raspberry Pi:stable [arm64])")
     print("Inst cryptsetup-bin (2:2.6.1-4~deb12u2 Debian:12/stable [arm64])")
-    print("Inst openssl [3.0.11-1~deb12u2] (3.0.15-1~deb12u1 Debian-Security:12/stable-security [arm64]) []")
-    sys.exit(0)
-if "--download-only" in args and "install" in args:
-    (root / "var/cache/apt/archives/cryptsetup-bin_2%3a2.6.1-4~deb12u2_arm64.deb").write_bytes(b"deb cryptsetup")
+    print("Inst tzdata [2024a-0+deb12u1] (2024a-0+deb12u1 Debian:12/stable [all])")
+    if os.environ.get("FAKE_D"):                       # openssl braucht libd 2.0: Update, wer sie hat, sonst neu
+        have = "Package: libd\n" in (root / "var/lib/dpkg/status").read_text()
+        print(f"Inst libd {'[1.0] ' if have else ''}(2.0 Debian:12/stable [arm64])")
     sys.exit(0)
 if "--download-only" in args:
     a = root / "var/cache/apt/archives"
     (a / "openssl_3.0.15-1~deb12u1_arm64.deb").write_bytes(b"deb openssl")
     if not os.environ.get("FAKE_MISSING"):
         (a / "linux-image-6.6.62+rpt-rpi-2712_1%3a6.6.62-1+rpt1_arm64.deb").write_bytes(b"deb kernel")
+    (a / "cryptsetup-bin_2%3a2.6.1-4~deb12u2_arm64.deb").write_bytes(b"deb cryptsetup")
     (a / "fremd_1.0_arm64.deb").write_bytes(b"nicht im Plan")
+    if "libd=2.0" in args:
+        (a / "libd_2.0_arm64.deb").write_bytes(b"deb libd")
     sys.exit(0)
 sys.exit(3)
 '''
@@ -66,7 +73,8 @@ def _exe(path: Path, text: str) -> str:
 # ------------------------------------------------------------------ CI: holen
 def test_ci_collects_exactly_what_apt_plans(tmp_path):
     pk = tmp_path / "pakete.txt"
-    pk.write_text("openssl\t3.0.11-1~deb12u2\tarm64\nlibc6\t2.36-9+deb12u7\tarm64\ntzdata\t2024a-0+deb12u1\tall\n")
+    pk.write_text("openssl\t3.0.11-1~deb12u2\tarm64\nlibc6\t2.36-9+deb12u7\tarm64\ntzdata\t2024a-0+deb12u1\tall\n"
+                  "base-files\t12.4+deb12u8\tarm64\n")                       # Debian-Version: aus base-files
     env = {**os.environ, "FESTPOS_APT_GET": _exe(tmp_path / "apt-get", FAKE_APT_CI),
            "FESTPOS_DPKG_DEB": _exe(tmp_path / "dpkg-deb", FAKE_DPKG_DEB), "FAKE_LOG": str(tmp_path / "log")}
     ziel = tmp_path / "os"
@@ -83,18 +91,23 @@ def test_ci_collects_exactly_what_apt_plans(tmp_path):
     assert hashlib.sha256((ziel / o["file"]).read_bytes()).hexdigest() == o["sha256"]
     stand = json.loads((ziel / "stand.json").read_text())
     assert stand["count"] == 3 and stand["kernel"] and stand["suite"] == "bookworm"
-    assert ("update --error-on=any\n-s dist-upgrade\n--download-only -y dist-upgrade\n-s install --no-install-recommends cryptsetup-bin\n"
-            "--download-only -y install --no-install-recommends cryptsetup-bin") in (tmp_path / "log").read_text()
+    log = (tmp_path / "log").read_text()
+    assert ("update --error-on=any\n-s dist-upgrade\n"
+            "-s install --no-install-recommends openssl=3.0.15-1~deb12u1 cryptsetup-bin\n") in log   # nur echt Neueres
+    assert ("--download-only -y install --no-install-recommends openssl=3.0.15-1~deb12u1 "
+            "linux-image-6.6.62+rpt-rpi-2712=1:6.6.62-1+rpt1 cryptsetup-bin=2:2.6.1-4~deb12u2") in log
+    assert "libc6=" not in log and "tzdata=" not in log                                   # gleiche Version: nie
 
 
 def test_ci_sandbox_sources_and_status(tmp_path):
     sys.path.insert(0, str(ROOT / "tools"))
     import os_updates
-    conf = os_updates.sandbox(tmp_path, [("openssl", "3.0", "arm64"), ("tzdata", "1", "all")], "/k/d.gpg", "/k/r.gpg")
+    conf = os_updates.sandbox(tmp_path, [("openssl", "3.0", "arm64"), ("tzdata", "1", "all")], "/k/d.gpg", "/k/r.gpg",
+                              "trixie")
     src = (tmp_path / "etc/apt/sources.list").read_text()
-    assert "signed-by=/k/d.gpg] http://security.debian.org/debian-security bookworm-security" in src
-    assert "signed-by=/k/r.gpg] http://archive.raspberrypi.com/debian bookworm main" in src
-    assert "[arch=arm64 " in src and "bookworm-updates" in src
+    assert "signed-by=/k/d.gpg] http://security.debian.org/debian-security trixie-security" in src
+    assert "signed-by=/k/r.gpg] http://archive.raspberrypi.com/debian trixie main" in src
+    assert "[arch=arm64 " in src and "trixie-updates" in src and "bookworm" not in src
     status = (tmp_path / "var/lib/dpkg/status").read_text()
     assert "Package: openssl\nStatus: install ok installed" in status and "Architecture: all" in status
     assert 'APT::Architecture "arm64"' in conf.read_text() and 'AllowInsecureRepositories "false"' in conf.read_text()
@@ -203,9 +216,10 @@ def pi(tmp_path):
         items.append({"name": name, "version": ver, "arch": "arm64", "file": f"debs/{f.name}",
                       "sha256": hashlib.sha256(f.read_bytes()).hexdigest(), "new": new})
     (pkg / "liste.json").write_text(json.dumps(items))
-    (pkg / "stand.json").write_text(json.dumps({"date": "2026-11-20", "count": 4}))
+    (pkg / "stand.json").write_text(json.dumps({"date": "2026-11-20", "count": 4, "suite": "trixie"}))
     r = tmp_path / "root"
-    r.mkdir()
+    (r / "etc").mkdir(parents=True)
+    (r / "etc/os-release").write_text('PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nVERSION_CODENAME=trixie\n')
     env = {**os.environ, "FESTPOS_TEST_ROOT": str(r), "FAKE_DIR": str(d), "FESTPOS_DPKG": _exe(d / "dpkg", FAKE_DPKG),
            "FESTPOS_DPKG_QUERY": _exe(d / "dpkg-query", FAKE_DPKG_QUERY), "FESTPOS_APT_GET": _exe(d / "apt-get", FAKE_APT_PI)}
 
@@ -337,3 +351,119 @@ def test_release_keeps_the_package_list_of_the_image():
     """Der Release-Entwurf behält festpos-pakete.txt: release.cmd übernimmt sie als deploy/os-pakete.txt."""
     wf = (ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "rm out/festpos-pakete.txt" not in wf and "--os-updates dist/os-updates" in wf
+
+
+# ------------------------------------------------------------------ Debian-Version (Image = trixie, nie fest im Code)
+def test_ci_suite_from_the_image_package_list(tmp_path):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import os_updates
+    assert os_updates.suite_of(os_updates.read_packages(ROOT / "deploy" / "os-pakete.txt")) == "trixie"   # das Image
+    assert os_updates.suite_of([("base-files", "12.4+deb12u8", "arm64")]) == "bookworm"
+    cfg = tmp_path / "config"
+    cfg.write_text("IMG_NAME=festpos\nRELEASE=trixie\n")
+    assert os_updates.suite_of([("openssl", "3.5", "arm64")], cfg) == "trixie"                            # Rückfall
+    with pytest.raises(SystemExit):
+        os_updates.suite_of([("openssl", "3.5", "arm64")], tmp_path / "fehlt")
+    pi_gen = (ROOT / "deploy" / "pi-gen" / "config").read_text()
+    assert f"RELEASE={os_updates.suite_of(os_updates.read_packages(ROOT / 'deploy' / 'os-pakete.txt'))}" in pi_gen
+
+
+def test_ci_version_compare_like_dpkg():
+    sys.path.insert(0, str(ROOT / "tools"))
+    from os_updates import vercmp
+    for a, b, want in (("1.0", "1.0", 0), ("1.0-1", "1.0", 1), ("1.0~rc1", "1.0", -1), ("1:1.0", "2.0", 1),
+                       ("4.18.6+ds-2", "1:3.24.38-2~deb12u3+rpi1+rpt1", -1), ("3.0.11-1~deb12u2", "3.0.11-1~deb12u3", -1),
+                       ("2.41-12+rpt1+deb13u4", "2.41-12+rpt1+deb13u3", 1), ("1.0a", "1.0", 1), ("1.0", "1.0.0", -1)):
+        assert vercmp(a, b) == want, (a, b)
+
+
+def test_ci_refuses_packages_older_than_the_image(tmp_path):
+    """Plant apt etwas, das älter ist als im Image (Quellen einer anderen Debian-Version), bricht der Bau ab –
+    lieber kein Update als eines, das das System zurücksetzt."""
+    pk = tmp_path / "pakete.txt"
+    pk.write_text("openssl\t3.0.16-1\tarm64\nbase-files\t13.8+deb13u8\tarm64\n")
+    env = {**os.environ, "FESTPOS_APT_GET": _exe(tmp_path / "apt-get", FAKE_APT_CI), "FAKE_BEFORE": "3.0.16-1",
+           "FESTPOS_DPKG_DEB": _exe(tmp_path / "dpkg-deb", FAKE_DPKG_DEB), "FAKE_LOG": str(tmp_path / "log")}
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "os_updates.py"), "--pakete", str(pk), "--ziel",
+                        str(tmp_path / "os"), "--rpi-keyring", "/k/r.gpg"], env=env, capture_output=True, text=True,
+                       timeout=60)
+    assert r.returncode and "Älter als im Image" in r.stderr + r.stdout and "openssl 3.0.16-1" in r.stderr + r.stdout
+
+
+def test_pi_refuses_updates_for_another_debian(pi):
+    """Paket für bookworm, Pi hat trixie: nichts einspielen, Stand «Fehler» mit Grund."""
+    (pi["pkg"] / "stand.json").write_text(json.dumps({"date": "2026-11-20", "count": 4, "suite": "bookworm"}))
+    p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
+    assert p.returncode == 1 and stand["result"] == "failed" and stand["error"] == "suite bookworm/trixie"
+    assert "apt-get install" not in log
+
+
+def test_pi_refuses_updates_when_its_debian_is_unknown(pi):
+    (pi["root"] / "etc/os-release").unlink()
+    p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
+    assert p.returncode == 1 and stand["result"] == "failed" and stand["error"] == "suite ?"
+    assert "apt-get install" not in log
+
+
+def test_pi_online_uses_its_own_debian(pi):
+    p, stand, _ = pi["run"]("--online")
+    assert p.returncode == 0, p.stdout + p.stderr
+    lst = (pi["root"] / "etc/festpos/apt-sicherheit.list").read_text()
+    assert "trixie-security" in lst and "debian trixie main" in lst and "bookworm" not in lst
+    (pi["root"] / "etc/os-release").write_text("PRETTY_NAME=x\n")                  # Version unbekannt: nichts holen
+    p, stand, _ = pi["run"]("--online")
+    assert p.returncode == 1 and stand["error"] == "suite ?"
+
+
+def test_ci_counts_from_the_oldest_image(tmp_path, monkeypatch):
+    """Mehrere Paketlisten (eine pro Image): gerechnet wird gegen die älteste Version pro Paket, damit auch Pi mit einem
+    älteren Image ihre Updates bekommen. Listen einer anderen Debian-Version kommen nicht dazu."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import os_updates
+    new = tmp_path / "neu.txt"
+    new.write_text("base-files\t13.8+deb13u8\tarm64\nlibc6\t2.41-12+rpt1+deb13u4\tarm64\nnur-neu\t1.0\tarm64\n")
+    old = tmp_path / "alt.txt"
+    old.write_text("base-files\t13.8+deb13u7\tarm64\nlibc6\t2.41-12+rpt1+deb13u3\tarm64\nnur-alt\t2.0\tarm64\n")
+    other = tmp_path / "bookworm.txt"
+    other.write_text("base-files\t12.4+deb12u8\tarm64\nlibc6\t2.36-9+rpt2+deb12u9\tarm64\n")
+    seen = {}
+
+    def fake_collect(lists, ziel, debian_key, rpi_key, suite):
+        seen.update(lists=[{n: v for n, v, _ in lst} for lst in lists], suite=suite)
+        return {"count": 0, "date": "2026-11-29", "kernel": False}
+
+    monkeypatch.setattr(os_updates, "collect", fake_collect)
+    assert os_updates.main(["--pakete", str(new), str(other), str(old), str(new), "--ziel", str(tmp_path / "os"),
+                            "--rpi-keyring", "/k/r.gpg"]) == 0
+    assert seen["suite"] == "trixie"                                  # bookworm übergangen, doppelte Liste nur einmal
+    assert seen["lists"] == [{"base-files": "13.8+deb13u8", "libc6": "2.41-12+rpt1+deb13u4", "nur-neu": "1.0"},
+                             {"base-files": "13.8+deb13u7", "libc6": "2.41-12+rpt1+deb13u3", "nur-alt": "2.0"}]
+
+
+def test_ci_new_for_the_image_that_lacks_it(tmp_path):
+    """Braucht ein Update ein Paket, das nur das neue Image hat, ist es «neu» – sonst übersprängen es Pi mit dem alten
+    Image, und apt fände beim Einspielen die Abhängigkeit nicht. «vorher» ist die älteste Version."""
+    new = tmp_path / "neu.txt"
+    new.write_text("openssl\t3.0.11-1~deb12u2\tarm64\nlibd\t1.0\tarm64\n")
+    old = tmp_path / "alt.txt"
+    old.write_text("openssl\t3.0.11-1~deb12u2\tarm64\n")
+    env = {**os.environ, "FESTPOS_APT_GET": _exe(tmp_path / "apt-get", FAKE_APT_CI), "FAKE_D": "1",
+           "FESTPOS_DPKG_DEB": _exe(tmp_path / "dpkg-deb", FAKE_DPKG_DEB), "FAKE_LOG": str(tmp_path / "log")}
+    ziel = tmp_path / "os"
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "os_updates.py"), "--pakete", str(new), str(old),
+                        "--ziel", str(ziel), "--rpi-keyring", "/k/r.gpg", "--suite", "bookworm"], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    items = {i["name"]: i for i in json.loads((ziel / "liste.json").read_text())}
+    assert items["libd"]["new"] and items["libd"]["before"] == "1.0" and items["libd"]["version"] == "2.0"
+    assert not items["openssl"]["new"]
+    assert (tmp_path / "log").read_text().count("-s dist-upgrade") == 2            # pro Image einzeln gerechnet
+
+
+def test_release_uses_all_package_lists():
+    wf = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "--pakete deploy/os-pakete.txt $(ls deploy/os-pakete/*.txt" in wf
+    ps = (ROOT / ".oeffentlich" / "release.ps1").read_text()
+    assert "deploy/os-pakete/$tag.txt" in ps
+    newest = (ROOT / "deploy" / "os-pakete.txt").read_bytes()          # release.ps1 legt sie auch pro Tag ab
+    assert any(f.read_bytes() == newest for f in (ROOT / "deploy" / "os-pakete").glob("*.txt"))

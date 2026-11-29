@@ -2394,9 +2394,11 @@ Update das, lehnt er es ab, nichts ändert sich, und der Stand zeigt «fehlgesch
 ab (auch bei einem Stromausfall, dann beim nächsten Start), macht der Pi es selbst fertig – Stand «abgebrochen,
 repariert». Gelingt auch das nicht oder fehlen danach noch Pakete, steht «fehlgeschlagen» (halb erneuert: auf dem
 Pi `sudo dpkg --audit` zeigen lassen und von Hand beheben; offene Pakete kommen mit dem nächsten Update).
+Die Updates passen immer zur Debian-Version des Images (heute Trixie): Ein Paket für eine andere Version spielt der Pi
+gar nicht ein, und unter «Fehler» steht der Grund («Update-Paket für Debian … , dieser Pi hat …»).
 
-Verwaltung › Wartung › Update › **Betriebssystem** zeigt pro Pi den Stand der Pakete, das letzte Ergebnis und den
-Kernel. Ein neuer Kernel wirkt erst nach einem **Neustart** – den macht niemand automatisch: «Neustart nötig» beim Pi,
+Verwaltung › Wartung › Update › **Betriebssystem** zeigt pro Pi den Stand der Pakete, das letzte Ergebnis (bei
+«Fehler» mit dem Grund) und den Kernel. Ein neuer Kernel wirkt erst nach einem **Neustart** – den macht niemand automatisch: «Neustart nötig» beim Pi,
 dann unter Geräte & Netz › Pi die Pi einzeln neu starten (den druckenden zuletzt). Ist der Stand älter als 6 Monate,
 erinnert die Übersicht. Hat ein Pi gerade Internet (dauerhaft verbunden), holt **«Mit Internet holen»** die
 Sicherheitsupdates direkt über apt – nur aus den Sicherheitsquellen; hält apt dabei Pakete zurück, steht

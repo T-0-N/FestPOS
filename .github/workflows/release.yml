@@ -47,7 +47,8 @@ jobs:
           # genau ein Hauptschlüssel, und zwar der bekannte (Fingerabdrücke von Unterschlüsseln zählen nicht)
           fp=$(gpg --show-keys --with-colons "$RUNNER_TEMP/rpi.gpg" | awk -F: '/^pub/ {p=1; next} /^sub/ {p=0} p && /^fpr/ {print $10; p=0}')
           test "$fp" = "$RPI_KEY_FP" || { echo "::error::Unerwartete Schlüssel von Raspberry Pi: $fp"; exit 1; }
-          python3 tools/os_updates.py --pakete deploy/os-pakete.txt --ziel dist/os-updates \
+          # alle Paketlisten veröffentlichter Images: gerechnet wird gegen die älteste Version pro Paket
+          python3 tools/os_updates.py --pakete deploy/os-pakete.txt $(ls deploy/os-pakete/*.txt 2>/dev/null) --ziel dist/os-updates \
             --debian-keyring /usr/share/keyrings/debian-archive-keyring.gpg --rpi-keyring "$RUNNER_TEMP/rpi.gpg"
         env:
           RPI_KEY_FP: CF8A1AF502A2AA2D763BAE7E82B129927FA3303E   # Raspberry Pi Archive Signing Key

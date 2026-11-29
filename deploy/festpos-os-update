@@ -39,9 +39,25 @@ DPKG_STATUS = Path(f"{R}/var/lib/dpkg/status")
 DPKG = os.environ.get("FESTPOS_DPKG", "dpkg")
 DPKG_QUERY = os.environ.get("FESTPOS_DPKG_QUERY", "dpkg-query")
 APT = os.environ.get("FESTPOS_APT_GET", "apt-get")
-SECURITY_LIST = (                                         # --online: nur Sicherheitsquellen
-    "deb http://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware\n"
-    "deb http://archive.raspberrypi.com/debian bookworm main\n")
+OS_RELEASE = Path(f"{R}/etc/os-release")
+
+
+def codename() -> str | None:
+    """Debian-Version dieses Pi (VERSION_CODENAME aus /etc/os-release, z.B. «trixie») – nie fest im Code."""
+    try:
+        text = OS_RELEASE.read_text()
+    except OSError:
+        return None
+    m = re.search(r'^VERSION_CODENAME="?([a-z]+)"?\s*$', text, re.M)
+    return m.group(1) if m else None
+
+
+def security_list(suite: str) -> str:
+    """--online: nur die Sicherheitsquellen dieser Debian-Version."""
+    return (f"deb http://security.debian.org/debian-security {suite}-security main contrib non-free non-free-firmware\n"
+            f"deb http://archive.raspberrypi.com/debian {suite} main\n")
+
+
 APT_OPTS = ["-y", "--no-remove", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
 EMPTY = Path(f"{R}/var/lib/festpos-os/leer")                # leere Quellenliste fürs Einspielen aus dem Paket
 ENV = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C", "NEEDRESTART_MODE": "l"}
@@ -125,6 +141,15 @@ def from_package(src: Path) -> int:
     except (OSError, ValueError):
         log("Betriebssystem: keine gültige Liste im Paket – nichts geändert")
         return 0
+    here, want_suite = codename(), meta.get("suite")
+    if want_suite and not here:                           # eigene Debian-Version unbekannt: nicht raten
+        log("Betriebssystem: Debian-Version dieses Pi unbekannt – nichts geändert")
+        write_stand(result="failed", error="suite ?")
+        return 1
+    if want_suite and want_suite != here:                 # Updates für eine andere Debian-Version: nie einspielen
+        log(f"Betriebssystem: Paket für {want_suite}, dieser Pi hat {here} – nichts geändert")
+        write_stand(result="failed", error=f"suite {want_suite}/{here}")
+        return 1
     if broken() and not repair():                          # zuerst ein abgebrochenes dpkg fertig (sonst sähe ein
         write_stand(result="failed", error="broken")      # halb installiertes Paket wie «nicht installiert» aus)
         return 1
@@ -174,9 +199,13 @@ def from_package(src: Path) -> int:
 
 def online() -> int:
     """Mit Internet direkt über apt – nur die Sicherheitsquellen (eigene Liste, nicht die des Systems)."""
+    suite = codename()
+    if not suite:
+        write_stand(result="failed", error="suite ?", online=True)        # ohne bekannte Version keine Quellen
+        return 1
     lst = Path(f"{R}/etc/festpos/apt-sicherheit.list")
     lst.parent.mkdir(parents=True, exist_ok=True)
-    lst.write_text(SECURITY_LIST)
+    lst.write_text(security_list(suite))
     opts = ["-o", f"Dir::Etc::SourceList={lst}", "-o", "Dir::Etc::SourceParts=/nonexistent"]
     if broken() and not repair():
         write_stand(result="failed", error="broken")

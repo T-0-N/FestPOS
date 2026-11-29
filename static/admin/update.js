@@ -239,6 +239,16 @@ async function updConfirm(path, body, question) {
 // Wartung: Reiter Update und Sicherung (Sicherung herunterladen/einspielen, Bestellungen löschen)
 // Betriebssystem (T-0-N/FestPOS#5): Stand pro Pi (festpos-os-update), Updates kommen mit dem Update-Paket
 const OS_RESULT = { ok: ["ok", "admin.os.r_ok"], repaired: ["pending", "admin.os.r_repaired"], failed: ["bad", "admin.os.r_failed"] };
+// Grund eines Fehlers (festpos-os-update): bekannte Codes als Text, sonst die Meldung von apt (Daten, englisch)
+const OS_ERR = { broken: "admin.os.e_broken", sha256: "admin.os.e_sha256", space: "admin.os.e_space", update: "admin.os.e_update" };
+function osErr(e) {
+  if (OS_ERR[e]) return t(OS_ERR[e]);
+  const s = /^suite (\S+)\/(\S+)$/.exec(e);
+  if (s) return t("admin.os.e_suite", { want: s[1], have: s[2] });
+  if (e === "suite ?") return t("admin.os.e_suite_unknown");
+  if (e.startsWith("kept back: ")) return t("admin.os.e_kept", { names: e.slice(11) });
+  return e;
+}
 export const osOld = (n) => {
   const d = n.info?.osup?.date;
   return !!d && (Date.now() - new Date(d + "T12:00:00").getTime()) / 86400000 > 183;
@@ -261,7 +271,8 @@ async function osDraw(known = null) {
   const row = (n) => {
     const o = n.info.osup, r = OS_RESULT[o.result];
     return `<tr><td><b>${esc(piName(n.id))}</b></td><td>${esc(fmtDate(o.date))}${osOld(n) ? ` <span class="status pending">${th("admin.os.old")}</span>` : ""}</td>
-      <td>${r ? `<span class="status ${r[0]}">${th(r[1])}</span>` : "–"}</td>
+      <td>${r ? `<span class="status ${r[0]}">${th(r[1])}</span>` : "–"}${o.result === "failed" && o.error
+        ? `<div class="hint os-err">${esc(osErr(String(o.error)))}</div>` : ""}</td>
       <td>${esc(o.kernel || "–")}${o.reboot ? ` <span class="status pending">${th("admin.os.reboot")}</span>` : ""}</td></tr>`;
   };
   box.innerHTML = `<h3>${th("admin.os.title")}</h3><p class="hint">${th("admin.os.hint")}</p>

@@ -691,11 +691,13 @@ bestätigt bei gleicher SHA-256), `POST /api/admin/season/close` `{sha}` (kritis
 archivierten Abschlüsse), `DELETE /api/admin/season/archive`. Am PC: `tools/archiv.py`.
 
 **Betriebssystem** (T-0-N/FestPOS#5): Beim Release holt `tools/os_updates.py` in einer leeren apt-Umgebung (arm64,
-nur Debian bookworm, bookworm-updates, bookworm-security und Raspberry Pi, signed-by) die Updates für die Pakete aus
-`deploy/os-pakete.txt` (Paketliste des Images, `festpos-pakete.txt` vom Image-Bau; `release.cmd` übernimmt sie nach jedem Release) und `build_zip.py --os-updates`
+nur Debian `<Version>`, `<Version>-updates`, `<Version>-security` und Raspberry Pi, signed-by; die Debian-Version kommt aus
+`base-files` der Paketliste, sonst aus `RELEASE` in `deploy/pi-gen/config`; älter als im Image = Abbruch) die Updates für die Pakete aus
+`deploy/os-pakete.txt` und `deploy/os-pakete/<Tag>.txt` (Paketlisten der Images, `festpos-pakete.txt` vom Image-Bau; `release.cmd` übernimmt sie nach jedem Release; apt rechnet für jedes Image einzeln, ins Paket kommt alles zusammen – damit auch Pi mit einem älteren Image ihre Updates bekommen) und `build_zip.py --os-updates`
 legt sie als `os-updates/` ins Paket. Ohne `deploy/os-pakete.txt` entsteht das Paket wie bisher. Stand pro Pi:
-`/api/admin/system` › `info.osup` (Datum, Ergebnis, Kernel, Neustart nötig); `POST /api/admin/os/online` (kritisch)
-holt die Sicherheitsupdates mit Internet.
+`/api/admin/system` › `info.osup` (Datum, Ergebnis, Grund, Kernel, Neustart nötig); `POST /api/admin/os/online` (kritisch)
+holt die Sicherheitsupdates mit Internet, aus den Quellen der eigenen Debian-Version (`/etc/os-release`). Ein Paket für eine
+andere Debian-Version spielt der Pi nicht ein (Stand «Fehler», Grund `suite <Paket>/<Pi>`).
 
 **Netz** (T-0-N/FestPOS#2, `app/netz.py`): `festpos.conf` hat `NET=Adresse/Grösse` (z.B. `10.20.0.0/22`, bei der
 Ersteinrichtung /16 bis /27); ältere Dateien mit `NET_PREFIX`/`NET_CIDR` gehen weiter (`festpos_net_from_conf` in
