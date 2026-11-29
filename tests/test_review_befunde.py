@@ -97,7 +97,9 @@ def test_restore_file_already_has_new_gen_and_running_secrets(client, monkeypatc
     con = sqlite3.connect(":memory:")
     con.deserialize(loaded[0])
     assert con.execute("SELECT gen FROM users WHERE name='anna'").fetchone()[0] == 3 + 4
-    assert con.execute("SELECT value FROM settings WHERE key='fully_password'").fetchone()[0] == "laufend-123"
+    from app import secretbox                      # der Takt kann es inzwischen verschlüsselt haben: zählt der Inhalt
+    kept = con.execute("SELECT value FROM settings WHERE key='fully_password'").fetchone()[0]
+    assert secretbox.unseal("fully_password", kept) == "laufend-123"
     con.close()
     assert m.store.scalar("SELECT gen FROM users WHERE name='anna'") == 7
     assert m.store.setting("fully_password") == "laufend-123"

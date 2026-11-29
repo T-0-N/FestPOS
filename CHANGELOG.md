@@ -8,7 +8,9 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
-## [1.1.1]
+## [1.1.2]
+
+Bringt die Korrekturen von 1.1.1: Das Update-Paket für 1.1.1 liess sich nicht bauen und ist nie erschienen.
 
 ### Behoben
 - **Sicherheitsupdates für die falsche Debian-Version.** Die CI holte die Updates des Betriebssystems aus Debian 12
@@ -20,7 +22,11 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   der eigenen Version, und die Verwaltung zeigt bei «Fehler» den Grund. Die CI rechnet für jedes Image einzeln
   (`deploy/os-pakete/`) und legt alles zusammen, nicht nur gegen das neuste – sonst fehlten Updates, die das
   neue Image schon hat, auf Pi mit älterem Image. Wer 1.1.0 oder eine Testversion davor
-  eingespielt hat, bekommt die Updates des Betriebssystems mit dieser Version.
+  eingespielt hat, bekommt die Updates des Betriebssystems mit 1.1.2.
+
+## [1.1.1]
+
+Nicht erschienen (das Update-Paket liess sich nicht bauen) – alle Korrekturen kommen mit 1.1.2.
 
 ## [1.1.0]
 

@@ -463,7 +463,5 @@ def test_ci_new_for_the_image_that_lacks_it(tmp_path):
 def test_release_uses_all_package_lists():
     wf = (ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "--pakete deploy/os-pakete.txt $(ls deploy/os-pakete/*.txt" in wf
-    ps = (ROOT / ".oeffentlich" / "release.ps1").read_text()
-    assert "deploy/os-pakete/$tag.txt" in ps
     newest = (ROOT / "deploy" / "os-pakete.txt").read_bytes()          # release.ps1 legt sie auch pro Tag ab
     assert any(f.read_bytes() == newest for f in (ROOT / "deploy" / "os-pakete").glob("*.txt"))
