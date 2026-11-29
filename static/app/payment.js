@@ -269,7 +269,7 @@ function tipDone(none) {
 }
 // Teilzahlungen einer sofort kassierten Bestellung an den Server: jeweils alle, die am Handy gelten –
 // was fehlt, nimmt der Server zurück. Nachgereicht wie Zahlart und Trinkgeld (Warteschlange «partq»).
-const payKey = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+const payKey = () => randKey("p");
 function queueParts(id) {
   partq = [...partq.filter((x) => x !== id), id];
   store.set("partq", partq);

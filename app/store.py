@@ -154,6 +154,12 @@ MIGRATIONS = [
     "ALTER TABLE payrexx_payments ADD COLUMN tab_id INTEGER",
     # Nachbuchen ohne Bon (schon geliefert): keine Bons, sonst wie jede Bestellung
     "ALTER TABLE orders ADD COLUMN no_print INTEGER NOT NULL DEFAULT 0",
+    # Preis und Zeit beim Kassieren laut Handy (Offline: Preis inzwischen geändert), Prüfwert des Inhalts
+    "ALTER TABLE orders ADD COLUMN client_total INTEGER",
+    "ALTER TABLE orders ADD COLUMN client_at TEXT",
+    "ALTER TABLE orders ADD COLUMN request_hash TEXT",
+    # Kennzahlen der Übersicht: Übungsbestellungen zählen ohne alle Bestellungen zu lesen
+    "CREATE INDEX IF NOT EXISTS idx_orders_test ON orders(test)",
     # T37: Rückerstattungen als Aufträge (Tabelle gast_refunds aus schema.sql) – bisherige Beträge übernehmen,
     # sonst rechnet FestPOS sie aus den Aufträgen zu null (wiederholbar: Schlüssel legacy:…)
     # Übernommen wird nur, was noch nicht in Aufträgen steht (Differenz) – so auch eine Rückerstattung, die ein Pi mit
@@ -242,15 +248,27 @@ def schema_statements() -> list[str]:
 class Store:
     kind = "abstract"
 
-    def query(self, sql: str, params: Params = ()) -> list[dict]: ...
-    def batch(self, stmts: list[Stmt], transaction: bool = True) -> list[Result]: ...
-    def is_leader(self) -> bool: ...
+    def query(self, sql: str, params: Params = ()) -> list[dict]:
+        raise NotImplementedError
+
+    def batch(self, stmts: Sequence[Stmt], transaction: bool = True) -> list[Result]:
+        raise NotImplementedError
+
+    def is_leader(self) -> bool:
+        raise NotImplementedError
+
     def leader_state(self) -> bool | None:
         """True = Leader, False = sicher nicht Leader, None = gerade unbekannt (Fehler/Timeout)."""
         return self.is_leader()
-    def cluster_info(self) -> dict: ...
-    def backup(self) -> bytes: ...
-    def restore(self, data: bytes) -> None: ...
+
+    def cluster_info(self) -> dict:
+        raise NotImplementedError
+
+    def backup(self) -> bytes:
+        raise NotImplementedError
+
+    def restore(self, data: bytes) -> None:
+        raise NotImplementedError
 
     # -- Komfort ---------------------------------------------------------
     def query_one(self, sql: str, params: Params = ()) -> dict | None:
@@ -388,7 +406,10 @@ class RqliteStore(Store):
     def __init__(self, host: str = "127.0.0.1", port: int = 4001, timeout: float = 5.0,
                  read_level: str = "weak"):
         self.host, self.port, self.timeout = host, port, timeout
-        self.read_level = read_level            # weak = vom Leader gelesen, konsistent genug
+        # weak = vom Leader gelesen, ohne Rückfrage bei den anderen Pi – kann bei einem Leaderwechsel kurz veraltet sein.
+        # Darum hängt nichts, was Geld oder Bestand betrifft, an einer Prüfung VOR dem Schreiben: geprüft wird im
+        # Schreibbefehl selbst (CHECK, Subquery, Compare-and-Set). Neue Fachlogik bitte genauso.
+        self.read_level = read_level
         self._local = threading.local()
 
     # -- HTTP --------------------------------------------------------------

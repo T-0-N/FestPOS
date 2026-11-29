@@ -67,7 +67,9 @@ function setSending(on) {
 }
 function orderBody(id, lines) {
   const body = { client_uuid: id, table: S.table, device: S.device || null,
-    lines: lines.map((l) => ({ product_id: l.p.id, qty: l.q, options: l.opts, note: l.note || null, when: l.when || null })) };
+    lines: lines.map((l) => ({ product_id: l.p.id, qty: l.q, options: l.opts, note: l.note || null, when: l.when || null })),
+    // was das Handy beim Kassieren zeigt: weicht der Preis auf dem Server inzwischen ab, steht es im Tagesabschluss
+    client_total: lines.reduce((s, l) => s + l.p.price_cents * l.q, 0), client_at: Date.now() };
   if (S.test) body.test = true;
   if (nbOn()) body.no_print = true;
   return body;

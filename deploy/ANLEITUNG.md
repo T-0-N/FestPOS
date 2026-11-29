@@ -354,7 +354,9 @@ danach wieder eine FestPOS-Karte, stellt `festpos-haertung` den Bootloader erneu
   der Verwaltung wurde inzwischen ein neuerer Stand gespeichert, den dieser Pi noch nicht hatte: Dann gilt der aus der
   Verwaltung, der Pi schreibt ihn gleich nach dem Start in seine `festpos.conf`.
 - `RAFT_TLS=1` – der Datenbank-Verkehr zwischen den Pi ist verschlüsselt und gegenseitig geprüft (wirkt erst
-  mit 3 Pi). Ändern nur, wenn danach alle Pi zusammen neu gestartet werden.
+  mit 3 Pi). Ändern nur, wenn danach alle Pi zusammen neu gestartet werden. Steht es bei 3 Pi auf 0 (oder fehlt),
+  zeigt die Übersicht einen Hinweis; ebenso rot, wenn die Gerätezertifikate aus sind (`PHONE_CERTS=0` oder
+  `device-ca.crt` fehlt) – dann kann jedes Gerät im WLAN bestellen.
 
 ## Drucker einrichten (Epson TM-T20III, einmal pro Drucker)
 
@@ -824,6 +826,12 @@ das WLAN kurz aus und wieder ein, damit Android neu sucht und sich verbindet (h�
 **Geräteinhaber** eingerichtet ist (Provisioning, siehe „Akkustand und Fully Kiosk Browser“) – sonst bleibt es beim
 häufigeren Senden. Doppelte Bons entstehen dabei nicht.
 
+Wurde ein Preis geändert, während eine Bestellung am Handheld wartete, bucht FestPOS den **neuen** Preis – kassiert
+wurde aber der alte. Das Handheld zeigt es an der Kasse an („Preis geändert“), und die Abweichung steht im Protokoll,
+in der Bestellung (Verwaltung › Bestellungen: „Am Handy kassiert: …“) und im **Tagesabschluss** („Preis beim Kassieren
+anders als gebucht“) – so lässt sich eine Differenz in der Kasse erklären. Ebenso zeigt die Bestellung, wann am
+Handheld kassiert wurde, wenn sie mehr als 2 Minuten später ankam.
+
 Lehnt der Server eine Bestellung ab (z.B. Produkt inzwischen deaktiviert, Tisch unbekannt), erscheint oben
 rot **„⚠ 1 abgelehnt“**. Antippen: **In den Warenkorb** holt die Bestellung zurück zum Korrigieren und
 nochmals Senden, **Verwerfen** löscht sie. Abgelehnte Bestellungen wurden nicht gedruckt. Jede abgelehnte Bestellung bleibt in
@@ -874,6 +882,9 @@ der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden
   mit ihren Optionen direkt unter dem Produkt steht.
 - Gibt es dieselbe Auswahl in zwei Gruppen (z.B. „ohne“ bei Zucker und bei Milch), steht der Gruppenname
   dabei: „Zucker: ohne, Milch: ohne“.
+- Der Server prüft die Optionen: fehlt eine Pflichtauswahl oder gibt es eine Auswahl nicht mehr (Optionen geändert,
+  während die Bestellung offline wartete), geht die Bestellung **trotzdem durch** – das Handheld zeigt einen Hinweis
+  („Kaffee: Auswahl «Zucker» fehlt“), und er steht im Protokoll. Dann in der Küche bzw. Ausgabe kurz Bescheid sagen.
 
 ## Sprachen (Übersetzung)
 
@@ -1359,6 +1370,11 @@ gleicht das beim Tagesabschluss mit dem gezählten Bargeld und den Abrechnungen 
 - Übungsbestellungen zählen nie mit. Abschlüsse bleiben auch bei „Alle Bestellungen löschen“ erhalten und sind in
   der Sicherung. „Alle Bestellungen löschen“ löscht auch Trinkgeld und Payrexx-Zahlungen der gelöschten Bestellungen
   (die Nummern beginnen danach neu; alles steht im Abschluss).
+- **Preis beim Kassieren anders als gebucht** (orange, im Abschluss und im PDF): Bestellungen, die am Handheld warteten,
+  während ein Preis geändert wurde – gebucht ist der neue Preis, kassiert der alte. Der Betrag (gebucht minus
+  kassiert) erklärt die entsprechende Differenz im Kassensturz; die Nummern der Bestellungen stehen dabei.
+- Teilzahlungen mit **Payrexx** zählen nur so weit als Payrexx, wie eine bestätigte Kartenzahlung der Bestellung sie
+  deckt; sonst zählen sie wie die Zahlart der Bestellung (Protokoll: „order_part_payrexx_unconfirmed“).
 
 **MWST** (nur für Vereine mit MWST-Pflicht) – Verwaltung › Kasse & App › Kasse › **MWST** (nur Admin):
 - **MWST ausweisen** einschalten, MWST-Nummer eintragen. Vorgegeben sind Normalsatz 8.1 %, reduzierter Satz 2.6 %
@@ -1793,7 +1809,8 @@ und „FestPOS-WLAN“; der Ablauf zeigt nur, ob alles bereit ist, und fragt nic
   Die Namen löst `festpos-firewall` alle 10 Minuten neu auf; die Liste steht an einer Stelle in `app/ausgehend.py`.
   WLAN: Land **CH** ist eingestellt (Kanal 12/13 und 5 GHz gehen), der Pi sucht nach dem Einschalten bis zu 30 Sekunden
   nach dem Netz. Mit 3 Pi verbindet sich nur der Pi mit der VIP mit dem Hotspot (viele Handy-Hotspots nehmen nur
-  wenige Geräte), die anderen gehen über ihn.
+  wenige Geräte), die anderen gehen über ihn. Startet dieser Pi neu oder verliert er das WLAN, suchen die anderen
+  nach ein bis zwei Minuten einen neuen Weg; wer jetzt die VIP hat, verbindet sich selbst.
 - Die **Vorlage** (siehe unten) bestimmt, wie Fully eingestellt wird.
 
 Pro Handheld:
@@ -2372,14 +2389,18 @@ Ein offizielles Update-Paket bringt seit 1.2.0 auch die **Sicherheitsupdates fü
 OpenSSL, OpenSSH, NetworkManager, dnsmasq, keepalived, Chromium der Statusanzeige …): die CI holt sie beim Release
 aus den offiziellen Quellen von Debian und Raspberry Pi (signierte Paketlisten) für die Pakete des Images. Jeder Pi
 spielt nach dem FestPOS-Update ein, was bei ihm älter ist – ohne Internet, Pi für Pi wie das Update. Schlägt dabei
-etwas fehl, läuft FestPOS trotzdem mit der neuen Version weiter; der Pi bringt apt selbst wieder in Ordnung (auch nach
-einem Stromausfall mitten im Einspielen, beim nächsten Start).
+etwas fehl, läuft FestPOS trotzdem mit der neuen Version weiter. Der Pi entfernt dabei nie ein Paket: Verlangt ein
+Update das, lehnt er es ab, nichts ändert sich, und der Stand zeigt «fehlgeschlagen». Bricht das Einspielen mittendrin
+ab (auch bei einem Stromausfall, dann beim nächsten Start), macht der Pi es selbst fertig – Stand «abgebrochen,
+repariert». Gelingt auch das nicht oder fehlen danach noch Pakete, steht «fehlgeschlagen» (halb erneuert: auf dem
+Pi `sudo dpkg --audit` zeigen lassen und von Hand beheben; offene Pakete kommen mit dem nächsten Update).
 
 Verwaltung › Wartung › Update › **Betriebssystem** zeigt pro Pi den Stand der Pakete, das letzte Ergebnis und den
 Kernel. Ein neuer Kernel wirkt erst nach einem **Neustart** – den macht niemand automatisch: «Neustart nötig» beim Pi,
 dann unter Geräte & Netz › Pi die Pi einzeln neu starten (den druckenden zuletzt). Ist der Stand älter als 6 Monate,
 erinnert die Übersicht. Hat ein Pi gerade Internet (dauerhaft verbunden), holt **«Mit Internet holen»** die
-Sicherheitsupdates direkt über apt – nur aus den Sicherheitsquellen. Das Paket wird damit grösser (einige 100 MB).
+Sicherheitsupdates direkt über apt – nur aus den Sicherheitsquellen; hält apt dabei Pakete zurück, steht
+«fehlgeschlagen» mit ihren Namen. Das Paket wird damit grösser (einige 100 MB).
 
 ### Pi, die gefehlt haben
 

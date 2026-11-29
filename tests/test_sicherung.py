@@ -252,6 +252,21 @@ def test_checklist_and_overview(client):
     assert client.get("/api/admin/stats", auth=AUTH).json()["restore"] is None
 
 
+def test_checklist_with_usb_backup_installed(client, monkeypatch, tmp_path):
+    """Auf dem Pi ist die Sicherung auf USB-Stick immer eingerichtet: der Punkt «usb» darf die Liste nicht brechen."""
+    helper, status = tmp_path / "festpos-sicherung", tmp_path / "status.json"
+    helper.write_text("")
+    monkeypatch.setattr(backup, "HELPER", helper)
+    monkeypatch.setattr(backup, "STATUS_FILE", status)
+    _restore(client, _download(client), PW)
+    for st, want in (({"state": "ok", "at": time.time(), "last_ok": time.time()}, "ok"), ({"state": "no_stick"}, "warn")):
+        status.write_text(json.dumps(st))
+        r = client.get("/api/admin/restore-check", auth=AUTH)
+        assert r.status_code == 200, r.text
+        usb = next(i for i in r.json()["items"] if i["id"] == "usb")
+        assert usb["state"] == want and usb["backup"] == st["state"]
+
+
 def test_restore_check_endpoints_admin_only(client):
     from tests.test_users import PW as UPW, _hdr
     client.post("/api/admin/users", auth=AUTH, json={"name": "Lea", "role": "lead", "password": UPW})

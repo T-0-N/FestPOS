@@ -5,11 +5,13 @@ Subquery über die eindeutige client_uuid aufgelöst.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 
 from . import ledger_base as lb, stock
 from .i18n import t
-from .options import clean_choice_list, clean_note, label_choices, loads as load_options
+from .options import check_choices, clean_choice_list, clean_note, label_choices, loads as load_options
 from .print_service import plan_jobs
 from .store import Stmt, Store, StoreError, now_iso
 
@@ -38,7 +40,7 @@ _OID = "(SELECT id FROM orders WHERE client_uuid=?)"
 def delivery_times(store: Store) -> list[str]:
     """Lieferzeitpunkte aus der Einstellung, z.B. ["Sofort", "Pause", "Schluss"]. Der erste ist der Standard."""
     raw = store.setting("delivery_times", "Sofort, Pause, Schluss")
-    out = []
+    out: list[str] = []
     for part in raw.replace(";", ",").split(","):
         part = " ".join(part.split())[:20]
         if part and part.lower() not in (x.lower() for x in out):
@@ -84,7 +86,8 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
                  lines: list, device: str | None = None, test: bool = False, print_test: bool = True,
                  payment: str | None = None, device_cert: str | None = None, tab_owner: str | None = None,
                  no_print: bool = False, open_tab: bool = True, prices: dict[int, int] | None = None,
-                 expect_total: int | None = None, extra: list[Stmt] | None = None) -> OrderResult:
+                 expect_total: int | None = None, extra: list[Stmt] | None = None,
+                 client_total: int | None = None, client_at: str | None = None) -> OrderResult:
     """lines: Positionen. Gleiches Produkt mit unterschiedlichen Optionen = eigene Positionen
     (z.B. 2x Kaffee + 1x Kaffee "2 Zucker"). Identische Positionen werden zusammengezählt.
     test: Übungsbestellung aus dem Testmodus der App – zählt nirgends mit; Bons nur mit print_test
@@ -97,7 +100,11 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     prices: {Produkt: Rappen} – Preise zum Zeitpunkt, als der Gast bestellt hat (QR-Bestellung: er hat sie bezahlt).
     expect_total: Summe muss genau stimmen, sonst OrderError (nichts angelegt).
     extra: weitere Schreibbefehle im SELBEN Batch (T43: QR-Bestellung – Verknüpfung und Payrexx-Buchung entstehen
-    zusammen mit der Bestellung). Die Bestellung finden sie über (SELECT id FROM orders WHERE client_uuid=?)."""
+    zusammen mit der Bestellung). Die Bestellung finden sie über (SELECT id FROM orders WHERE client_uuid=?).
+    client_total: Total, das das Handy beim Kassieren zeigte. Weicht es ab (Preis geändert, während die Bestellung
+    offline wartete), gilt der Preis des Servers – die Abweichung steht im Protokoll und im Tagesabschluss.
+    client_at: Zeit am Handy beim Kassieren (ISO, nur zur Information; gebucht wird mit der Zeit des Servers).
+    Gleiche client_uuid mit anderem Inhalt (request_hash): abgelehnt, nie still die alte Bestellung."""
     table_label = (table_label or "").strip()
     client_uuid = (client_uuid or "").strip()
     if not table_label:
@@ -115,7 +122,8 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     if any(q > 999 for q in qty_by_key.values()):
         raise OrderError(t("err.order.qty"))
 
-    existing = _existing(store, client_uuid)
+    req_hash = request_hash(table_label, qty_by_key, test=test, no_print=no_print)
+    existing = _existing(store, client_uuid, req_hash)
     if existing:
         return existing
     table_label = _check_table(store, table_label)
@@ -140,9 +148,9 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     printer_ids = {r["id"] for r in prows}
     fallback = default_printer(store, printer_ids, {r["id"] for r in prows if r["enabled"]})
     merged: dict[tuple, int] = {}
-    for (pid, opts, note, when), qty in qty_by_key.items():
-        when = resolve_when(products[pid], when, times)       # nur erlaubte Zeitpunkte, sonst Vorgabe
-        opts = tuple(label_choices(load_options(products[pid].get("options")), list(opts)))
+    for (pid, raw_opts, note, raw_when), qty in qty_by_key.items():
+        when = resolve_when(products[pid], raw_when, times)   # nur erlaubte Zeitpunkte, sonst Vorgabe
+        opts = tuple(label_choices(load_options(products[pid].get("options")), list(raw_opts)))
         merged[(pid, opts, note, when)] = merged.get((pid, opts, note, when), 0) + qty
     if any(q > 999 for q in merged.values()):          # auch nach dem Zusammenfassen gleicher Positionen (REV-038)
         raise OrderError(t("err.order.qty"))
@@ -156,7 +164,7 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
         items.append(dict(delivery=when, delivery_rank=times.index(when) if when else 0, product_id=pid, name=p["name"], price_cents=price, qty=qty,
                           printer_id=p["printer_id"] if p["printer_id"] in printer_ids else fallback,
                           single_ticket=bool(p["single_ticket"]), sort=p["sort"],
-                          options=", ".join(opts) or None, note=note or None,
+                          options=", ".join(opts) or None, opt_list=list(opts), note=note or None,
                           category=p["category"], cat_sort=p["cat_sort"] if p["cat_sort"] is not None else 9999,
                           vat_code=vat_code, vat_bp=rates.get(vat_code) if vat_code else None))
     # nach Lieferzeit, Kategorie, Produkt; gleiches Produkt mit verschiedenen Optionen in Warenkorb-Reihenfolge
@@ -170,6 +178,8 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     jobs, warnings = plan_jobs(items, printer_ids)
     if (test and not print_test) or no_print:          # Übung ohne Druck, nachgebucht ohne Bon
         jobs, warnings = [], []
+    opt_problems = option_problems(products, items)     # gemeldet, nicht abgelehnt (Offline-Puffer)
+    warnings += [p["text"] for p in opt_problems]
     ts = now_iso()
     if payment not in lb.PAYMENTS:
         payment = None
@@ -184,9 +194,15 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     stmts = tab[0] if tab else []
     at_order = len(stmts)                              # Index der Bestellung im Batch (doppelt gesendet: siehe unten)
     stmts += [("INSERT INTO orders(client_uuid, table_label, device, device_cert, total_cents, created_at, test, payment, "
-               "digest, tab_id, no_print) VALUES (?,?,?,?,?,?,?,?,?,(SELECT id FROM tabs WHERE open_key=?),?) RETURNING id",
+               "digest, tab_id, no_print, client_total, client_at, request_hash) "
+               "VALUES (?,?,?,?,?,?,?,?,?,(SELECT id FROM tabs WHERE open_key=?),?,?,?,?) RETURNING id",
                (client_uuid, table_label, device, device_cert, total, ts, int(bool(test)), payment, digest,
-                tab[1] if tab else None, int(bool(no_print))))]
+                tab[1] if tab else None, int(bool(no_print)), client_total, (client_at or None) and client_at[:32],
+                req_hash))]
+    if client_total is not None and client_total != total:  # Preis inzwischen geändert: kassiert wurde anders
+        stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "price_diff",
+                                   uuid=client_uuid, table=table_label, booked=total, at_phone=client_total,
+                                   test=bool(test)))
     stmts += [(f"INSERT INTO order_items(order_id, product_id, name, price_cents, qty, printer_id, single_ticket, sort, "
                f"line_no, options, note, category, cat_sort, delivery, vat_code, vat_bp) "
                f"VALUES ({_OID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -209,12 +225,16 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
                           f"(SELECT id FROM order_items WHERE order_id={_OID} AND line_no=?),?,?,?,?)",
                           (client_uuid, j.station_id, j.station_id, client_uuid, j.line_no, j.n, j.of_n,
                            j.delivery, ts)))
+    if opt_problems:
+        stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "order_options",
+                                   uuid=client_uuid, table=table_label, problems=[p["text"] for p in opt_problems],
+                                   test=bool(test)))
     stmts += list(extra or [])
     try:
         res = store.batch(stmts, transaction=True)
     except StoreError as e:
         if e.is_unique_violation and e.index == at_order:  # paralleler Retry hat gewonnen
-            dup = _existing(store, client_uuid)
+            dup = _existing(store, client_uuid, req_hash)
             if dup:
                 return dup
         if counted and "CHECK constraint failed" in str(e):  # Restmenge reicht nicht mehr: aktuellen Stand melden
@@ -227,6 +247,20 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
 
     return OrderResult(res[at_order].rows[0]["id"], table_label, total, ts,
                        printer_ids={j.station_id for j in jobs}, warnings=warnings)
+
+
+def option_problems(products: dict[int, dict], items: list[dict]) -> list[dict]:
+    """Optionen, die nicht zum Produkt passen: Auswahl gibt es nicht (mehr), Pflichtauswahl fehlt. Die Bestellung geht
+    trotzdem durch – sie kann aus dem Offline-Puffer stammen, und die Optionen wurden inzwischen geändert. Gemeldet wird
+    es dem Handy (Hinweis) und im Protokoll, damit Küche und Festleitung nachfragen können."""
+    out = []
+    for it in items:
+        unknown, missing, ambiguous = check_choices(load_options(products[it["product_id"]].get("options")),
+                                                    it["opt_list"])
+        out += [{"text": t("err.order.option_missing", name=it["name"], group=g)} for g in missing]
+        out += [{"text": t("err.order.option_ambiguous", name=it["name"], choice=c)} for c in ambiguous]
+        out += [{"text": t("err.order.option_unknown", name=it["name"], choice=c)} for c in unknown]
+    return out
 
 
 NACHBUCHEN = ("off", "all", "storno")
@@ -286,9 +320,25 @@ def default_printer(store: Store, printer_ids: set[int] | None = None, enabled_i
     return min(usable)
 
 
-def _existing(store: Store, client_uuid: str) -> OrderResult | None:
-    row = store.query_one("SELECT id, table_label, total_cents, created_at FROM orders WHERE client_uuid=?",
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def request_hash(table_label: str, qty_by_key: dict, *, test: bool, no_print: bool) -> str:
+    """Prüfwert des Inhalts einer Bestellung, wie das Handy sie geschickt hat (Tisch, Positionen, Übung, ohne Bon) –
+    nicht die Zahlart: die reicht das Handy unterwegs nach."""
+    lines = sorted([pid, list(opts), note, when, qty] for (pid, opts, note, when), qty in qty_by_key.items())
+    # Tisch wie _check_table (SQLite COLLATE NOCASE): nur A–Z ohne Unterschied, «Straße» bleibt nicht «strasse»
+    table = table_label.translate(_ASCII_LOWER)
+    body = json.dumps({"t": table, "l": lines, "x": int(bool(test)), "n": int(bool(no_print))},
+                      ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(body.encode()).hexdigest()[:32]
+
+
+def _existing(store: Store, client_uuid: str, req_hash: str | None = None) -> OrderResult | None:
+    row = store.query_one("SELECT id, table_label, total_cents, created_at, request_hash FROM orders WHERE client_uuid=?",
                           (client_uuid,))
     if not row:
         return None
+    if req_hash and row["request_hash"] and row["request_hash"] != req_hash:
+        raise OrderError(t("err.order.uuid_reused"), code="uuid")      # andere Bestellung mit derselben Kennung
     return OrderResult(row["id"], row["table_label"], row["total_cents"], row["created_at"], duplicate=True)

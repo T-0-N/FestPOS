@@ -17,8 +17,10 @@ const WARN_KEY = {
   secret_derived: "admin.warn.secret_derived",
   device_names_dup: "admin.warn.device_names_dup",
   season_due: "admin.warn.season_due",                 // Saison abschliessen (#12)
+  phone_certs_off: "admin.warn.phone_certs_off",       // Handy-Port ohne Gerätezertifikat
+  raft_tls_off: "admin.warn.raft_tls_off",             // 3 Pi ohne Verschlüsselung untereinander
 };
-const WARN_BAD = new Set(["admin_pw_placeholder", "admin_pw_short_locked", "backup_failed"]);
+const WARN_BAD = new Set(["admin_pw_placeholder", "admin_pw_short_locked", "backup_failed", "phone_certs_off"]);
 // Automatische Sicherung auf den USB-Stick: «vor 7 Min. (Pi A)»
 const backupKpi = (b) => b ? `<div class="card kpi"><b>${th("admin.backup.ago", { min: Math.max(0, Math.round((Date.now() / 1000 - b.at) / 60)) })}</b>
   <span>${th("admin.backup.last", { pi: piName(b.node) })}${can("admin") ? ` – <a href="#maint/backup" data-page="maint/backup">${th("admin.common.show")}</a>` : ""}</span></div>` : "";

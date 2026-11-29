@@ -13,12 +13,17 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, Request
 
 from . import auth, emergency, i18n, monitor as monitor_mod, secretbox, timesync
 from .i18n import t
 from .version import APP_VERSION  # noqa: F401 – von hier importiert
+
+if TYPE_CHECKING:                                        # nur für die Typprüfung (kein Kreisimport)
+    from .print_service import PrintSpooler
+    from .store import Store
 
 log = logging.getLogger("festpos")
 logging.basicConfig(level=os.environ.get("FESTPOS_LOGLEVEL", "INFO"),
@@ -46,6 +51,8 @@ class Config:
     device_ca_key = os.environ.get("FESTPOS_DEVICE_CA_KEY", "")
     server_cert = os.environ.get("FESTPOS_TLS_CERT", "")
     phone_certs_problem = os.environ.get("FESTPOS_PHONE_CERTS_PROBLEM", "")   # von festpos-node gesetzt
+    phone_certs = os.environ.get("FESTPOS_PHONE_CERTS", "1") == "1"            # wie app/serve.py: nur «1» heisst an
+    raft_tls = os.environ.get("FESTPOS_RAFT_TLS", "") == "1"                   # Verschlüsselung zwischen den Pi
     rq_data = os.environ.get("FESTPOS_RQ_DATA", "/var/lib/festpos/rqlite")     # Datenverzeichnis von rqlited
     admin_from = os.environ.get("FESTPOS_ADMIN_FROM", "")                     # Verwaltung nur von hier (leer = alle)
 
@@ -114,8 +121,9 @@ class Runtime:
     """Was beim Start entsteht (Datenbank, Druckdienst, Überwachung) – für alle Module an einer Stelle."""
 
     def __init__(self) -> None:
-        self.store = None                      # app.store.Store, gesetzt im lifespan (app.main)
-        self.spooler = None                    # app.print_service.PrintSpooler
+        # gesetzt im lifespan (app.main); vorher greift niemand darauf zu (not_ready_yet: 503)
+        self.store: Store = None               # type: ignore[assignment]
+        self.spooler: PrintSpooler = None      # type: ignore[assignment]
         self.monitor = monitor_mod.Monitor()
         self.ready = False                     # Datenbank bereit, Druckdienst und Überwachung laufen
 
@@ -385,6 +393,10 @@ def security_warnings() -> list[str]:
         out.append(f"admin_pw_{p}")                 # admin_pw_placeholder | admin_pw_short | admin_pw_short_locked
     if Config.cluster_secret_derived:
         out.append("secret_derived")                # Prüfsummen hängen am Server-Zertifikat
+    if not Config.phone_certs or Config.phone_certs_problem:
+        out.append("phone_certs_off")               # jedes Gerät im WLAN kann bestellen
+    if len(Config.peers) > 1 and not Config.raft_tls:
+        out.append("raft_tls_off")                  # 3 Pi: Raft (Port 4002) unverschlüsselt und ohne Prüfung der Pi
     return out
 
 

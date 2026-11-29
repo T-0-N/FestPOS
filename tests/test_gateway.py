@@ -181,31 +181,49 @@ def test_save_needs_confirmation_and_checks_values(client):
     assert chk["errors"] == ["gw_outside"] and chk["probe"] is None
 
 
-def test_each_pi_applies_the_wanted_state_once(client, monkeypatch):
+@pytest.fixture
+def quiet_client(tmp_path, monkeypatch):
+    """Wie conftest.client, aber ohne den Zusatz-Takt des Monitors (main._tick ruft gateway.tick() im Hintergrund
+    auf): schon vor dem Start der App ausgeschaltet – kein Durchlauf kann zwischen die Schritte eines Tests geraten."""
+    from fastapi.testclient import TestClient
+
+    from tests.conftest import load_app
+    monkeypatch.setenv("FESTPOS_DB", f"sqlite://{tmp_path}/api.db")
+    monkeypatch.setenv("FESTPOS_ADMIN_PASSWORD", "geheim")
+    monkeypatch.setenv("FESTPOS_STATIC", str(tmp_path / "nostatic"))
+    main = load_app()
+    monkeypatch.setattr(main, "_tick", lambda: None)
+    with TestClient(main.app) as c:
+        yield c
+
+
+def test_each_pi_applies_the_wanted_state_once(quiet_client, monkeypatch):
     from app import cards, core, gateway
+    client = quiet_client
     monkeypatch.setattr(core.Config, "node", "a")
+    real_tick = gateway.tick                                                # einziger Aufrufer in diesem Test
     jobs = []
     monkeypatch.setattr(cards, "available", lambda: True)
     monkeypatch.setattr(cards, "submit", lambda kind, payload=None: jobs.append((kind, payload)) or str(len(jobs)))
     answer = [{"ok": False, "code": "conf"}]
     monkeypatch.setattr(cards, "wait", lambda job, timeout=30: answer[0])
-    gateway.tick()
+    real_tick()
     assert jobs == []                                                       # nichts gewünscht: nichts zu tun
     client.put("/api/admin/gateway", auth=AUTH, json={"mode": "fest", "gateway": "192.168.55.254"})
-    gateway.tick()
+    real_tick()
     assert jobs[-1] == ("netz_gateway", {"mode": "fest", "gateway": "192.168.55.254", "dns": ["192.168.55.254"],
                                          "ntp": "", "rev": 1})
     assert gateway.node_state()["ok"] is False and gateway.node_state()["code"] == "conf"
-    gateway.tick()
+    real_tick()
     assert len(jobs) == 1                                                   # nochmals erst nach einer Minute
     gateway._last[0] = 0.0
     answer[0] = {"ok": True, "rev": 1, "applied": {"mode": "fest", "gateway": "192.168.55.254",
                                                    "dns": ["192.168.55.254"], "ntp": ""}}
-    gateway.tick()
+    real_tick()
     st = gateway.node_state()
     assert len(jobs) == 2 and st["ok"] and st["rev"] == 1 and gateway.mine()["gateway"] == "192.168.55.254"
     gateway._last[0] = 0.0
-    gateway.tick()
+    real_tick()
     assert len(jobs) == 2                                                   # übernommen: nicht nochmals
     v = client.get("/api/admin/gateway", auth=AUTH).json()
     assert v["nodes"]["a"]["ok"] and v["nodes"]["a"]["rev"] == 1

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import uuid as uuid_mod
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -104,8 +105,8 @@ def _sums(store: Store, tab_ids: list[int]) -> dict[int, dict]:
     if not tab_ids:
         return {}
     marks = ",".join("?" * len(tab_ids))
-    out = {tid: {"orders": 0, "total": 0, "storno": 0, "paid": 0, "tip": 0, "last_at": None, "order_ids": []}
-           for tid in tab_ids}
+    out: dict[int, dict[str, Any]] = {tid: {"orders": 0, "total": 0, "storno": 0, "paid": 0, "tip": 0, "last_at": None,
+                                            "order_ids": []} for tid in tab_ids}
     for r in store.query(f"SELECT id, tab_id, total_cents, created_at FROM orders WHERE tab_id IN ({marks}) ORDER BY id",
                          tuple(tab_ids)):
         s = out[r["tab_id"]]
@@ -147,7 +148,7 @@ def _public(tab: dict, sums: dict, me: str | None = None) -> dict:
 
 
 def open_tabs(store: Store, *, test: bool | None = None, me: str | None = None) -> list[dict]:
-    where, args = "closed_at IS NULL", ()
+    where, args = "closed_at IS NULL", cast(tuple, ())
     if test is not None:
         where += " AND test=?"
         args = (int(test),)
@@ -235,8 +236,9 @@ def _open_tab(store: Store, tab_id: int) -> dict:
 
 def pay(store: Store, *, tab_id: int, key: str, amount: int, payment: str | None, tip: int = 0, part: int | None = None,
         items: dict | None = None, by_device: str | None = None, by_user: str | None = None) -> None:
-    """Zahlung an einen offenen Tisch (idempotent über key). Mehr als offen ist nicht möglich (bar: auf 5 Rappen)."""
-    if store.query_one("SELECT id FROM tab_payments WHERE key=?", (key,)):
+    """Zahlung an einen offenen Tisch (idempotent über key). Mehr als offen ist nicht möglich (bar: auf 5 Rappen).
+    Derselbe Schlüssel an einem ANDEREN Tisch: 409 – sonst fehlte die Zahlung still."""
+    if _same_key(store, key, tab_id):
         return
     tab = _open_tab(store, tab_id)
     s = _sums(store, [tab_id])[tab_id]
@@ -255,13 +257,23 @@ def pay(store: Store, *, tab_id: int, key: str, amount: int, payment: str | None
     try:
         res = store.batch(stmts, transaction=True)
     except StoreError as e:
-        if e.is_unique_violation:
+        if e.is_unique_violation and _same_key(store, key, tab_id):
             return                                         # dieselbe Zahlung war schneller
         raise
     if not res[0].rows_affected:
         _open_tab(store, tab_id)                           # inzwischen geschlossen -> 409 «geschlossen»
         s = _sums(store, [tab_id])[tab_id]                 # sonst: inzwischen anders bezahlt
         raise TabError(t("err.tab.amount", open=lb_money(s["open"])), 409)
+
+
+def _same_key(store: Store, key: str, tab_id: int) -> bool:
+    """Gibt es die Zahlung mit diesem Schlüssel schon (an diesem Tisch)? An einem anderen Tisch: TabError 409."""
+    row = store.query_one("SELECT tab_id FROM tab_payments WHERE key=?", (key,))
+    if not row:
+        return False
+    if row["tab_id"] != tab_id:
+        raise TabError(t("err.ledger.pay_key_used"), 409)
+    return True
 
 
 def undo_payment(store: Store, *, tab_id: int, key: str, by: str) -> None:

@@ -274,7 +274,10 @@ Drucker-Netz nur Antworten herein. Am Switch: Pi-Ports im VLAN mit Tag, Drucker-
   einem Ausfall genau „im Druck“ waren, werden `uncertain` statt blind wiederholt – ebenso Bons, deren
   Verbindung mitten im Senden abriss (vorher abgewiesene Verbindungen werden weiter automatisch wiederholt).
 - **Kein doppelter Bon bei Funkloch:** Das Handheld sendet eine `client_uuid`; Wiederholungen
-  werden erkannt.
+  werden erkannt. Kommt dieselbe `client_uuid` mit anderem Inhalt, wird sie abgelehnt (Prüfwert `request_hash`).
+- **Geprüft wird beim Schreiben:** Restmenge, Überzahlung (Tisch und Teilzahlungen), Storno und Abschluss stehen als
+  Bedingung im Schreibbefehl selbst – zwei Handhelds zugleich oder ein Abschluss dazwischen lassen nichts Falsches
+  zurück.
 - **Kein doppelter Schreibzugriff (T36):** Geht die Antwort von rqlite auf einen Schreibbefehl verloren, wiederholt
   FestPOS ihn nicht selbst (er kann schon ausgeführt sein), sondern meldet «unklar»; nochmals gesendet wird nur mit
   demselben Schlüssel. Nach kurzer Ruhe bekommt ein Schreibbefehl eine neue Verbindung.
@@ -323,8 +326,10 @@ app/
                     (die Prüfsummen schützen vor Änderungen an der Datenbank, nicht vor dem Admin: er kann
                     CLUSTER_SECRET über eine Sicherung oder das Kartenpaket erhalten)
   stock.py          Ausverkauft und Restmenge: Prüfung beim Bestellen, Stand für Handhelds und Statusanzeige
-  ledger.py         Kassenbuch: Zahlart, Storno (Gegenbuchung, Storno-Bon), Tagesabschluss (Kassensturz, Kette,
-                    PDF/CSV), Protokoll, MWST-Verwaltung
+  ledger.py         Kassenbuch: Zahlart, Teilzahlungen, Storno (Gegenbuchung, Storno-Bon), Tagesabschluss
+                    (Kassensturz, Kette), Protokoll, MWST-Verwaltung
+  ledger_calc.py    Kassenbuch ohne Datenbank: Auswertung eines Zeitraums (summarize), Kassensturz, CSV
+  ledger_pdf.py     PDF eines Tagesabschlusses
   tips.py           Trinkgeld: pro Bestellung (bar/Karte/TWINT, Zahlart der Bestellung) und im Payrexx-Betrag;
                     Auswertung für den Tagesabschluss (pro Zahlart, pro Handheld), kein Umsatz
   csv_import.py     Preisliste CSV Import (Vorschau → Übernehmen) / Export, Bestell-Export
@@ -359,7 +364,8 @@ app/
   update.py         Verwaltung › Update, Plan im Cluster (wer ist dran, Sperre, Mehrheit), Nachziehen, USB-Stick
   update_net.py     Update aus dem Internet: GitHub-Release suchen/herunterladen, Internet kurz ein (festpos-update);
                     «dauerhaft verbunden»: Verbindung nach einem Neustart übernehmen, Prüfung DNS + HTTPS mit Grund,
-                    neu verbinden erst nach 3 Fehlversuchen mit wachsender Pause
+                    neu verbinden erst nach 3 Fehlversuchen mit wachsender Pause – sofort, wenn der Pi, über den
+                    es geht, nicht mehr antwortet oder kein Internet mehr meldet
   status.py         Statusanzeige (ein Aufruf mit allem)
   status_simple.py  Einfache Statusanzeige als fertiges HTML für alte Browser (/status-einfach, iOS 9; ?teil=1 nur Inhalt)
   ledger.py (T45)   Korrekturen früherer Tage (Tabelle corrections): Rückerstattung einer schon abgeschlossenen
@@ -514,7 +520,7 @@ tools/              check.sh (alle Prüfungen wie die CI), i18n_check.py (Sprach
                     sd-messung.py (auf dem Pi: wer schreibt wie viel auf die SD-Karte, liest nur),
                     release_notes.py (Release-Text aus CHANGELOG.md),
                     sbom.py (Paketliste CycloneDX für festpos.zip und das Image)
-.github/workflows/  ci.yml: ruff, shellcheck, JS-Syntax, Sprachdateien, pytest mit echtem rqlite und Chromium;
+.github/workflows/  ci.yml: ruff, mypy, shellcheck, JS-Syntax, Sprachdateien, pytest mit echtem rqlite und Chromium;
                     release.yml (Tag vX.Y.Z: prüfen, Update-Paket, Image, App, SBOM, Herkunftsnachweis,
                     Release-Entwurf); image.yml
                     (SD-Karten-Image, T12), android.yml (Begleit-App festpos-tap.apk, T13)
@@ -527,7 +533,7 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | Methode | Pfad | Zweck |
 |---|---|---|
 | GET | `/api/bootstrap` | Alles fürs Handheld in einem Request: Produkte, Kategorien, Tische |
-| POST | `/api/orders` | Bestellung `{client_uuid, table, device, lines:[{product_id, qty}], test?, payment?, no_print?}`; `no_print`: nachgebucht ohne Bon (Einstellung `nachbuchen`, sonst 422); ausverkauft / nicht genug: 422 mit `detail`, `stock_problems:[{product_id, name, left}]` (alle) und `stock` (neuer Stand) |
+| POST | `/api/orders` | Bestellung `{client_uuid, table, device, lines:[{product_id, qty}], test?, payment?, no_print?, client_total?, client_at?}`; `no_print`: nachgebucht ohne Bon (Einstellung `nachbuchen`, sonst 422); `client_total`/`client_at` (ms): Total und Zeit am Handy beim Kassieren – weicht das Total ab, gilt der Server-Preis, die Abweichung steht im Protokoll (`price_diff`) und im Abschluss (`price_diff`); dieselbe `client_uuid` mit anderem Inhalt: 422; Optionen, die nicht zum Produkt passen: angenommen, mit `warnings` und Protokoll (`order_options`); ausverkauft / nicht genug: 422 mit `detail`, `stock_problems:[{product_id, name, left}]` (alle) und `stock` (neuer Stand) |
 | GET | `/i18n/{sprache}.json` | Sprachdatei (`auto` = Standardsprache), fehlende Texte aus `de` ergänzt |
 | POST | `/api/admin/test-orders/delete?confirm=JA` | Übungsbestellungen aus dem Testmodus löschen |
 | POST | `/api/admin/devices/test-exit` | Testmodus beenden (ab Festleitung): `{key, name}` für ein Handheld (Schlüssel aus `/api/status` bzw. `/api/admin/devices` › `test`) oder `{all: true}` |
@@ -605,7 +611,7 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | GET | `/api/admin/lamp` | Ampel der Seitenleiste (jede Rolle): `{level: ok\|wait\|bad, bad: [...], wait: [...]}`, Einträge `{key, name}` bzw. `{key, pi}` (Schlüssel `status.*` aus der Sprachdatei) |
 | GET | `/api/logo` | Öffentlich: `{logo: "/media/…" oder null, logo_plate}` (auch in `/api/bootstrap` und `/api/status`) |
 | GET | `/api/nav` | Öffentlich: `{phone, phone_port}` – für die Links zwischen Bestell-App, Verwaltung und Statusanzeige |
-| GET/POST | `/api/tabs`, `/api/tabs/{id}`, `/{id}/pay`, `/{id}/undo`, `/{id}/close` | Handheld: offene Tische (Stand, darf ich abrechnen), Zahlung `{key, amount_cents, payment, tip_cents, part, items}`, rückgängig `{key}`, schliessen |
+| GET/POST | `/api/tabs`, `/api/tabs/{id}`, `/{id}/pay`, `/{id}/undo`, `/{id}/close` | Handheld: offene Tische (Stand, darf ich abrechnen), Zahlung `{key, amount_cents, payment, tip_cents, part, items}` (derselbe `key` an einem anderen Tisch: 409), rückgängig `{key}`, schliessen |
 | POST | `/api/tabs/{id}/storno` | Handheld mit Storno-Rolle und Recht am Tisch: `{client_uuid, lines:[{id, qty}], reason, note}` – `id` = zusammengefasste Position aus `/api/tabs/{id}` (ganz Storniertes bleibt mit `qty` 0 und `cancelled`, die Nummern ändern sich nie); gebucht auf die Bestellungen dahinter, neueste zuerst; nicht über «Einzeln» Bezahltes oder mehr als offen |
 | GET/POST | `/api/admin/tabs`, `/tabs/{id}`, `/{id}/settle`, `/{id}/transfer`, `/{id}/unpaid` | Verwaltung (ab Festleitung): offene Tische, Rest abrechnen `{payment}`, übergeben `{device_id}`, nicht bezahlt `{note}` |
 | POST | `/api/orders/status` | Handheld: `{uuids: [Kennung …]}` (höchstens 60) → `{states: {Kennung: open\|storno\|tab_done\|closed\|gone}}` – Stand für den Verlauf, nie der Inhalt |
@@ -621,7 +627,7 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | GET | `/api/phone/status` | Status-Punkt der Bestell-App: Drucker (`ok`/`rerouted`/`down`, Grund, Ziel, wartend, `paper_low` – nur Festleitung zeigt es), Quittungen eingerichtet, `stock: {soldout:[ids], stock:{id: n}, warn:{id: n}}`, `test_exit: true`, wenn der Testmodus von aussen beendet wurde |
 | GET/POST | `/api/device/cert`, `/api/device/renew` | Handheld: Zustand des eigenen Zertifikats (`renew_due`, `revoked`, `auto` = der Pi erneuert selbst, `fully`; auch gesperrt erreichbar) bzw. neues holen (Download, Einmal-Kennwort) |
 | POST | `/api/phone/products/{id}/soldout` | Handheld mit Rolle Festleitung: `{soldout}` – freigeben setzt Restmenge 0 auf „ohne Bestand“ |
-| POST | `/api/orders/payments` | Handheld: `{client_uuid, payments: [{key, amount_cents, payment, tip_cents, person, items}]}` – alle Teilzahlungen einer sofort kassierten Bestellung; fehlende gelten als zurückgenommen (bleiben mit `undone_at`), zusammen höchstens das Total, abgeschlossen 409 |
+| POST | `/api/orders/payments` | Handheld: `{client_uuid, payments: [{key, amount_cents, payment, tip_cents, person, items}]}` – alle Teilzahlungen einer sofort kassierten Bestellung; fehlende gelten als zurückgenommen (bleiben mit `undone_at`), zusammen höchstens das Total (geprüft im Schreibbefehl), abgeschlossen 409, Schlüssel einer anderen Bestellung 409; `payment: payrexx` nur so weit, wie bestätigte Payrexx-Zahlungen der Bestellung es decken |
 | POST | `/api/phone/products/{id}/stock` | Handheld mit Rolle Festleitung: `{stock}` – Restmenge (0 = ausverkauft, `null` = ohne Bestand) |
 | POST | `/api/orders/receipt` | Handheld: Quittung `{order_uuid, request_id, items?:[{product_id, qty, options}], part?, copy_of?}` |
 | GET | `/api/admin/orders?scope=open\|all&q=`, `/orders/{id}` | Bestellungen mit Storno und Zahlart (ab Anzeige) |
@@ -750,8 +756,8 @@ Vorlage: `deploy/preisliste-vorlage.csv`
 ```bash
 python3.13 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt     # dieselben Versionen wie auf dem Pi
-pip install -r requirements-dev.txt                  # pytest, httpx2, ruff
-tools/check.sh                           # ruff, shellcheck, Sprachdateien, JS-Syntax und -Module, pytest (wie die CI)
+pip install -r requirements-dev.txt                  # pytest, httpx2, ruff, mypy
+tools/check.sh                           # ruff, mypy, shellcheck, Sprachdateien, JS-Syntax und -Module, pytest (wie die CI)
 tools/check.sh --schnell                 # ohne Cluster-/rqlite-Tests (die brauchen rqlited im PATH oder RQLITED=…)
 python -m tests.fake_printer 9100        # simulierter Drucker, zeigt Bons als Text
 FESTPOS_DB=sqlite:///./dev.db FESTPOS_ADMIN_PASSWORD=entwicklung-lokal uvicorn app.main:app --reload

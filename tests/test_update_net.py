@@ -520,6 +520,85 @@ def test_keep_wlan_only_one_pi_at_the_hotspot(net, monkeypatch):
         _keep(u, False)
 
 
+def test_keep_leaves_a_sharing_pi_at_once_when_it_is_gone(net, monkeypatch):
+    """Der Pi mit dem WLAN startet neu (oder verliert sein WLAN): die anderen verbinden gleich neu, nicht erst nach
+    KEEP_FAILS Prüfungen – wer jetzt die VIP hat, geht selbst ans WLAN. Ein Pi, dessen eigene Prüfung scheitert, wird
+    nicht gewählt. Gleich nach dem Start (noch keine Antwort des anderen Pi) bleibt die Verbindung."""
+    import sys
+    from app import core
+    u, m = net, net["net"]
+    monkeypatch.setattr(sys.modules["app.main"], "_keep_last", [time.time() + 3600])
+    monkeypatch.setattr(core.Config, "peers", ["https://192.168.55.11:8443", "https://192.168.55.12:8443"])
+    monkeypatch.setattr(m, "_holds_vip", lambda: False)
+    monkeypatch.setattr(m, "_probe", lambda timeout=5.0: None)
+
+    def peers(**nodes):
+        monkeypatch.setattr(core.rt.monitor, "peers", {n: {"at": time.time() - age, "data": {"internet": {
+            "up": True, "share": True, "device": True, "ip": ip, "online": online}}}
+            for n, (ip, online, age) in nodes.items()}, raising=False)
+    configure(u, via="wlan")
+    _keep(u)
+    try:
+        peers(a=("192.168.55.11", False, 0), b=("192.168.55.12", True, 0))
+        m._keep.clear()
+        m.keep_tick()
+        assert u["helper"].reqs[-1]["gateway"] == "192.168.55.12" and m.keep_view()["peer"] == "b"   # nicht A
+        assert m.keep_report()["online"] is True
+        n = len(u["helper"].reqs)
+        monkeypatch.setattr(core.rt.monitor, "peers", {}, raising=False)       # gleich nach dem Start: unbekannt
+        m.keep_tick()
+        assert len(u["helper"].reqs) == n and m.keep_view()["state"] == "up"
+        peers(b=("192.168.55.12", True, 0))
+        m.keep_tick()
+        assert len(u["helper"].reqs) == n                                      # B gibt weiter: bleiben
+        peers(b=("192.168.55.12", False, 0))                                   # B meldet: selbst offline
+        m.keep_tick()
+        assert len(u["helper"].reqs) == n                                      # hier noch online: bleiben
+        monkeypatch.setattr(m, "_probe", lambda timeout=5.0: "dns")            # hier auch offline: gleich neu
+        m.keep_tick()
+        assert len(u["helper"].reqs) == n and m.keep_view()["state"] == "no_way"   # B nicht mehr gewählt
+        monkeypatch.setattr(m, "_probe", lambda timeout=5.0: None)
+        peers(b=("192.168.55.12", True, 0))
+        m._keep.clear()
+        m.keep_tick()
+        n = len(u["helper"].reqs)
+        assert m.keep_view()["peer"] == "b"
+        peers(b=("192.168.55.12", True, 61))                                   # B antwortet nicht mehr (Neustart)
+        monkeypatch.setattr(m, "_holds_vip", lambda: True)                     # die VIP ist jetzt hier
+        m.keep_tick()
+        up = u["helper"].reqs[-1]
+        assert len(u["helper"].reqs) == n + 1 and up["action"] == "net_up" and up["via"] == "wlan"
+        assert m.keep_view()["state"] == "up" and m.keep_view()["peer"] is None and m.keep_view()["fails"] == 0
+        # ohne VIP: über einen anderen Pi, sobald einer weitergibt; der verliert sein WLAN -> gleich weiter
+        monkeypatch.setattr(m, "_holds_vip", lambda: False)
+        peers(a=("192.168.55.11", True, 0))
+        m._keep.clear()
+        m.keep_tick()
+        assert m.keep_view()["peer"] == "a"
+        k = len(u["helper"].reqs)
+        monkeypatch.setattr(core.rt.monitor, "peers", {"a": {"at": time.time(), "data": {"internet": {
+            "up": False, "share": True, "device": True, "ip": "192.168.55.11", "online": False}}}}, raising=False)
+        m.keep_tick()
+        assert len(u["helper"].reqs) == k and m.keep_view()["state"] == "no_way"   # keiner da: nicht über A
+        # eigenes WLAN ohne VIP: einem Pi am Hotspot, der selbst kein Internet meldet, nicht überlassen
+        monkeypatch.setattr(m, "_holds_vip", lambda: True)
+        m._keep.clear()
+        m.keep_tick()
+        assert u["helper"].reqs[-1]["via"] == "wlan" and m.keep_report()["device"] is True
+        monkeypatch.setattr(m, "_holds_vip", lambda: False)
+        peers(c=("192.168.55.13", False, 0))
+        k = len(u["helper"].reqs)
+        m.keep_tick()
+        assert len(u["helper"].reqs) == k and m.keep_view()["state"] == "up" and m.keep_report()["device"] is True
+        peers(c=("192.168.55.13", True, 0))                                    # meldet er Internet: überlassen
+        m.keep_tick()
+        m.keep_tick()
+        assert u["helper"].reqs[-1]["gateway"] == "192.168.55.13" and m.keep_view()["peer"] == "c"
+    finally:
+        m._keep.clear()
+        _keep(u, False)
+
+
 def test_probe_reasons(monkeypatch):
     """«Online» = DNS und HTTPS mit gültigem Zertifikat; sonst dns, time (Uhr falsch) oder https."""
     import socket

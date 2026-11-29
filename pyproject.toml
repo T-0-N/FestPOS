@@ -5,8 +5,21 @@ target-version = "py313"
 extend-exclude = ["deploy/wheels"]
 
 [tool.ruff.lint]
-# Pyflakes (unbenutzte/undefinierte Namen), Syntaxfehler, einige Bugbear-Regeln
-select = ["F", "E9", "B006", "B007", "B012", "B023", "B904"]
+# Pyflakes (unbenutzte/undefinierte Namen), Syntaxfehler, alle Bugbear-Regeln ausser: B008 (FastAPI: Depends/Query
+# als Vorgabewert ist so gewollt), B905 (zip ohne strict: die Listen sind überall gleich lang gebaut)
+select = ["F", "E9", "B"]
+ignore = ["B008", "B905"]
+
+[tool.mypy]
+# Typprüfung der Module, an denen Geld hängt (Bestellung, Kassenbuch, Tische, Quittungen, Datenbank). Weitere Module
+# nach und nach dazunehmen; importierte Module werden mitgelesen, aber nicht gemeldet.
+files = ["app/orders.py", "app/ledger.py", "app/ledger_base.py", "app/ledger_calc.py", "app/ledger_pdf.py",
+         "app/tabs.py", "app/store.py", "app/options.py", "app/tips.py", "app/stock.py", "app/receipts.py"]
+python_version = "3.13"
+follow_imports = "silent"
+ignore_missing_imports = true
+warn_unused_ignores = true
+disable_error_code = ["annotation-unchecked"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

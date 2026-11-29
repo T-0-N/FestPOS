@@ -47,7 +47,7 @@ def period(store: Store, orders: list[dict]) -> dict:
         return empty
     by_id = {o["id"]: o for o in orders}
     marks = ",".join("?" * len(by_id))
-    rows = [(r["order_id"], None, r["amount_cents"]) for r in store.query(
+    rows: list[tuple[int, str | None, int]] = [(r["order_id"], None, r["amount_cents"]) for r in store.query(
         f"SELECT order_id, amount_cents FROM tips WHERE amount_cents>0 AND order_id IN ({marks}) ORDER BY order_id",
         tuple(by_id))]
     # Payrexx: Trinkgeld ist im Betrag; zurückerstattet wird zuerst der Rest, das Trinkgeld nur mit allem. T45: wie
@@ -74,7 +74,7 @@ def period(store: Store, orders: list[dict]) -> dict:
     out = []
     for oid, kind, cents in sorted(rows, key=lambda x: x[0]):
         o = by_id[oid]
-        pay = kind or (o.get("payment") if o.get("payment") in KINDS else "none")
+        pay = kind or (o["payment"] if o.get("payment") in KINDS else "none")
         who = lb.device_label(o.get("device_cert"), o.get("device")) or "?"
         by_payment[pay] += cents
         by_device[who] += cents

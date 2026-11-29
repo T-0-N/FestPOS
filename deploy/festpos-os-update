@@ -9,8 +9,15 @@
   festpos-os-update --stand       nur den Stand schreiben
 
 Aus dem Paket kommt nur, was hier installiert und älter ist (oder als neu nötig markiert, z.B. ein neuer Kernel);
-jede Datei mit der SHA-256 aus liste.json. Vorher und bei einem Fehler: dpkg --configure -a und apt-get -f install
-(ohne Download) – so bleibt das System nie halb erneuert stehen. FestPOS selbst ist davon nicht betroffen.
+jede Datei mit der SHA-256 aus liste.json. Eingespielt wird mit leerer Quellenliste: apt kennt nur, was installiert
+ist, und die Dateien des Pakets – es lädt nichts. (Nicht mit --no-download: damit installiert apt keine .deb-Dateien,
+«Pathname to install is not absolute».) apt entfernt nie ein Paket (--no-remove, sonst könnte z.B. NetworkManager
+verschwinden): verlangt das Update das, lehnt apt ab, nichts ändert sich, Stand «fehlgeschlagen». Vorher und bei einem
+Fehler wird repariert: dpkg --configure -a und apt-get -f install (ohne Download). Brach apt mitten im Einspielen ab,
+macht das die Installation fertig (nicht rückgängig), Stand «repariert». Gelingt die Reparatur nicht (z.B. ein Paket
+lässt sich nicht einrichten), bleibt der halb erneuerte Stand mit «fehlgeschlagen» – dann von Hand nachsehen
+(sudo dpkg --audit); beim nächsten Start versucht es --reparieren nochmals.
+FestPOS selbst ist davon nicht betroffen.
 Ein neuer Kernel wirkt erst nach einem Neustart: den macht niemand automatisch – die Verwaltung zeigt «Neustart nötig».
 Stand für die App: /var/lib/festpos-os/stand.json (lesbar).
 Tests: FESTPOS_TEST_ROOT, FESTPOS_DPKG, FESTPOS_DPKG_QUERY, FESTPOS_APT_GET.
@@ -18,6 +25,7 @@ Tests: FESTPOS_TEST_ROOT, FESTPOS_DPKG, FESTPOS_DPKG_QUERY, FESTPOS_APT_GET.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +42,8 @@ APT = os.environ.get("FESTPOS_APT_GET", "apt-get")
 SECURITY_LIST = (                                         # --online: nur Sicherheitsquellen
     "deb http://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware\n"
     "deb http://archive.raspberrypi.com/debian bookworm main\n")
-APT_OPTS = ["-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+APT_OPTS = ["-y", "--no-remove", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+EMPTY = Path(f"{R}/var/lib/festpos-os/leer")                # leere Quellenliste fürs Einspielen aus dem Paket
 ENV = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C", "NEEDRESTART_MODE": "l"}
 
 
@@ -82,15 +91,31 @@ def newer(a: str, b: str) -> bool:
 
 
 def broken() -> bool:
+    """Halb installierte Pakete? Lief die Prüfung nicht durch (Zeit um, Fehler), gilt das auch als kaputt."""
     p = run([DPKG, "--audit"], 120)
-    return bool(p.stdout.strip())
+    return p.returncode != 0 or bool(p.stdout.strip())
 
 
 def repair() -> bool:
     """Abgebrochenes dpkg/apt zu Ende bringen (ohne Download) -> danach in Ordnung?"""
     run([DPKG, "--configure", "-a"], 1800)
-    run([APT, "-f", "install", "--no-download", *APT_OPTS], 1800)
-    return not broken()
+    ok = run([APT, "-f", "install", "--no-download", *APT_OPTS], 1800).returncode == 0
+    return not broken() and ok
+
+
+def only_local() -> list[str]:
+    """apt-Optionen: keine Paketquellen (leere Liste, leerer Ordner) und keinen Paket-Cache schreiben – apt sieht nur
+    das Installierte und die Dateien auf der Befehlszeile, kann also nichts laden."""
+    (EMPTY / "sources.list.d").mkdir(parents=True, exist_ok=True)
+    (EMPTY / "sources.list").write_text("")
+    return ["-o", f"Dir::Etc::SourceList={EMPTY}/sources.list", "-o", f"Dir::Etc::SourceParts={EMPTY}/sources.list.d",
+            "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="]
+
+
+def at_target(name: str, arch: str, version: str) -> bool:
+    """Installiert und mindestens diese Version? Scheitert der Vergleich, gilt das als nein."""
+    cur = installed(name, arch)
+    return cur is not None and run([DPKG, "--compare-versions", cur, "ge", version], 60).returncode == 0
 
 
 def from_package(src: Path) -> int:
@@ -103,7 +128,7 @@ def from_package(src: Path) -> int:
     if broken() and not repair():                          # zuerst ein abgebrochenes dpkg fertig (sonst sähe ein
         write_stand(result="failed", error="broken")      # halb installiertes Paket wie «nicht installiert» aus)
         return 1
-    sel, size = [], 0
+    sel, want, size = [], [], 0
     for it in items if isinstance(items, list) else []:
         f = (src / str(it.get("file", ""))).resolve()
         if src.resolve() not in f.parents or not f.is_file() or f.is_symlink():
@@ -119,6 +144,7 @@ def from_package(src: Path) -> int:
             write_stand(result="failed", error="sha256")
             return 1
         sel.append(f)
+        want.append((str(it.get("name")), str(it.get("arch")), str(it.get("version"))))
         size += f.stat().st_size
     if not sel:
         log("Betriebssystem: schon auf dem Stand des Pakets")
@@ -130,12 +156,15 @@ def from_package(src: Path) -> int:
         write_stand(result="failed", error="space", open=len(sel))
         return 1
     log(f"Betriebssystem: {len(sel)} Pakete einspielen (Stand {meta.get('date')})")
-    p = run([APT, "install", "--no-download", "--no-install-recommends", *APT_OPTS, *map(str, sel)])
+    p = run([APT, "install", "--no-install-recommends", *APT_OPTS, *only_local(), *map(str, sel)])
     if p.returncode:
         log("Betriebssystem: apt meldet einen Fehler – repariere")
         log((p.stderr or p.stdout)[-1500:])
-        ok = repair()
-        write_stand(result="repaired" if ok else "failed", error=(p.stderr or "apt").strip()[-300:], open=len(sel))
+        half = broken()                                       # mitten im Einspielen abgebrochen? sonst blieb alles
+        ok = repair()                                         # wie es war (z.B. apt lehnt ab): dann «fehlgeschlagen»
+        left = [w for w in want if not at_target(*w)]         # «repariert» nur, wenn danach alles auf dem Stand ist
+        write_stand(result="repaired" if half and ok and not left else "failed",
+                    error=(p.stderr or "apt").strip()[-300:], open=len(left))
         return 1
     kernel = any("linux-image" in f.name or "raspi-firmware" in f.name for f in sel)
     write_stand(result="ok", date=meta.get("date"), open=0, error="", installed=len(sel), kernel_new=kernel)
@@ -157,8 +186,15 @@ def online() -> int:
         return 1
     p = run([APT, *opts, "upgrade", "--with-new-pkgs", *APT_OPTS])
     if p.returncode:
+        half = broken()
         ok = repair()
-        write_stand(result="repaired" if ok else "failed", error=(p.stderr or "apt").strip()[-300:])
+        write_stand(result="repaired" if half and ok else "failed", error=(p.stderr or "apt").strip()[-300:])
+        return 1
+    held = re.search(r"(\d+) not upgraded", p.stdout or "")
+    if held and int(held.group(1)):                          # zurückgehalten (z.B. müsste etwas weg): nicht «ok»
+        names = re.search(r"have been kept back:\n((?:  .*\n)+)", p.stdout or "")
+        write_stand(result="failed", open=int(held.group(1)), online=True,
+                    error="kept back: " + (" ".join(names.group(1).split()) if names else held.group(0))[:280])
         return 1
     write_stand(result="ok", date=time.strftime("%Y-%m-%d"), open=0, error="", online=True)
     return 0

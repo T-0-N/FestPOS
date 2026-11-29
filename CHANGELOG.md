@@ -8,7 +8,16 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+## [1.1.0]
+
 ### Neu
+- **Preis beim Kassieren im Tagesabschluss.** Das Handheld schickt mit jeder Bestellung das Total und die Zeit, mit
+  denen kassiert wurde. Wurde ein Preis geändert, während die Bestellung offline wartete, steht die Abweichung im
+  Protokoll, in der Bestellung und im Tagesabschluss (Seite und PDF) – die Differenz in der Kasse ist erklärbar.
+  Die Bestellung zeigt auch, wann am Handheld kassiert wurde, wenn sie später ankam.
+- **Optionen auf dem Server geprüft.** Fehlt eine Pflichtauswahl oder gibt es eine Auswahl nicht mehr, geht die
+  Bestellung weiter durch (Offline-Puffer), das Handheld zeigt einen Hinweis, das Protokoll einen Eintrag.
+- **Storno am Handheld:** Hinweis, dass die Restmenge nicht zurückgebucht wird.
 - **Gateway, DNS & Zeitserver einstellbar.** Geräte & Netz › Netz & Internet, oben: **automatisch** (wie bisher:
   mobiler Router oder der Pi), **fester Router** (z.B. Firewall im Firmennetz, mit eigenen DNS-Servern) für die Pi und
   die Handhelds, oder **ohne Internet** (geschlossenes Netz); ein eigener Zeitserver in jeder Art. Gespeichert in
@@ -27,6 +36,14 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   Firewall, DHCP, Zeitserver, Zertifikate und die Vorschläge in der Verwaltung rechnen mit dem gewählten Netz.
 
 ### Sicherheit
+- **Kassenbuch und Bestellung genauer geprüft.** Teilzahlungen «Payrexx» vom Handheld zählen nur, soweit eine bestätigte
+  Kartenzahlung der Bestellung sie deckt (sonst wie die Zahlart der Bestellung) – wie schon bei der Zahlart der
+  Bestellung. Teilzahlungen werden im Schreibbefehl gegen das Total und einen Abschluss geprüft (ein Storno
+  dazwischen lässt keine Überzahlung zurück), das Protokoll nennt nur, was wirklich geschah. Ein Zahlungsschlüssel
+  eines anderen Tisches oder einer anderen Bestellung wird mit 409 abgelehnt statt still übergangen; die Schlüssel
+  am Handheld entstehen aus kryptographischem Zufall. Dieselbe Bestellnummer mit anderem Inhalt lehnt der Server ab.
+- **Hinweise in der Übersicht:** Gerätezertifikate aus (jedes Gerät im WLAN kann bestellen) und, bei 3 Pi, Datenbank
+  zwischen den Pi unverschlüsselt (`RAFT_TLS=0`).
 - **Korrekturen nach Review:** Eine unlesbare Liste zurückgezogener Update-Schlüssel sperrt alle Schlüssel (statt sie
   zu übergehen); beim Schlüsselwechsel zuerst die neuen ablegen. Zweiter Faktor: ein eingeschalteter lässt sich nicht
   mit der Sitzung allein ersetzen, jeder Code gilt auch bei gleichzeitigen Anfragen nur einmal. Bootloader: Werte aus
@@ -110,6 +127,17 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   Wiederherstellungs-Karte (Anleitung).
 
 ### Behoben
+- **Sicherheitsupdates aus dem Update-Paket wurden nie eingespielt.** apt installiert mit `--no-download` keine
+  Paketdateien («Pathname to install is not absolute»). Eingespielt wird jetzt mit leerer Quellenliste: apt sieht nur
+  das Installierte und die Dateien des Pakets und lädt nichts. Die Reparatur danach (`apt-get -f install`) entfernt
+  nie mehr Pakete (`--no-remove`) – sie konnte z.B. NetworkManager entfernen; müsste etwas weg, steht der Stand auf
+  «fehlgeschlagen». «Abgebrochen, repariert» nur noch, wenn apt mitten im Einspielen abbrach und danach alle Pakete
+  auf dem Stand sind; «Mit Internet holen» meldet zurückgehaltene Pakete als «fehlgeschlagen» statt «in Ordnung».
+- **Internet «dauerhaft verbunden»: schneller ein anderer Weg.** Startet der Pi mit dem WLAN neu oder verliert er es,
+  verbinden die anderen Pi nach ein bis zwei Minuten neu, statt drei Prüfungen abzuwarten; wer jetzt die
+  VIP hat, geht selbst ans WLAN. Ein Pi, dessen eigene Prüfung scheitert, wird nicht mehr als Weg gewählt.
+- **Wartung › Wiederherstellen lud auf den Pi nicht** (Fehler im Punkt «Sicherung auf USB-Stick», sobald die
+  Sicherung eingerichtet ist).
 - **Internet «dauerhaft verbunden» bricht nach Neustart oder Update nicht mehr ab.** Nach einem Neustart der App (auch
   beim Update) übernimmt sie die bestehende Verbindung, statt sie abzubauen; während eines Updates bleibt der Funk an,
   und Internet-Aufträge laufen in einem eigenen Dienst (`festpos-update-netz`), statt hinter dem Update zu warten.
@@ -119,6 +147,11 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   Weg). WLAN: Land CH im Image und beim Verbinden, Suche bis 30 s, mit 3 Pi nur der Pi mit der VIP am Hotspot.
 
 ### Geändert
+- **Kassenbuch aufgeteilt:** Rechnung ohne Datenbank in `app/ledger_calc.py`, PDF in `app/ledger_pdf.py` (ohne
+  Änderung im Verhalten). Die Schranken der App (Handy-Port, Verwaltungs-Port, Sperrliste, Kopfzeilen) laufen als eine
+  ASGI-Middleware statt acht einzelner Schichten. Die Kennzahlen der Übersicht lesen die ganze Saison nur noch, wenn
+  eine Bestellung oder ein Storno dazukam. Typprüfung (mypy) für die Kassen-Module und alle Bugbear-Regeln von ruff in
+  `tools/check.sh`.
 - **Python-Pakete und GitHub Actions aktualisiert:** Pillow 13.0, ReportLab 5.1, python-multipart 0.0.34, Starlette
   1.10, Pydantic 2.14.4 und weitere; in der CI checkout 7, setup-python 7, setup-java 6 und attest-build-provenance 4.
 - **Einfache Statusanzeige** (`/status-einfach`, iPad mini mit iOS 9): aktualisiert sich ohne weisses Aufblitzen –

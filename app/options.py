@@ -144,6 +144,60 @@ def label_choices(defn: dict | None, values: list[str]) -> list[str]:
     return out
 
 
+def check_choices(defn: dict | None, labels: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Gewählte Optionen (wie label_choices sie liefert) gegen die Definition des Produkts prüfen ->
+    (unbekannte Auswahlen, Pflichtgruppen ohne Auswahl, mehrdeutige Auswahlen). Mehrdeutig: dieselbe Auswahl ohne
+    Gruppennamen in mehreren Gruppen («ohne» bei Zucker und Milch) – sie zählt für keine davon. Nur zum Melden: die
+    Bestellung geht trotzdem durch (siehe clean_choice_list – Offline-Puffer, Optionen inzwischen geändert)."""
+    groups = (defn or {}).get("groups") or []
+    hit = [False] * len(groups)
+    unknown, ambiguous, plain_left = [], [], []
+    for v in labels:                                   # zuerst die mit Gruppennamen («Zucker: ohne») – eindeutig
+        lv = v.lower()
+        named = [gi for gi, g in enumerate(groups) if g["name"] and any(lv == f"{g['name']}: {c}".lower()
+                                                                      for c in g["choices"])]
+        if named:
+            hit[named[0]] = True
+        else:
+            plain_left.append(v)
+    # dann ohne Namen: auf die Gruppen, die noch keine Auswahl haben. Was zu mehreren offenen Gruppen passt, wartet, bis
+    # die eindeutigen zugeordnet sind (["ohne", "Hafer"]: «Hafer» belegt Milch, dann ist «ohne» eindeutig)
+    pending = []
+    for v in plain_left:
+        plain = [gi for gi, g in enumerate(groups) if any(v.lower() == c.lower() for c in g["choices"])]
+        if plain:
+            pending.append((v, plain))
+        else:
+            unknown.append(v)
+    while pending:
+        rest, moved = [], False
+        for v, plain in pending:
+            open_ = [gi for gi in plain if not hit[gi]]
+            if len(plain) == 1 or len(open_) == 1:
+                hit[(open_ or plain)[0]] = True
+                moved = True
+            elif open_:
+                rest.append((v, plain))
+            # sonst: alle passenden Gruppen schon belegt – nichts zu tun
+        if not moved:
+            # ältere Apps (wie label_choices): dieselbe Auswahl so oft, wie es offene Gruppen damit gibt -> eine pro
+            # Gruppe, in Gruppen-Reihenfolge (zwei Gruppen ohne Namen, ["ohne", "ohne"]). Sonst mehrdeutig.
+            left = []
+            for lv in dict.fromkeys(v.lower() for v, _ in rest):
+                same = [(v, plain) for v, plain in rest if v.lower() == lv]
+                open_ = sorted({gi for _, plain in same for gi in plain if not hit[gi]})
+                if len(same) == len(open_):
+                    for gi in open_:
+                        hit[gi] = True
+                else:
+                    left += [v for v, _ in same]
+            ambiguous += left                      # passt weiter zu mehreren offenen Gruppen: für keine zählen
+            break
+        pending = rest
+    missing = [g["name"] or "?" for gi, g in enumerate(groups) if g.get("required") and not hit[gi]]
+    return unknown, missing, ambiguous
+
+
 def group_label(defn: dict | None, gi: int, choice: str) -> str:
     """Auswahl `choice` der Gruppe Nummer `gi`, mit Gruppennamen, wenn eine andere Gruppe gleich heisst
     («Beilage: Pommes» neben «Extra: Pommes») – wie die Bestell-App (static/app/order.js, optLabel)."""

@@ -87,6 +87,8 @@ RENDER.closing = async () => {
       </div>
       ${s.payrexx?.count || cr.count || lp.count ? `<p class="hint" id="prxline">${th("ledger.pdf.payrexx", { count: s.payrexx.count })}: <b>${chf(s.payrexx.cents)}</b></p>` : ""}
       ${s.payrexx?.manual?.count ? `<div class="warnbox" id="prxmanual"><p>${th("ledger.pdf.payrexx_manual", { count: s.payrexx.manual.count })}: <b>${chf(s.payrexx.manual.cents)}</b></p></div>` : ""}
+      ${s.price_diff?.count ? `<div class="warnbox" id="pricediff"><p>${th("ledger.pdf.price_diff", { count: s.price_diff.count })}: <b>${chf(s.price_diff.cents)}</b></p>
+        <p class="hint">${th("admin.closing.price_diff_hint", { orders: s.price_diff.list.map((x) => `#${x.order}`).join(", ") })}</p></div>` : ""}
       ${lp.count ? `<p class="hint" id="lateline">${th("ledger.pdf.late_payments", { count: lp.count, tip: chf(lp.tip) })}: <b>+${chf(lp.cents)}</b></p>` : ""}
       ${cr.count ? `<p class="hint" id="corrline">${th("ledger.pdf.corrections", { count: cr.count, tip: chf(cr.tip) })}: <b>−${chf(cr.cents)}</b></p>` : ""}
       <div class="form" style="margin-top:10px"><label class="grow">${th("admin.closing.note")}<input name="note" maxlength="300"></label></div>
@@ -189,6 +191,8 @@ document.addEventListener("click", async (e) => {
 // Protokoll: wer hat wann was geändert (Preise, Einstellungen, Stornos, Abschlüsse …)
 const AUDIT_ACTIONS = {
   settings: "admin.audit.a_settings", storno: "admin.audit.a_storno", payment: "admin.audit.a_payment", closing: "admin.audit.a_closing",
+  order_options: "admin.audit.a_order_options", price_diff: "admin.audit.a_price_diff", order_part_pay: "admin.audit.a_order_part_pay",
+  order_part_undo: "admin.audit.a_order_part_undo", order_part_payrexx_unconfirmed: "admin.audit.a_order_part_payrexx_unconfirmed",
   product_create: "admin.audit.a_product_create", product_update: "admin.audit.a_product_update", product_delete: "admin.audit.a_product_delete",
   product_vat: "admin.audit.a_product_vat", category_create: "admin.audit.a_category_create", category_update: "admin.audit.a_category_update",
   category_delete: "admin.audit.a_category_delete", import: "admin.audit.a_import", restore: "admin.audit.a_restore",

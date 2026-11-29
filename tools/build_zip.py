@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 from app.release import windows_line_endings  # noqa: E402  (nur Standardbibliothek; dieselbe Regel wie auf dem Pi)
 sys.path.insert(0, str(ROOT / "tools"))
 import pakete  # noqa: E402
-SKIP_DIRS = {"__pycache__", ".ruff_cache", ".pytest_cache", ".git", "dist", "scratch"}
+SKIP_DIRS = {"__pycache__", ".ruff_cache", ".mypy_cache", ".pytest_cache", ".git", "dist", "scratch"}
 SKIP_FILES = {"deploy/festpos.conf"}
 # Was nur ins Entwicklungs-Repo gehört, steht dort in .oeffentlich/ohne.txt – das Paket entspricht dann dem
 # öffentlichen Stand. Im öffentlichen Repo gibt es die Datei nicht (und nichts davon).

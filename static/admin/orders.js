@@ -62,6 +62,8 @@ async function loadOrders() {
     ${r.orders.length >= 500 ? `<p class="hint">${th("admin.orders.limited")}</p>` : ""}`
     : `<p class="hint">${th(ORD.q.trim() ? "admin.orders.none_found" : ORD.scope === "open" ? "admin.orders.none_open" : "admin.orders.none")}</p>`;
 }
+// Zeit am Handy beim Kassieren: nur zeigen, wenn die Bestellung mehr als 2 Minuten später ankam (offline gewartet)
+const phoneLate = (o) => !!o.client_at && Date.parse(o.created_at) - Date.parse(o.client_at) > 120000;
 const capFirst = (s) => (s ? s.charAt(0).toLocaleUpperCase() + s.slice(1) : s);
 
 // Eine Bestellung: Positionen, Stornos, Zahlart ändern und stornieren (ab Festleitung, nur vor dem Tagesabschluss)
@@ -78,7 +80,9 @@ async function openOrder(id) {
     <h3>${th("admin.orders.detail_title", { no: orderNo(o.id) })}${o.test ? ` <span class="testtag">${th("admin.orders.test")}</span>` : ""}${o.no_print ? ` <span class="nbtag">${th("admin.orders.no_print")}</span>` : ""}</h3>
     ${o.no_print ? `<p class="hint">${th("admin.orders.no_print_hint")}</p>` : ""}
     <p class="hint">${th("admin.orders.detail_meta", { time: fmtTime(o.created_at), word: capFirst(w.one), table: o.table_label, device: o.device || "–" })}
-      ${o.closing_id ? `<br><b>${th("admin.orders.detail_closed", { no: o.closing_id })}</b>` : ""}</p>
+      ${o.closing_id ? `<br><b>${th("admin.orders.detail_closed", { no: o.closing_id })}</b>` : ""}
+      ${phoneLate(o) ? `<br>${th("admin.orders.detail_client_at", { time: fmtTime(o.client_at) })}` : ""}
+      ${o.client_total != null && o.client_total !== o.total_cents ? `<br><b>${th("admin.orders.detail_client_total", { total: chf(o.client_total) })}</b>` : ""}</p>
     <div class="scroll"><table class="tbl"><thead><tr><th>${th("admin.orders.item")}</th><th class="num">${th("admin.orders.qty")}</th>
       <th class="num">${th("admin.orders.price")}</th><th class="num">${th("admin.orders.col_cancelled")}</th>
       ${edit && anyLeft ? `<th class="num">${th("admin.orders.storno_now")}</th>` : ""}</tr></thead><tbody>

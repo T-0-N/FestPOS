@@ -8,7 +8,7 @@
 "use strict";
 let TAP = null;         // { id, key, amount, tip, part, onPaid, launch, timer, last, started }
 const tapOn = () => !!S.boot?.payrexx && !!S.pay && S.pay.status === "sent" && !S.tour && !(S.pay.tabMode && !S.pay.tab);
-const tapKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+const tapKey = () => randKey("t");
 
 function tapBtn(act, label, extra = "") {
   return tapOn() ? `<button class="alt tappay" data-act="${act}" ${extra}>${esc(label)}</button>` : "";

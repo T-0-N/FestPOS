@@ -16,6 +16,13 @@ ruff check app tests tools deploy/festpos-rqcheck.py deploy/festpos-redirect.py 
   deploy/festpos-update deploy/festpos-sicherung deploy/festpos-wiederherstellen deploy/festpos-handy-usb deploy/festpos-karte deploy/pi-gen/os_list.py \
   deploy/festpos-druckernetz.py deploy/festpos-krypt deploy/festpos-netz || fehler=1
 
+schritt "mypy (Kassen-Module)"
+if python3 -m mypy --version >/dev/null 2>&1; then
+  python3 -m mypy || fehler=1
+else
+  echo "mypy fehlt – pip install -r requirements-dev.txt"; fehler=1
+fi
+
 schritt "shellcheck"
 if command -v shellcheck >/dev/null; then
   shellcheck -S warning deploy/*.sh deploy/festpos-rqlited deploy/festpos-notfall deploy/festpos-zuruecksetzen \

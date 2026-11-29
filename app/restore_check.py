@@ -143,7 +143,7 @@ def _backup_item() -> dict | None:
     st = backup_mod.read_status() or {}
     ok = st.get("state") == "ok" and time.time() - (st.get("at") or 0) < backup_mod.OLD_S
     single = len(Config.peers) <= 1
-    return _item("usb", "ok" if ok else ("warn" if single else "manual"), state=st.get("state"),
+    return _item("usb", "ok" if ok else ("warn" if single else "manual"), backup=st.get("state"),
                  last_ok=st.get("last_ok"), code=st.get("code"))
 
 

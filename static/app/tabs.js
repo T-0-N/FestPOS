@@ -181,7 +181,7 @@ async function openTabPayFor(label) {
 }
 
 // Zahlungen an den Server: neue Einträge (ohne key) senden, entfernte (rückgängig) zurücknehmen
-const tabKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+const tabKey = () => randKey("k");
 // tab: der Tisch, zu dem die Anfrage gehört – nie der eben offene Bildschirm (ein Abgleich kann länger dauern)
 async function tabPost(tab, path, body) {
   let r;

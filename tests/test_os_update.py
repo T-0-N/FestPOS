@@ -136,7 +136,8 @@ d = Path(os.environ["FAKE_DIR"]); a = sys.argv[1:]
 (d / "log").open("a").write("dpkg " + " ".join(a) + "\n")
 if a[:1] == ["--compare-versions"]:
     key = lambda v: [int(x) if x.isdigit() else x for x in v.replace("~", ".").replace("-", ".").split(".")]
-    sys.exit(0 if key(a[1]) > key(a[3]) else 1)
+    ok = {"gt": key(a[1]) > key(a[3]), "ge": key(a[1]) >= key(a[3])}[a[2]]
+    sys.exit(0 if ok else 1)
 if a == ["--audit"]:
     f = d / "audit"
     print(f.read_text() if f.exists() else "")
@@ -159,10 +160,30 @@ import os, sys
 from pathlib import Path
 d = Path(os.environ["FAKE_DIR"])
 (d / "log").open("a").write("apt-get " + " ".join(sys.argv[1:]) + "\n")
+if "--no-download" in sys.argv and any(a.endswith(".deb") for a in sys.argv):    # wie das echte apt
+    print("E: Internal Error, Pathname to install is not absolute 'x.deb'", file=sys.stderr)
+    sys.exit(100)
+if "install" in sys.argv and "-f" not in sys.argv and (d / "apt-refuse").exists():
+    print("E: Packages need to be removed but remove is disabled.", file=sys.stderr)
+    sys.exit(100)
 if "install" in sys.argv and "-f" not in sys.argv and (d / "apt-fail").exists():
+    # mitten im Einspielen abgebrochen: die ersten n Dateien sind entpackt (dpkg-query sieht die neue Version)
+    import json
+    debs = [a.rsplit("/", 1)[-1][:-4].split("_") for a in sys.argv if a.endswith(".deb")]
+    n = int((d / "apt-fail").read_text() or 0) or len(debs)
+    inst = json.loads((d / "installed.json").read_text())
+    inst.update({name: ver for name, ver, _ in debs[:n]})
+    (d / "installed.json").write_text(json.dumps(inst))
     (d / "audit").write_text("halb konfiguriert")
     print("E: Sub-process /usr/bin/dpkg returned an error code (1)", file=sys.stderr)
     sys.exit(100)
+if "-f" in sys.argv and (d / "apt-f-fail").exists():
+    sys.exit(100)
+if "upgrade" in sys.argv:
+    held = (d / "kept").read_text() if (d / "kept").exists() else ""
+    if held:
+        print("The following packages have been kept back:\n  " + held + "\n")
+    print(f"1 upgraded, 0 newly installed, 0 to remove and {len(held.split())} not upgraded.")
 sys.exit(0)
 '''
 
@@ -200,21 +221,76 @@ def test_pi_installs_only_older_installed_and_new(pi):
     p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
     assert p.returncode == 0, p.stdout + p.stderr
     inst = [ln for ln in log.splitlines() if ln.startswith("apt-get install")]
-    assert len(inst) == 1 and "--no-download" in inst[0] and "--force-confold" in inst[0]
+    assert len(inst) == 1 and "--no-download" not in inst[0] and "--force-confold" in inst[0]
+    assert "--no-remove" in inst[0] and "Dir::Etc::SourceList=" in inst[0]          # nur die Dateien, nie entfernen
+    src = inst[0].split("Dir::Etc::SourceList=")[1].split()[0]
+    assert Path(src).read_text() == "" and str(pi["root"]) in src
     assert "openssl_3.0.15" in inst[0] and "linux-image" in inst[0]                   # älter installiert / neu nötig
     assert "curl_" not in inst[0] and "vim_" not in inst[0]                            # gleich / nicht installiert
     assert stand["result"] == "ok" and stand["date"] == "2026-11-20" and stand["installed"] == 2 and stand["kernel_new"]
 
 
 def test_pi_refuses_bad_checksum_and_repairs_after_apt_error(pi):
+    start = (pi["fake"] / "installed.json").read_text()
     deb = next((pi["pkg"] / "debs").glob("openssl_*"))
     deb.write_bytes(b"veraendert")
     p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
     assert p.returncode == 1 and stand["result"] == "failed" and stand["error"] == "sha256" and "apt-get install" not in log
     deb.write_bytes(b"deb openssl")
-    (pi["fake"] / "apt-fail").write_text("1")
+    (pi["fake"] / "apt-fail").write_text("")                       # mittendrin abgebrochen, alles entpackt
     p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
     assert p.returncode == 1 and stand["result"] == "repaired" and "dpkg --configure -a" in log and "apt-get -f install" in log
+    assert all("--no-remove" in ln for ln in log.splitlines() if ln.startswith("apt-get"))   # Reparatur entfernt nichts
+    (pi["fake"] / "installed.json").write_text(start)
+    (pi["fake"] / "apt-refuse").write_text("1")                    # apt lehnt ab, nichts angefangen: fehlgeschlagen
+    p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
+    assert p.returncode == 1 and stand["result"] == "failed" and "remove is disabled" in stand["error"]
+
+
+
+def test_pi_repaired_only_when_everything_is_installed(pi):
+    """Abgebrochen und repariert: «repariert» nur, wenn danach jedes Paket auf dem Stand ist; sonst «fehlgeschlagen»
+    mit den offenen. Scheitert die Reparatur selbst (apt -f) oder läuft dpkg --audit nicht: «fehlgeschlagen»."""
+    import json as j
+    start = (pi["fake"] / "installed.json").read_text()
+    (pi["fake"] / "apt-fail").write_text("1")                      # nur das erste Paket entpackt
+    p, stand, _ = pi["run"]("--paket", str(pi["pkg"]))
+    assert stand["result"] == "failed" and stand["open"] == 1
+    (pi["fake"] / "installed.json").write_text(start)
+    (pi["fake"] / "apt-fail").write_text("")                       # alle entpackt
+    p, stand, _ = pi["run"]("--paket", str(pi["pkg"]))
+    assert stand["result"] == "repaired" and stand["open"] == 0
+    (pi["fake"] / "installed.json").write_text(start)
+    (pi["fake"] / "apt-f-fail").write_text("1")                    # Reparatur mit apt scheitert
+    p, stand, _ = pi["run"]("--paket", str(pi["pkg"]))
+    assert stand["result"] == "failed"
+    (pi["fake"] / "apt-f-fail").unlink()
+    (pi["fake"] / "installed.json").write_text(start)
+    (pi["fake"] / "apt-fail").write_text("")
+    real = (pi["fake"] / "dpkg").read_text()                       # Vergleich scheitert nach dem Abbruch: nicht
+    (pi["fake"] / "dpkg").write_text(real.replace('if a[:1] == ["--compare-versions"]:',   # «repariert»
+        'if a[:1] == ["--compare-versions"] and a[2] == "ge":\n    sys.exit(2)\nif a[:1] == ["--compare-versions"]:'))
+    p, stand, _ = pi["run"]("--paket", str(pi["pkg"]))
+    assert stand["result"] == "failed" and stand["open"] == 2
+    assert j.loads(start)["openssl"] == "3.0.11"
+
+
+def test_pi_failed_audit_counts_as_broken(pi, tmp_path):
+    dpkg = Path(pi["fake"] / "dpkg")
+    dpkg.write_text(dpkg.read_text().replace('if a == ["--audit"]:', 'if a == ["--audit"]:\n    sys.exit(2)'))
+    p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
+    assert p.returncode == 1 and stand["result"] == "failed" and stand["error"] == "broken"
+    assert "apt-get install" not in log
+
+
+def test_pi_online_kept_back_is_not_ok(pi):
+    (pi["fake"] / "kept").write_text("openssl libssl3")
+    p, stand, _ = pi["run"]("--online")
+    assert p.returncode == 1 and stand["result"] == "failed" and stand["open"] == 2
+    assert stand["error"] == "kept back: openssl libssl3"
+    (pi["fake"] / "kept").unlink()
+    p, stand, _ = pi["run"]("--online")
+    assert p.returncode == 0 and stand["result"] == "ok" and stand["open"] == 0
 
 
 def test_pi_repair_at_boot_and_stand(pi):

@@ -315,3 +315,21 @@ def test_new_sql_on_sqlite_and_rqlite(store):
                   "(1, 'rq-sql-1', 1, 'x', '[]', 0, ?, '2026-11-02T20:00:00')", ('{"design": {"logo": "keep1"}}',)),
                  DROP_UNUSED_IMAGES])
     assert {r["id"] for r in store.query("SELECT id FROM images")} == {"keep1"}
+
+
+def test_same_key_on_other_table_is_not_lost_silently(srv):
+    """Ein Zahlungsschlüssel gilt pro Tisch: nochmals gesendet = dieselbe Zahlung; an einem anderen Tisch 409 statt still
+    übergangen (sonst fehlte dort die Zahlung)."""
+    c = srv
+    _reset(c, "open", "own_lead")
+    _order(c, "21", "XCover 1", [("Mineral", 1)])
+    _order(c, "22", "XCover 1", [("Mineral", 1)])
+    tabs = {t["table"]: t for t in _tabs(c)}
+    key = str(uuid.uuid4())
+    body = {"key": key, "amount_cents": 200, "payment": "cash"}
+    assert c.post(f"/api/tabs/{tabs['21']['id']}/pay", headers=H("XCover 1"), json=body).status_code == 200
+    assert c.post(f"/api/tabs/{tabs['21']['id']}/pay", headers=H("XCover 1"), json=body).status_code == 200
+    r = c.post(f"/api/tabs/{tabs['22']['id']}/pay", headers=H("XCover 1"), json=body)
+    assert r.status_code == 409, r.text
+    tabs = {t["table"]: t for t in _tabs(c)}
+    assert tabs["21"]["paid"] == 200 and tabs["22"]["paid"] == 0

@@ -24,6 +24,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from pydantic import BaseModel, Field
 
 from . import gast as gast_mod
@@ -300,8 +301,7 @@ def _cert_id(der: bytes) -> tuple[str | None, str | None]:
     return info["serial"], info["name"]
 
 
-@app.middleware("http")
-async def device_heartbeat(request: Request, call_next):
+async def device_heartbeat(request: Request) -> Response | None:
     """Jede Anfrage der Bestell-App zählt als Lebenszeichen des Handys (für die Statusanzeige), pro Gerät: mit
     Zertifikat dessen Seriennummer, sonst IP und App-Name (T1). Mit Gerätezertifikaten zählen nur Anfragen MIT Zertifikat – sonst könnte jeder im Netz mit einem
     erfundenen Header beliebig viele «Handys» anlegen (REV-036). Die Liste ist zudem begrenzt (monitor)."""
@@ -317,36 +317,33 @@ async def device_heartbeat(request: Request, call_next):
                      request.headers.get("X-Festpos-Test") == "1",
                      request.headers.get("X-Festpos-Battery"), request.headers.get("X-Festpos-Charging"),
                      serial=serial, cert_name=cert_name)
-    return await call_next(request)
+    return None
 
 
-@app.middleware("http")
-async def revoked_gate(request: Request, call_next):
+async def revoked_gate(request: Request) -> Response | None:
     """Gesperrtes Gerätezertifikat (T3): an einer Stelle für alle Routen der App abweisen – vor dem Lebenszeichen,
     ein gesperrtes Handy erscheint also auch nicht als online. Die Prüfungen in den Routen bleiben als zweite Sicherung."""
     if rt.ready and devices.revoke_checked(request) and await db(devices.revoked_serials):
         info = devices.client_cert(request)
         if info and info["serial"] in await db(devices.revoked_serials):
             return JSONResponse({"detail": await db(devices.revoked_message, info["serial"])}, status_code=403)
-    return await call_next(request)
+    return None
 
 
-@app.middleware("http")
-async def no_cloudflare(request: Request, call_next):
+async def no_cloudflare(request: Request) -> Response | None:
     """T22: Über den Cloudflare Tunnel darf nur der Gästedienst erreichbar sein; er reicht keine Cloudflare-Header weiter.
     Kommt trotzdem eine solche Anfrage hier an, zeigt der Tunnel falsch (z.B. auf Port 8443) – dann alles sperren."""
     if "cf-ray" in request.headers or "cf-connecting-ip" in request.headers:
         log.warning("Anfrage über Cloudflare direkt an FestPOS (%s) – Tunnel muss auf localhost:8090 zeigen",
                     request.url.path[:60])
         return JSONResponse({"detail": t("err.gast.forbidden")}, status_code=403)
-    return await call_next(request)
+    return None
 
 
 _BAD_PATH = re.compile(r"[?#%\x00-\x1f\x7f]")
 
 
-@app.middleware("http")
-async def admin_port_guard(request: Request, call_next):
+async def admin_port_guard(request: Request) -> Response | None:
     # Der Pfad, nach dem auch das Routing geht (scope["path"], schon dekodiert). request.url.path taugt dafür nicht:
     # es schneidet bei «?» und «#» ab und entfernt Zeilenumbrüche – «/admin%3F/../app/order.js» sah hier wie «/admin»
     # aus und lieferte doch die Bestell-App (Review 2026-11, S8).
@@ -365,39 +362,33 @@ async def admin_port_guard(request: Request, call_next):
             return RedirectResponse("/admin.html", status_code=302)
         if not path.startswith(ADMIN_PORT_PATHS):
             return JSONResponse({"detail": t("err.path.admin_only")}, status_code=404)
-    return await call_next(request)
+    return None
 
 
-@app.middleware("http")
-async def admin_cert_gate(request: Request, call_next):
+async def admin_cert_gate(request: Request) -> Response | None:
     """«Verwaltung nur mit Gerätezertifikat»: ohne gültiges Zertifikat keine Verwaltung (auch keine
     Anmeldung) auf dem Verwaltungs-Port. Die Seite admin.html selbst lädt und zeigt dann diese Meldung."""
     path = request.scope.get("path") or request.url.path
     if rt.ready and path.startswith("/api/admin/") and await asyncio.to_thread(admin_cert_needed, request):
         return JSONResponse({"detail": t("err.login.cert_required")}, status_code=403)
-    return await call_next(request)
+    return None
 
 
-@app.middleware("http")
-async def not_ready_yet(request: Request, call_next):
+async def not_ready_yet(request: Request) -> Response | None:
     """Bis die Datenbank bereit ist, beantworten nur /api/health… Anfragen (ehrliche 503 statt Fehlern)."""
     path = request.url.path
     if not rt.ready and path.startswith("/api/") and not path.startswith(("/api/health", "/api/internal/settime", "/api/internal/time")):
         return JSONResponse({"detail": t("err.server.starting")}, status_code=503, headers={"Retry-After": "5"})
-    return await call_next(request)
+    return None
 
 
-@app.middleware("http")
-async def no_stale_app_files(request: Request, call_next):
+def no_stale_app_files(method: str, path: str, headers: MutableHeaders) -> None:
     """App-Dateien (index.html, app.js, sw.js …) immer beim Server nachfragen lassen: ohne Cache-Control
     darf der Browser sie heuristisch stundenlang als frisch behandeln – ein Update käme verspätet an (REV-021).
     Produktbilder setzen selbst «immutable», Schriften und Symbole ändern sich nicht."""
-    response = await call_next(request)
-    path = request.url.path
-    if request.method == "GET" and "cache-control" not in response.headers and \
+    if method == "GET" and "cache-control" not in headers and \
             not path.startswith(("/api/", "/media/", "/fonts/", "/icons/")):
-        response.headers["Cache-Control"] = "no-cache"
-    return response
+        headers["Cache-Control"] = "no-cache"
 
 
 # Content-Security-Policy: Seiten dürfen nur eigene Skripte laden (keine eingeschleusten, keine fremden Server)
@@ -406,16 +397,47 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
 
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("Referrer-Policy", "no-referrer")
-    if response.headers.get("content-type", "").startswith("text/html") and not request.url.path.startswith("/api/docs"):
-        response.headers.setdefault("Content-Security-Policy", CSP)        # (API-Doku nur mit FESTPOS_API_DOCS=1)
-    return response
+def security_headers(path: str, headers: MutableHeaders) -> None:
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    if headers.get("content-type", "").startswith("text/html") and not path.startswith("/api/docs"):
+        headers.setdefault("Content-Security-Policy", CSP)        # (API-Doku nur mit FESTPOS_API_DOCS=1)
 
 
+# Reihenfolge wie früher die einzelnen Middleware-Schichten (aussen -> innen); die erste Antwort gilt
+GATES = (not_ready_yet, admin_cert_gate, admin_port_guard, no_cloudflare, revoked_gate, device_heartbeat)
+
+
+class AppGates:
+    """Alle Schranken der App in EINER reinen ASGI-Middleware statt je einer BaseHTTPMiddleware-Schicht (die
+    jede Antwort nochmals durch einen eigenen Datenstrom führt – auf dem Pi bei jeder Anfrage spürbar). Jede Schranke
+    gibt eine Antwort zurück (dann ist Schluss) oder None (weiter). Kopfzeilen für Sicherheit und Cache bekommt jede
+    Antwort, auch die einer Schranke."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        request = Request(scope, receive)
+        method, path = request.method, request.url.path
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                no_stale_app_files(method, path, headers)
+                security_headers(path, headers)
+            await send(message)
+
+        for gate in GATES:
+            response = await gate(request)
+            if response is not None:
+                return await response(scope, receive, send_with_headers)
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(AppGates)
 # Ganz aussen: Verwaltung ohne Anmeldung sofort abweisen, zu grosse Anfragen ablehnen (REV-037)
 app.add_middleware(RequestGate)
 
@@ -685,6 +707,18 @@ class OrderIn(BaseModel):
     test: bool = False                                    # Testmodus der App (Übung)
     payment: str | None = Field(default=None, pattern=r"^(cash|card|twint|other)$")   # schon an der Kasse gewählt
     no_print: bool = False                                # «Nachbuchen ohne Bon»: war schon geliefert, keine Bons
+    client_total: int | None = Field(default=None, ge=0, le=100_000_000)    # Total, das das Handy beim Kassieren zeigte
+    client_at: int | None = None                          # Zeit am Handy (ms seit 1970), nur Info – unplausibel: None
+
+
+def client_time(ms: int | None) -> str | None:
+    """Zeit am Handy (ms) -> wie now_iso(); nur zur Information (die Uhr eines Handys kann falsch gehen)."""
+    if ms is None or not 10**12 <= ms <= 10**13:          # Uhr des Handys falsch (z.B. 2000-01-01): nichts speichern
+        return None
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ms / 1000))
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 @app.post("/api/orders")
@@ -715,7 +749,8 @@ async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.pho
         res = await db(create_order, store, client_uuid=o.client_uuid, table_label=o.table,
                        lines=[l.model_dump() for l in o.lines], device=name, test=o.test, print_test=print_test,
                        payment=o.payment, device_cert=cert["name"] if cert else None,
-                       tab_owner=await db(tabs_mod.owner_of, store, cert), no_print=o.no_print)
+                       tab_owner=await db(tabs_mod.owner_of, store, cert), no_print=o.no_print,
+                       client_total=o.client_total, client_at=client_time(o.client_at))
     except OrderError as e:
         await rejected(str(e))
         if e.stock:                                    # ausverkauft / nicht genug: alle Produkte und der neue Stand
@@ -826,17 +861,38 @@ async def lamp():
     return await db(status_mod.lamp)
 
 
+_season: dict = {"key": None, "row": None}
+
+
+def season_totals() -> dict:
+    """Bestellungen und Umsatz der ganzen Saison (ohne Übungen) – liest dafür alle Bestellungen. Die Übersicht fragt
+    alle paar Sekunden: neu gerechnet wird nur, wenn eine Bestellung oder ein Storno dazukam oder gelöscht wurde
+    (kleinste und grösste Nummer: Indexabfragen). Bestellungen und Stornos werden nie geändert, nur angelegt; gelöscht
+    werden alle (Saison, «Bestellungen löschen») oder nur Übungen – die zählen hier nicht mit."""
+    # mit der Zeit der neuesten: nach dem Löschen aller Bestellungen beginnen die Nummern wieder bei 1
+    key = tuple((store.query_one(
+        "SELECT (SELECT MIN(id) FROM orders) AS a, (SELECT MAX(id) FROM orders) AS b, "
+        "(SELECT created_at FROM orders ORDER BY id DESC LIMIT 1) AS c, (SELECT MIN(id) FROM cancellations) AS d, "
+        "(SELECT MAX(id) FROM cancellations) AS e, (SELECT created_at FROM cancellations ORDER BY id DESC LIMIT 1) AS f")
+        or {}).values())
+    if _season["key"] != key:
+        row = store.query_one("""
+            SELECT COUNT(*) AS orders,
+                   COALESCE(SUM(total_cents),0) - COALESCE((SELECT SUM(c.amount_cents) FROM cancellations c
+                       JOIN orders o2 ON o2.id=c.order_id WHERE o2.test=0), 0) AS total_cents
+            FROM orders WHERE test=0""")
+        _season.update(key=key, row=row)
+    return dict(_season["row"])
+
+
 @adm.get("/stats")
 async def stats():
     """Kennzahlen ohne Übungsbestellungen (Testmodus); diese werden nur gezählt. Dazu Hinweise (warnings)."""
-    row = await db(store.query_one, """
-        SELECT COUNT(*) AS orders,
-               COALESCE(SUM(total_cents),0) - COALESCE((SELECT SUM(c.amount_cents) FROM cancellations c
-                   JOIN orders o2 ON o2.id=c.order_id WHERE o2.test=0), 0) AS total_cents,
-               (SELECT COUNT(*) FROM orders WHERE closing_id IS NULL AND test=0) AS open_orders,
+    row = await db(season_totals)
+    row.update(await db(store.query_one, """
+        SELECT (SELECT COUNT(*) FROM orders WHERE closing_id IS NULL AND test=0) AS open_orders,
                (SELECT COUNT(*) FROM orders WHERE test=1) AS test_orders,
-               (SELECT COUNT(*) FROM print_jobs WHERE status IN ('failed','uncertain')) AS problems
-        FROM orders WHERE test=0""")
+               (SELECT COUNT(*) FROM print_jobs WHERE status IN ('failed','uncertain')) AS problems"""))
     row["certs_expiring"] = await db(devices.expiring_manual)     # nur die von Hand zu erneuernden (T3)
     warn, newest = await db(status_mod.backup_state)
     dup = ["device_names_dup"] if await db(device_ids.conflicts, store) else []    # Altbestand (T1): Name doppelt

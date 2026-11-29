@@ -199,7 +199,7 @@ def keep_on() -> bool:
 def keep_report() -> dict:
     """Für die anderen Pi (/api/internal/node): bin ich verbunden und gebe ich das Internet weiter?"""
     return {"up": _keep.get("state") == "up", "share": bool(_keep.get("share")), "ip": Config.node_ip or "",
-            "via": _keep.get("via"), "device": bool(_keep.get("device"))}
+            "via": _keep.get("via"), "device": bool(_keep.get("device")), "online": _keep.get("online")}
 
 
 def _probe(timeout: float = 5.0) -> str | None:
@@ -250,14 +250,32 @@ def _peer_sharing() -> dict | None:
     """Ein anderer Pi, der selbst verbunden ist (eigenes WLAN/USB-Gerät) und das Internet weitergibt (Stand der letzten
     Abfrage, höchstens 60 s alt). Nie einer, der es nur von einem dritten Pi weiterreicht – der könnte über diesen Pi
     gehen (Kreis, beide ohne Internet). Nur wer «device» ausdrücklich meldet (ältere Versionen nicht: dort hilft
-    während eines Updates das eigene Gerät oder der nächste Versuch)."""
+    während eines Updates das eigene Gerät oder der nächste Versuch). Und nie einer, dessen eigene Prüfung zuletzt
+    scheiterte (sein WLAN ist weg): über ihn ginge es auch nicht."""
     peers = getattr(getattr(rt, "monitor", None), "peers", None) or {}
     for node, p in sorted(peers.items()):
         net = (p.get("data") or {}).get("internet") or {}
         if net.get("up") and net.get("share") and net.get("device") is True and net.get("ip") \
-                and time.time() - (p.get("at") or 0) < 60:
+                and net.get("online") is not False and time.time() - (p.get("at") or 0) < 60:
             return {"node": node, "ip": net["ip"]}
     return None
+
+
+def _peer_lost(node: str) -> bool:
+    """Der Pi, über den dieser ins Internet geht, gibt sicher nicht mehr weiter: er antwortet seit einer Minute nicht
+    (z.B. Neustart) oder meldet keine Verbindung mehr. Dann gleich neu verbinden, nicht erst nach KEEP_FAILS Prüfungen –
+    hat dieser Pi jetzt die VIP, geht er selbst ans WLAN. Noch keine Antwort seit dem Start: unbekannt, also nein."""
+    p = (getattr(getattr(rt, "monitor", None), "peers", None) or {}).get(node)
+    if not p:
+        return False
+    net = (p.get("data") or {}).get("internet") or {}
+    return time.time() - (p.get("at") or 0) >= 60 or not (net.get("up") and net.get("share") and net.get("device"))
+
+
+def _peer_offline(node: str) -> bool:
+    """Der Pi meldet ausdrücklich, dass seine eigene Prüfung scheitert (fehlt «online»: unbekannt, also nein)."""
+    p = (getattr(getattr(rt, "monitor", None), "peers", None) or {}).get(node) or {}
+    return ((p.get("data") or {}).get("internet") or {}).get("online") is False
 
 
 def keep_view() -> dict:
@@ -382,10 +400,11 @@ def _wlan_not_mine() -> bool:
 
 
 def _other_wlan_holder() -> bool:
-    """Ein anderer Pi ist selbst mit dem WLAN verbunden und gibt weiter (Stand der letzten Abfrage)?"""
+    """Ein anderer Pi ist selbst mit dem WLAN verbunden und gibt weiter (Stand der letzten Abfrage)? Nicht einer, der
+    selbst kein Internet meldet: dem dieses WLAN zu überlassen hiesse, alle ohne Internet."""
     peers = getattr(getattr(rt, "monitor", None), "peers", None) or {}
     return any((n := (p.get("data") or {}).get("internet") or {}).get("up") and n.get("share") and n.get("device")
-               and time.time() - (p.get("at") or 0) < 60 for p in peers.values())
+               and n.get("online") is not False and time.time() - (p.get("at") or 0) < 60 for p in peers.values())
 
 
 def keep_tick() -> None:
@@ -407,6 +426,9 @@ def keep_tick() -> None:
         log.info("Internet dauerhaft: anderer Weg eingestellt (z.B. fester Router) – neu verbinden")
         _keep.clear()
         _net_down(force=True)
+    if _keep.get("state") == "up" and _keep.get("peer") and _peer_lost(_keep["peer"]):
+        log.info("Internet dauerhaft: Pi %s gibt nicht mehr weiter – neu verbinden", _keep["peer"])
+        _keep.clear()
     if _keep.get("state") == "up":
         reason = _probe()
         _keep.update(online=reason is None, reason=reason, checked=int(now))
@@ -422,8 +444,11 @@ def keep_tick() -> None:
         else:
             _keep["fails"] = (_keep.get("fails") or 0) + 1
             log.warning("Internet dauerhaft: nicht erreichbar (%s, %d. Mal)", reason, _keep["fails"])
-            if _keep["fails"] < KEEP_FAILS or now < (_keep.get("next") or 0):
-                return                                       # kurz weg (schwaches Netz): nicht gleich neu verbinden
+            # kurz weg (schwaches Netz): nicht gleich neu verbinden – ausser der Pi, über den es geht, meldet selbst
+            # kein Internet (dann hilft Warten nicht). Nur er offline, dieser Pi online: bleiben (kein Flattern).
+            peer_down = bool(_keep.get("peer")) and _peer_offline(_keep["peer"])
+            if (_keep["fails"] < KEEP_FAILS and not peer_down) or now < (_keep.get("next") or 0):
+                return
     elif now < (_keep.get("next") or 0):
         return
     tries = (_keep.get("tries") or 0) + 1                     # Pause bis zum nächsten Verbinden: 1, 2, 4 … 15 Minuten

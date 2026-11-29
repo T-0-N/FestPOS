@@ -25,8 +25,10 @@ const store = {
 };
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() :
   "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0; return (c === "x" ? r : (r & 3) | 8).toString(16);
+    const r = crypto.getRandomValues(new Uint8Array(1))[0] & 15; return (c === "x" ? r : (r & 3) | 8).toString(16);
   }));
+// Schlüssel für Zahlungen (Server: eindeutig über alle Bestellungen und Tische) – 122 Bit Zufall statt Math.random
+const randKey = (prefix = "") => prefix + uuid().replace(/-/g, "");
 const buzz = (ms = 12) => { try { navigator.vibrate && navigator.vibrate(ms); } catch { /* egal */ } };
 
 /** Rappen -> "1'250.50" (Schweizer Schreibweise, Bargeld in CHF – in allen Sprachen gleich) */

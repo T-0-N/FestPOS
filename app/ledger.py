@@ -9,19 +9,17 @@ Grundsätze
   * Der Tagesabschluss fasst alle offenen Bestellungen zusammen, bekommt eine fortlaufende Nummer und eine
     Prüfsumme, die mit dem vorherigen Abschluss verkettet ist. Er enthält alle Bestellungen als CSV und bleibt
     auch nach «Alle Bestellungen löschen» erhalten (10 Jahre aufbewahren: PDF und CSV herunterladen).
-Grundlagen (Prüfsummen, MWST, Protokolleintrag): ledger_base.py
+Grundlagen (Prüfsummen, MWST, Protokolleintrag): ledger_base.py · Rechnung ohne Datenbank (Auswertung, Kassensturz,
+CSV): ledger_calc.py · PDF des Abschlusses: ledger_pdf.py
 """
 from __future__ import annotations
 
 import base64
-import csv
 import gzip
 import hashlib
 import hmac
-import io
 import json
 import re
-from collections import defaultdict
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -30,9 +28,11 @@ from pydantic import BaseModel, Field
 from . import devices, i18n, receipts, tips
 from . import ledger_base as lb
 from .core import admin, current_user, db, log, rt
-from .csv_import import csv_cell
 from .i18n import t
-from .store import Store, StoreError, now_iso
+from .ledger_calc import (CORRECTION_DEVICE, CSV_HEADER, _alloc_orders, _ranges, _tab_split,  # noqa: F401
+                          apply_corrections, cash_check, money, period_csv, summarize)
+from .ledger_pdf import PAY_KEYS, VAT_KEYS, _dt, _who, closing_pdf  # noqa: F401 – Aufteilung: ledger_calc, ledger_pdf
+from .store import Stmt, Store, StoreError, now_iso
 
 router = APIRouter()                                     # Handy (Gerätezertifikat)
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
@@ -57,13 +57,6 @@ def actor_of(request: Request) -> str:
     return f"device:{info['name']}" if info else "device:?"
 
 
-def money(c: int | None) -> str:
-    c = int(c or 0)
-    sign = "-" if c < 0 else ""
-    c = abs(c)
-    return f"{sign}{c // 100}.{c % 100:02d}"
-
-
 # -- Zahlart ----------------------------------------------------------------------------------------------
 def payment_mode(store: Store) -> str:
     m = store.setting("payment_mode", "off")
@@ -83,7 +76,7 @@ def set_payment(store: Store, *, payment: str | None, client_uuid: str | None = 
         raise LedgerError(t("err.ledger.closed"), 409)
     if actor is None and row["payment"] == "payrexx" and payment != "payrexx":
         return row["id"]          # vom Handheld: eine bestätigte Kartenzahlung bleibt (versehentlich «Bar» getippt)
-    stmts = [("UPDATE orders SET payment=? WHERE id=? AND closing_id IS NULL", (payment, row["id"]))]
+    stmts: list[Stmt] = [("UPDATE orders SET payment=? WHERE id=? AND closing_id IS NULL", (payment, row["id"]))]
     if actor and row["payment"] != payment:
         stmts.append(lb.audit_stmt(actor, "payment", order=row["id"], old=row["payment"], new=payment))
     store.batch(stmts, transaction=True)
@@ -170,7 +163,7 @@ def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason:
     # guard (T43): SQL-Bedingung des Aufrufers, geprüft im Schreibbefehl – gilt sie nicht, bleibt created_at leer und
     # der ganze Batch scheitert (z.B. «Nicht bezahlt»: nur, solange am Tisch keine Zahlung steht)
     g_sql, g_args = guard or ("1", ())
-    stmts = [("INSERT INTO cancellations(client_uuid, order_id, reason, by_user, by_device, amount_cents, created_at, "
+    stmts: list[Stmt] = [("INSERT INTO cancellations(client_uuid, order_id, reason, by_user, by_device, amount_cents, created_at, "
               "digest, seq) VALUES (?,(SELECT id FROM orders WHERE id=? AND closing_id IS NULL),?,?,?,?,"
               f"CASE WHEN {g_sql} THEN ? END,?,?) RETURNING id",
               (client_uuid, order_id, rtext, by_user, by_device, amount, *g_args, ts, digest, seq))]
@@ -295,243 +288,6 @@ def payrexx_late_open(store: Store) -> list[dict]:
                        "FROM payrexx_payments p JOIN orders o ON o.id=p.order_id WHERE p.late='open' ORDER BY p.id")
 
 
-def apply_corrections(s: dict, rows: dict) -> None:
-    """T45: Korrekturen früherer Tage in die Zahlen dieses Zeitraums – Umsatz (und MWST) um den Umsatzteil, Trinkgeld
-    um den Trinkgeldteil, Payrexx um den ganzen Betrag. Die Kasse ändert sich dadurch nicht (Geld ging über Payrexx)."""
-    all_cs = rows.get("corrections") or []
-
-    def part(cs):
-        return {"count": len(cs), "cents": sum(c["amount_cents"] for c in cs),
-                "goods": sum(c["goods_cents"] for c in cs), "tip": sum(c["tip_cents"] for c in cs),
-                "list": [{"id": c["id"], "order": c["order_id"], "at": c["created_at"], "amount": c["amount_cents"],
-                          "goods": c["goods_cents"], "tip": c["tip_cents"], "why": c.get("why")} for c in cs]}
-    s["corrections"] = part([c for c in all_cs if c["kind"] == "refund"])          # Rückerstattungen: minus
-    s["late_payments"] = part([c for c in all_cs if c["kind"] == "late_payment"])  # spät bestätigt: plus
-    delta = s["late_payments"]["cents"] - s["corrections"]["cents"]
-    dtip = s["late_payments"]["tip"] - s["corrections"]["tip"]
-    if "payrexx" in s and delta:
-        s["payrexx"]["cents"] += delta
-    if "tips" in s and dtip:
-        s["tips"]["total"] += dtip
-        bp = s["tips"].setdefault("by_payment", {})
-        bp["payrexx"] = bp.get("payrexx", 0) + dtip
-
-
-def _alloc_orders(nets: list[int], alloc: dict[str, int]) -> list[list[tuple[str, int]]]:
-    """Betrag eines Tisches (pro Zahlart, Summe = Summe der Bestellungen) auf seine Bestellungen verteilen (T40): jede
-    Bestellung bekommt genau ihren Betrag, jede Zahlart genau ihre Summe, kein Teil ist negativ. Der Reihe nach je den
-    Anteil am noch Offenen, abgerundet; die Rappen-Reste nach grösstem Rest – nie mehr, als die Zahlart noch hat."""
-    left = {k: v for k, v in alloc.items() if v > 0}
-    remaining = sum(nets)
-    out: list[list[tuple[str, int]]] = []
-    for net in nets:
-        if net <= 0 or remaining <= 0:
-            out.append([])
-            continue
-        if net >= remaining:
-            share = dict(left)
-        else:
-            q = {k: divmod(v * net, remaining) for k, v in left.items()}
-            share = {k: a for k, (a, _) in q.items()}
-            for k in sorted(q, key=lambda k: q[k][1], reverse=True)[:net - sum(share.values())]:
-                share[k] += 1
-        for k, v in share.items():
-            left[k] -= v
-        remaining -= net
-        out.append([(k, v) for k, v in share.items() if v])
-    return out
-
-
-def _tab_split(net: int, pays: list[tuple[str, int]]) -> list[tuple[str, int]]:
-    """Betrag einer Bestellung eines offenen Tisches nach den Zahlungen des Tisches aufteilen (Zahlart, Rappen).
-    Summe stimmt exakt (grösster Rest); was noch nicht bezahlt ist, bleibt «none»."""
-    total = sum(a for _, a in pays)
-    if total <= 0 or net == 0:
-        return [("none", net)]
-    by: dict[str, int] = defaultdict(int)
-    for k, a in pays:
-        by[k] += a
-    base = min(net, total) if net > 0 else net
-    raw = {k: base * a / total for k, a in by.items()}
-    out = {k: int(v) for k, v in raw.items()}
-    rest = base - sum(out.values())
-    for k in sorted(raw, key=lambda k: raw[k] - out[k], reverse=True)[:abs(rest)]:
-        out[k] += 1 if rest > 0 else -1
-    res = [(k, v) for k, v in out.items() if v]
-    if net > base:
-        res.append(("none", net - base))
-    return res or [("none", 0)]
-
-
-def _ranges(ids: list[int]) -> list[str]:
-    out: list[str] = []
-    for i in sorted(ids):
-        if out and isinstance(out[-1], list) and out[-1][1] == i - 1:
-            out[-1][1] = i
-        else:
-            out.append([i, i])
-    return [f"{a}" if a == b else f"{a}–{b}" for a, b in out]
-
-
-CORRECTION_DEVICE = "\0korrektur"                       # Schlüssel der Zeile «Rückerstattungen früherer Tage»
-
-
-def summarize(rows: dict, test_ids: set[int] | None = None) -> dict:
-    """Auswertung eines Zeitraums (reine Rechnung, keine Datenbank): Summen, pro Zahlart, Handy, Produkt,
-    MWST-Satz, dazu die Prüfung der Prüfsummen und Lücken in der Nummernfolge."""
-    orders, items, cancels, citems = rows["orders"], rows["items"], rows["cancels"], rows["citems"]
-    items_of: dict[int, list[dict]] = defaultdict(list)
-    for i in items:
-        items_of[i["order_id"]].append(i)
-    storno_of: dict[int, int] = defaultdict(int)
-    for c in cancels:
-        storno_of[c["order_id"]] += c["amount_cents"]
-    lines_of: dict[int, list[dict]] = defaultdict(list)
-    for ci in citems:
-        lines_of[ci["cancellation_id"]].append(ci)
-
-    gross = sum(o["total_cents"] for o in orders)
-    storno = sum(c["amount_cents"] for c in cancels)
-    by_payment: dict[str, int] = defaultdict(int)
-    dev: dict[str, dict] = {}
-    # offene Tische: Betrag des Tisches nach seinen Zahlungen aufteilen (pro Zahlart), dann auf seine Bestellungen
-    tab_pays: dict[int, list[tuple[str, int]]] = defaultdict(list)
-    for p in rows.get("tab_pay") or []:
-        tab_pays[p["tab_id"]].append((p["payment"] if p.get("payment") in lb.PAYMENTS else "none", p["amount_cents"]))
-    tab_orders: dict[int, list[dict]] = defaultdict(list)
-    for o in orders:
-        if o.get("tab_id"):
-            tab_orders[o["tab_id"]].append(o)
-    parts_of: dict[int, list[tuple[str, int]]] = {}
-    for tid, olist in tab_orders.items():
-        nets = [o["total_cents"] - storno_of[o["id"]] for o in olist]
-        alloc = dict(_tab_split(sum(nets), tab_pays.get(tid, [])))
-        for o, parts in zip(olist, _alloc_orders(nets, alloc)):
-            parts_of[o["id"]] = parts
-    # Teilzahlungen einer sofort kassierten Bestellung: der Betrag nach ihren Zahlarten (ohne eigene Zahlart: wie die
-    # Bestellung); was nicht über Teilzahlungen bezahlt ist, zählt wie bisher zur Zahlart der Bestellung
-    order_pays: dict[int, list[tuple[str, int]]] = defaultdict(list)
-    for p in rows.get("order_pay") or []:
-        order_pays[p["order_id"]].append((p.get("payment"), p["amount_cents"]))
-    for o in orders:
-        if o.get("tab_id") or o["id"] not in order_pays:
-            continue
-        own = o["payment"] if o.get("payment") in lb.PAYMENTS else "none"
-        pays = [(k if k in lb.PAYMENTS else own, a) for k, a in order_pays[o["id"]]]
-        split = _tab_split(o["total_cents"] - storno_of[o["id"]], pays)
-        merged: dict[str, int] = defaultdict(int)
-        for k, v in split:
-            merged[own if k == "none" else k] += v
-        parts_of[o["id"]] = [(k, v) for k, v in merged.items() if v] or [(own, 0)]
-    for o in orders:
-        net = o["total_cents"] - storno_of[o["id"]]
-        parts = parts_of.get(o["id"]) if o["id"] in parts_of else \
-            [(o["payment"] if o.get("payment") in lb.PAYMENTS else "none", net)]
-        who = lb.device_label(o.get("device_cert"), o.get("device")) or "?"       # «XCover101 (Anna)»
-        d = dev.setdefault(who, {"device": who, "orders": 0, "gross": 0,
-                                                     "storno": 0, "net": 0, "by_payment": defaultdict(int)})
-        d["orders"] += 1
-        d["gross"] += o["total_cents"]
-        d["storno"] += storno_of[o["id"]]
-        d["net"] += net
-        for pay, cents in parts:
-            by_payment[pay] += cents
-            d["by_payment"][pay] += cents
-
-    prod: dict[tuple, dict] = {}
-    vat: dict[tuple, int] = defaultdict(int)
-    for i in items:
-        p = prod.setdefault((i["name"], i["price_cents"]), {"name": i["name"], "price": i["price_cents"], "qty": 0,
-                                                            "storno_qty": 0, "amount": 0})
-        p["qty"] += i["qty"]
-        p["amount"] += i["price_cents"] * i["qty"]
-        if i.get("vat_bp") is not None:
-            vat[(i.get("vat_code") or "normal", i["vat_bp"])] += i["price_cents"] * i["qty"]
-    for ci in citems:
-        p = prod.setdefault((ci["name"], ci["price_cents"]), {"name": ci["name"], "price": ci["price_cents"],
-                                                              "qty": 0, "storno_qty": 0, "amount": 0})
-        p["storno_qty"] += ci["qty"]
-        p["amount"] -= ci["amount_cents"]
-        if ci.get("vat_bp") is not None:
-            vat[(ci.get("vat_code") or "normal", ci["vat_bp"])] -= ci["amount_cents"]
-    corr = rows.get("corrections") or []                # T45: Korrekturen früherer Tage
-    corr_goods = sum(c["goods_cents"] for c in corr if c["kind"] == "refund")
-    for c in corr:
-        if c["kind"] == "late_payment":                 # Zahlart wechselt zu Payrexx, der Umsatz bleibt
-            frm = (c.get("why") or "von:none").split(":", 1)[1]
-            by_payment[frm if frm in lb.PAYMENTS else "none"] -= c["goods_cents"]
-            by_payment["payrexx"] += c["goods_cents"]
-            continue
-        cv = c.get("vat")
-        for code, bp, cents in (json.loads(cv) if isinstance(cv, str) else (cv or [])):
-            vat[(code, bp)] -= cents
-    if corr_goods:
-        by_payment["payrexx"] -= corr_goods
-        dev[CORRECTION_DEVICE] = {"device": t("ledger.correction.device"), "orders": 0, "gross": 0, "storno": 0,
-                                  "net": -corr_goods, "by_payment": defaultdict(int, {"payrexx": -corr_goods})}
-    by_vat = []
-    for (code, bp), g in sorted(vat.items(), key=lambda kv: (-kv[0][1], kv[0][0])):
-        v, n = lb.vat_split(g, bp)
-        by_vat.append({"code": code, "bp": bp, "gross": g, "vat": v, "net": n})
-
-    # Prüfung: Prüfsummen und Nummernfolge
-    check = {"ok": 0, "bad": [], "other_key": 0, "missing": 0}
-    for o in orders:
-        r = lb.check_digest(o.get("digest"), lb.order_body(o, items_of[o["id"]]))
-        if r == "bad":
-            check["bad"].append(f"#{o['id']:04d}")
-        else:
-            check[r] += 1
-    for c in cancels:
-        body = lb.cancel_body(c, [{"line_no": x["line_no"], "qty": x["qty"], "amount_cents": x["amount_cents"]}
-                                  for x in lines_of[c["id"]]])
-        r = lb.check_digest(c.get("digest"), body)
-        if r == "bad":
-            check["bad"].append(f"S{c['id']}")
-        else:
-            check[r] += 1
-    # Quittungen: Anzahl, Nummern, Kopien, Prüfsummen, Lücken in der Nummernfolge
-    recs = rows.get("receipts") or []
-    rnos = [r["no"] for r in recs if r.get("no")]
-    rbad = []
-    for r in recs:
-        res = lb.check_digest(r.get("digest"), lb.receipt_body(r))
-        if res == "bad":
-            rbad.append(f"Q{r['no'] or r['id']}")
-        else:
-            check[res] += 1
-    check["bad"] += rbad
-    receipt_info = {"count": len(recs), "first": min(rnos) if rnos else None, "last": max(rnos) if rnos else None,
-                    "amount": sum(r["total_cents"] for r in recs), "copies": len(rows.get("rcopies") or []),
-                    "gaps": _ranges([n for n in range(min(rnos), max(rnos) + 1) if n not in set(rnos)]) if rnos else [],
-                    "list": [{"no": r["no"], "order": r["order_id"], "at": r["created_at"], "part": r.get("part"),
-                              "amount": r["total_cents"]} for r in recs]}
-    ids = [o["id"] for o in orders]
-    gaps: list[str] = []
-    if ids:
-        present = set(ids) | set(test_ids or ())
-        gaps = _ranges([i for i in range(min(ids), max(ids) + 1) if i not in present])
-
-    return {
-        "orders": len(orders), "first_order": min(ids) if ids else None, "last_order": max(ids) if ids else None,
-        "period_from": orders[0]["created_at"] if orders else None,
-        "period_to": orders[-1]["created_at"] if orders else None,
-        "gross": gross, "storno": storno, "net": gross - storno - corr_goods, "stornos": len(cancels),
-        "by_payment": {k: by_payment.get(k, 0) for k in (*lb.PAYMENTS, "none") if k in by_payment},
-        "by_device": sorted(({**d, "by_payment": dict(d["by_payment"])} for d in dev.values()),
-                            key=lambda d: d["device"].lower()),
-        "by_product": sorted(prod.values(), key=lambda p: (-p["amount"], p["name"].lower())),
-        "by_vat": by_vat,
-        "storno_list": [{"id": c["id"], "order": c["order_id"], "at": c["created_at"], "reason": c["reason"],
-                         "by": c.get("by_user") or (f"device:{c['by_device']}" if c.get("by_device") else "?"),
-                         "amount": c["amount_cents"]} for c in cancels],
-        "check": {**check, "gaps": gaps,
-                  "bad": check["bad"] + [f"K{c['id']}" for c in corr
-                                         if lb.check_digest(c.get("digest"), lb.correction_body(c)) == "bad"]},
-        "receipts": receipt_info,
-    }
-
-
 def open_summary(store: Store) -> dict:
     rows = _open_rows(store)
     s = summarize(rows, _test_ids(store, rows))
@@ -555,78 +311,6 @@ def _test_ids(store: Store, rows: dict) -> set[int]:
         return set()
     return {r["id"] for r in store.query("SELECT id FROM orders WHERE id BETWEEN ? AND ? AND (test=1 OR closing_id "
                                           "IS NOT NULL)", (min(ids), max(ids)))}
-
-
-def cash_check(net: int, *, float_cents: int | None, counted: int | None, card: int | None, twint: int | None,
-               other: int | None, payrexx: int = 0, tip: int = 0, tip_out: int | None = None) -> tuple[int, int | None]:
-    """Bargeld laut Kasse = Wechselgeld + Umsatz + Trinkgeld − Karte − TWINT − Andere − Payrexx (T13, genau bekannt)
-    − Trinkgeld ausbezahlt. Karte, TWINT und Payrexx enthalten ihr Trinkgeld (wie auf deren Abrechnung), darum zählt
-    hier das ganze Trinkgeld. Differenz = gezählt − erwartet."""
-    expected = ((float_cents or 0) + net + (tip or 0) - (card or 0) - (twint or 0) - (other or 0) - (payrexx or 0)
-                - (tip_out or 0))
-    return expected, (None if counted is None else counted - expected)
-
-
-# -- CSV / Tagesabschluss ---------------------------------------------------------------------------------
-CSV_HEADER = ["typ", "nummer", "zeit", "tisch", "geraet_benutzer", "zahlart", "position", "produkt", "optionen",
-              "menge", "einzelpreis", "betrag", "mwst_satz", "grund", "pruefsumme"]
-
-
-def period_csv(rows: dict, tip_list: list[dict] | None = None) -> bytes:
-    """Alle Bestellungen und Stornos des Zeitraums, Stornos als Gegenbuchung (negative Menge und Betrag), am Schluss
-    das Trinkgeld (typ «trinkgeld», kein Umsatz, ohne MWST)."""
-    items_of: dict[int, list[dict]] = defaultdict(list)
-    for i in rows["items"]:
-        items_of[i["order_id"]].append(i)
-    lines_of: dict[int, list[dict]] = defaultdict(list)
-    for ci in rows["citems"]:
-        lines_of[ci["cancellation_id"]].append(ci)
-    buf = io.StringIO()
-    w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
-    w.writerow(CSV_HEADER)
-    bp = lambda v: "" if v is None else f"{v / 100:.2f}"            # noqa: E731
-    for o in rows["orders"]:
-        for i in items_of[o["id"]]:
-            w.writerow([csv_cell(x) for x in (
-                "bestellung", o["id"], o["created_at"].replace("T", " "), o["table_label"],
-                lb.device_label(o.get("device_cert"), o.get("device")),
-                o.get("payment") or "", i.get("line_no") or "", i["name"],
-                ", ".join(x for x in (i.get("options"), i.get("note"), i.get("delivery")) if x), i["qty"],
-                money(i["price_cents"]), money(i["price_cents"] * i["qty"]), bp(i.get("vat_bp")), "",
-                o.get("digest") or "")])
-    for c in rows["cancels"]:
-        for ci in lines_of[c["id"]]:
-            w.writerow([csv_cell(x) for x in (
-                "storno", c["order_id"], c["created_at"].replace("T", " "), "",
-                c.get("by_user") or c.get("by_device") or "", "", ci["line_no"], ci["name"], "", -ci["qty"],
-                money(ci["price_cents"]), money(-ci["amount_cents"]), bp(ci.get("vat_bp")), c["reason"],
-                c.get("digest") or "")])
-    for p in rows.get("tab_pay") or []:              # offene Tische: jede Zahlung (Betrag an die Rechnung)
-        w.writerow([csv_cell(v) for v in (
-            "tischzahlung", f"T{p['tab_id']}", p["created_at"].replace("T", " "), p.get("table_label") or "",
-            p.get("by_user") or p.get("by_device") or "", p.get("payment") or "", "", "", "", "", "",
-            money(p["amount_cents"]), "", "", "")])
-    for x in tip_list or []:
-        w.writerow([csv_cell(v) for v in (
-            "trinkgeld", x["order"], x["at"].replace("T", " "), x["table"], x["device"], x["payment"], "", "", "", "",
-            "", money(x["amount"]), "", "", "")])
-    for c in rows.get("corrections") or []:          # T45: Rückerstattung früherer Tage (Umsatz und Trinkgeld minus)
-        if c["kind"] == "late_payment":              # Kartenzahlung früherer Tage, nachträglich bestätigt
-            w.writerow([csv_cell(v) for v in (
-                "nachzahlung", c["order_id"], c["created_at"].replace("T", " "), "", "", "payrexx", "", "", "", "", "",
-                money(c["amount_cents"]), "", c.get("why") or "", c.get("digest") or "")])
-            continue
-        cv = json.loads(c.get("vat") or "[]")
-        for _code, bp_, cents in cv or [[None, None, c["goods_cents"]]]:
-            if cents:
-                w.writerow([csv_cell(v) for v in (
-                    "korrektur", c["order_id"], c["created_at"].replace("T", " "), "", c.get("by_user") or "",
-                    "payrexx", "", "", "", "", "", money(-cents), bp(bp_), c.get("why") or "", c.get("digest") or "")])
-        if c["tip_cents"]:
-            w.writerow([csv_cell(v) for v in (
-                "korrektur_trinkgeld", c["order_id"], c["created_at"].replace("T", " "), "", c.get("by_user") or "",
-                "payrexx", "", "", "", "", "", money(-c["tip_cents"]), "", c.get("why") or "", "")])
-    return ("﻿" + buf.getvalue()).encode("utf-8")
 
 
 def _pack(data: bytes) -> str:
@@ -783,7 +467,7 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
             raise LedgerError(t("err.ledger.closing_busy"), 409) from None
         raise
     log.info("Tagesabschluss %d: %d Bestellungen, netto %s", no, s["orders"], money(s["net"]))
-    return closing_public(store.query_one("SELECT * FROM closings WHERE id=?", (no,)))
+    return closing_public(store.query_one("SELECT * FROM closings WHERE id=?", (no,)) or {})
 
 
 def closing_public(r: dict) -> dict:
@@ -817,185 +501,6 @@ def verify_closing(store: Store, cid: int) -> dict:
     chain_ok = (r["prev_hash"] or None) == (prev["chain_hash"] if prev else None)
     return {"ok": hash_ok and chain_ok, "hash_ok": hash_ok, "chain_ok": chain_ok, "state": state,
             "chain_hash": r["chain_hash"]}
-
-
-# -- PDF des Abschlusses ----------------------------------------------------------------------------------
-PAY_KEYS = {"cash": "ledger.pay.cash", "card": "ledger.pay.card", "twint": "ledger.pay.twint",
-            "other": "ledger.pay.other", "payrexx": "ledger.pay.payrexx", "none": "ledger.pay.none"}
-VAT_KEYS = {"normal": "ledger.vat.normal", "reduced": "ledger.vat.reduced", "lodging": "ledger.vat.lodging"}
-
-
-def _who(v: str | None) -> str:
-    if v and v.startswith("device:"):
-        return t("ledger.who.device", name=v[7:])
-    return v or "–"
-
-
-def _dt(v: str | None) -> str:
-    return (v or "–").replace("T", " ")[:16]
-
-
-def closing_pdf(r: dict) -> bytes:
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.units import mm
-    from reportlab.pdfgen import canvas
-
-    s = json.loads(r["summary"])
-    cur = s.get("currency") or "CHF"
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
-    c.setTitle(t("ledger.pdf.title", no=r["id"]))
-    W, H = A4
-    left, right = 18 * mm, W - 18 * mm
-    y = [H - 20 * mm]
-
-    def need(h: float) -> None:
-        if y[0] - h < 18 * mm:
-            c.showPage()
-            y[0] = H - 20 * mm
-
-    def text(s_: str, *, size: float = 10, bold: bool = False, x: float | None = None, gap: float = 1.35) -> None:
-        need(size * gap)
-        c.setFont("Helvetica-Bold" if bold else "Helvetica", size)
-        c.drawString(left if x is None else x, y[0], s_)
-        y[0] -= size * gap
-
-    def row(cols: list[tuple[str, float, str]], *, bold: bool = False, size: float = 9.5) -> None:
-        """cols: (Text, x-Position, l|r)"""
-        need(size * 1.4)
-        c.setFont("Helvetica-Bold" if bold else "Helvetica", size)
-        for txt, x, al in cols:
-            (c.drawRightString if al == "r" else c.drawString)(x, y[0], txt)
-        y[0] -= size * 1.4
-
-    def rule() -> None:
-        need(6)
-        c.setLineWidth(0.5)
-        c.line(left, y[0] + 3, right, y[0] + 3)
-        y[0] -= 4
-
-    text(t("ledger.pdf.title", no=r["id"]), size=16, bold=True, gap=1.5)
-    text(s.get("event_name") or "", size=11)
-    if s.get("vat_enabled") and s.get("vat_number"):
-        text(t("ledger.pdf.vat_number", number=s["vat_number"]), size=9.5)
-    y[0] -= 4
-    for k, v in ((t("ledger.pdf.created"), f"{_dt(r['created_at'])} – {_who(r['by_user'])}"),
-                 (t("ledger.pdf.period"), f"{_dt(r['period_from'])} – {_dt(r['period_to'])}"),
-                 (t("ledger.pdf.orders"), t("ledger.pdf.orders_range", count=r["orders"], first=r["first_order"] or "–",
-                                           last=r["last_order"] or "–"))):
-        row([(k, left, "l"), (v, left + 45 * mm, "l")])
-    y[0] -= 4
-    text(t("ledger.pdf.turnover"), size=12, bold=True)
-    for k, v, b in ((t("ledger.pdf.gross"), r["gross_cents"], False), (t("ledger.pdf.storno"), -r["storno_cents"], False),
-                    (t("ledger.pdf.net"), r["net_cents"], True)):
-        row([(k, left, "l"), (f"{cur} {money(v)}", left + 110 * mm, "r")], bold=b)
-    y[0] -= 4
-    text(t("ledger.pdf.by_payment"), size=12, bold=True)
-    for k, v in s["by_payment"].items():
-        row([(t(PAY_KEYS.get(k, "ledger.pay.none")), left, "l"), (f"{cur} {money(v)}", left + 110 * mm, "r")])
-    y[0] -= 4
-    cr = s.get("corrections") or {}
-    if (s.get("payrexx") or {}).get("count") or cr.get("count") or (s.get("late_payments") or {}).get("count"):
-        row([(t("ledger.pdf.payrexx", count=s["payrexx"]["count"]), left, "l"),
-             (f"{cur} {money(s['payrexx']['cents'])}", left + 110 * mm, "r")])
-    pm = (s.get("payrexx") or {}).get("manual") or {}
-    if pm.get("count"):                                       # F1: von Hand bestätigt – mit Payrexx vergleichen
-        row([(t("ledger.pdf.payrexx_manual", count=pm["count"]), left + 4 * mm, "l"),
-             (f"{cur} {money(pm['cents'])}", left + 110 * mm, "r")], bold=True, size=8.5)
-    lp = s.get("late_payments") or {}
-    if lp.get("count"):                                       # T45: Kartenzahlungen früherer Tage (im Betrag oben)
-        row([(t("ledger.pdf.late_payments", count=lp["count"], tip=money(lp["tip"])), left, "l"),
-             (f"{cur} +{money(lp['cents'])}", left + 110 * mm, "r")])
-    if cr.get("count"):                                       # T45: Rückerstattungen früherer Tage (im Betrag oben)
-        row([(t("ledger.pdf.corrections", count=cr["count"], tip=money(cr["tip"])), left, "l"),
-             (f"{cur} −{money(cr['cents'])}", left + 110 * mm, "r")])
-        for x in cr.get("list") or []:
-            row([(t("ledger.pdf.correction_line", order=x["order"], at=(x["at"] or "").replace("T", " ")[:16],
-                    why=x.get("why") or ""), left + 4 * mm, "l"), (f"−{money(x['amount'])}", left + 110 * mm, "r")])
-    tp = s.get("tips") or {}
-    if tp.get("total") or tp.get("paid_out"):               # Trinkgeld: kein Umsatz, keine MWST
-        y[0] -= 4
-        text(t("ledger.pdf.tips"), size=12, bold=True)
-        for k, v in (tp.get("by_payment") or {}).items():
-            row([(t(PAY_KEYS.get(k, "ledger.pay.none")), left, "l"), (f"{cur} {money(v)}", left + 110 * mm, "r")])
-        row([(t("ledger.pdf.tips_total"), left, "l"), (f"{cur} {money(tp.get('total'))}", left + 110 * mm, "r")],
-            bold=True)
-        for d in tp.get("by_device") or []:
-            row([(t("ledger.pdf.tips_device", device=d["device"][:40]), left, "l"),
-                 (money(d["amount"]), left + 110 * mm, "r")], size=8.5)
-        text(t("ledger.pdf.tips_hint"), size=8.5)
-    y[0] -= 4
-    text(t("ledger.pdf.cash_check"), size=12, bold=True)
-    tip_in = ((t("ledger.pdf.tips_total"), tp["total"]),) if tp.get("total") else ()
-    tip_out = ((t("ledger.pdf.tip_out"), tp["paid_out"]),) if tp.get("paid_out") is not None else ()
-    for k, v in ((t("ledger.pdf.float"), r["float_cents"]), *tip_in, (t("ledger.pdf.card"), r["card_cents"]),
-                 (t("ledger.pdf.twint"), r["twint_cents"]), (t("ledger.pdf.other"), r["other_cents"]), *tip_out,
-                 (t("ledger.pdf.expected"), r["expected_cents"]), (t("ledger.pdf.counted"), r["counted_cents"]),
-                 (t("ledger.pdf.difference"), r["difference_cents"])):
-        row([(k, left, "l"), ("–" if v is None else f"{cur} {money(v)}", left + 110 * mm, "r")],
-            bold=k == t("ledger.pdf.difference"))
-    if r.get("note"):
-        text(t("ledger.pdf.note", note=r["note"]), size=9.5)
-    if s.get("by_vat"):
-        y[0] -= 4
-        text(t("ledger.pdf.vat"), size=12, bold=True)
-        row([(t("ledger.pdf.vat_rate"), left, "l"), (t("ledger.pdf.vat_gross"), left + 80 * mm, "r"),
-             (t("ledger.pdf.vat_amount"), left + 115 * mm, "r"), (t("ledger.pdf.vat_net"), left + 150 * mm, "r")],
-            bold=True)
-        for v in s["by_vat"]:
-            row([(f"{t(VAT_KEYS.get(v['code'], 'ledger.vat.normal'))} {v['bp'] / 100:.1f} %", left, "l"),
-                 (money(v["gross"]), left + 80 * mm, "r"), (money(v["vat"]), left + 115 * mm, "r"),
-                 (money(v["net"]), left + 150 * mm, "r")])
-    y[0] -= 4
-    text(t("ledger.pdf.by_device"), size=12, bold=True)
-    row([(t("ledger.pdf.device"), left, "l"), (t("ledger.pdf.count"), left + 70 * mm, "r"),
-         (t("ledger.pdf.storno"), left + 110 * mm, "r"), (t("ledger.pdf.net"), left + 150 * mm, "r")], bold=True)
-    for d in s["by_device"]:
-        row([(d["device"][:40], left, "l"), (str(d["orders"]), left + 70 * mm, "r"),
-             (money(d["storno"]), left + 110 * mm, "r"), (money(d["net"]), left + 150 * mm, "r")])
-    if s.get("storno_list"):
-        y[0] -= 4
-        text(t("ledger.pdf.stornos"), size=12, bold=True)
-        for x in s["storno_list"]:
-            row([(f"#{x['order']:04d}", left, "l"), (_dt(x["at"])[11:], left + 18 * mm, "l"),
-                 (_who(x["by"])[:22], left + 32 * mm, "l"), (x["reason"][:48], left + 72 * mm, "l"),
-                 (money(-x["amount"]), right, "r")], size=8.5)
-    y[0] -= 4
-    text(t("ledger.pdf.by_product"), size=12, bold=True)
-    row([(t("ledger.pdf.product"), left, "l"), (t("ledger.pdf.qty"), left + 95 * mm, "r"),
-         (t("ledger.pdf.price"), left + 125 * mm, "r"), (t("ledger.pdf.amount"), left + 160 * mm, "r")], bold=True)
-    for p in s["by_product"]:
-        q = p["qty"] - p["storno_qty"]
-        row([(p["name"][:50], left, "l"), (str(q), left + 95 * mm, "r"), (money(p["price"]), left + 125 * mm, "r"),
-             (money(p["amount"]), left + 160 * mm, "r")], size=9)
-    y[0] -= 4
-    rc = s.get("receipts") or {}
-    if rc.get("count") or rc.get("copies"):
-        text(t("ledger.pdf.receipts"), size=12, bold=True)
-        text(t("ledger.pdf.receipts_line", count=rc.get("count", 0), first=rc.get("first") or "–",
-               last=rc.get("last") or "–", amount=money(rc.get("amount", 0)), copies=rc.get("copies", 0),
-               gaps=", ".join(rc.get("gaps") or []) or "–"), size=9)
-        y[0] -= 4
-    text(t("ledger.pdf.check"), size=12, bold=True)
-    ch = s["check"]
-    text(t("ledger.pdf.check_digests", ok=ch["ok"], bad=len(ch["bad"]), other=ch["other_key"],
-           missing=ch["missing"]), size=9)
-    if ch["bad"]:
-        text(t("ledger.pdf.check_bad", list=", ".join(ch["bad"][:30])), size=9, bold=True)
-    text(t("ledger.pdf.check_gaps", list=", ".join(ch["gaps"]) or "–"), size=9)
-    text(t("ledger.pdf.hash", hash=r["chain_hash"]), size=8)
-    text(t("ledger.pdf.prev_hash", hash=r["prev_hash"] or "–"), size=8)
-    y[0] -= 14
-    need(30 * mm)
-    c.setLineWidth(0.5)
-    for i, k in enumerate(("ledger.pdf.sign_counted", "ledger.pdf.sign_checked")):
-        x = left + i * 90 * mm
-        c.line(x, y[0], x + 75 * mm, y[0])
-        c.setFont("Helvetica", 8.5)
-        c.drawString(x, y[0] - 11, t(k))
-    c.showPage()
-    c.save()
-    return buf.getvalue()
 
 
 # -- Handy: Zahlart und Storno ----------------------------------------------------------------------------
@@ -1066,16 +571,36 @@ class OrderPaysIn(BaseModel):
     payments: list[OrderPayIn] = Field(default_factory=list, max_length=99)
 
 
-def set_order_payments(store: Store, uuid: str, pays: list[OrderPayIn], device: str) -> dict:
+PART_TOO_MUCH = "NOT NULL constraint failed: order_payments.created_at"     # siehe set_order_payments()
+UNDO_CLOSED = "NOT NULL constraint failed: audit_log.at"                     # ebenso (Rücknahme nach dem Abschluss)
+# Netto einer Bestellung und ihre gültigen Teilzahlungen – als SQL im Schreibbefehl (wie tabs.LIMIT_SQL)
+_ORDER_NET = ("((SELECT total_cents FROM orders WHERE id=?) - COALESCE((SELECT SUM(amount_cents) FROM cancellations "
+              "WHERE order_id=?), 0))")
+_ORDER_PAID = "COALESCE((SELECT SUM(amount_cents) FROM order_payments WHERE order_id=? AND undone_at IS NULL), 0)"
+
+
+# «payrexx» gilt nur, soweit bestätigte Kartenzahlungen der Bestellung die Teilzahlungen «payrexx» decken (Review 2026-11,
+# S9: diese Zahlart setzt sonst nur der Server). Geprüft im Schreibbefehl: zwei Anfragen zugleich können dieselbe
+# Kartenzahlung nicht zweimal belegen, und im selben Batch zurückgenommene Teilzahlungen zählen schon nicht mehr.
+_PRX_CONFIRMED = ("COALESCE((SELECT SUM(amount_cents - tip_cents) FROM payrexx_payments WHERE order_id=? "
+                  "AND status='confirmed'), 0)")
+_PRX_USED = ("COALESCE((SELECT SUM(amount_cents) FROM order_payments WHERE order_id=? AND undone_at IS NULL "
+             "AND payment='payrexx'), 0)")
+
+
+def set_order_payments(store: Store, uuid: str, pays: list[OrderPayIn], device: str, _attempt: int = 0) -> dict:
     """Alle Teilzahlungen einer sofort kassierten Bestellung: neue eintragen, fehlende als zurückgenommen
-    markieren – jede Änderung im Protokoll. Abgeschlossene Bestellung: 409. Zusammen höchstens das Total (gerundet)."""
+    markieren – jede Änderung im Protokoll. Abgeschlossene Bestellung: 409. Zusammen höchstens das Total (gerundet).
+    Geprüft wird im Schreibbefehl selbst: ein Storno oder Abschluss zwischen Lesen und Schreiben lässt keine
+    Überzahlung und keine Teilzahlung an einer abgeschlossenen Bestellung zurück (der ganze Batch scheitert)."""
     order = store.query_one("SELECT id, total_cents, closing_id, tab_id, test FROM orders WHERE client_uuid=?", (uuid,))
     if not order:
         raise LedgerError(t("err.ledger.order_unknown"), 404)
     if order["tab_id"]:
         raise LedgerError(t("err.ledger.order_tab"), 409)                # offener Tisch: über /api/tabs/…/pay
+    oid = order["id"]
     have = {r["key"]: r for r in store.query("SELECT key, amount_cents, payment, undone_at FROM order_payments "
-                                              "WHERE order_id=?", (order["id"],))}
+                                              "WHERE order_id=?", (oid,))}
     want = {p.key: p for p in pays}
     new = [p for k, p in want.items() if k not in have]
     gone = [k for k, r in have.items() if k not in want and r["undone_at"] is None]
@@ -1083,25 +608,54 @@ def set_order_payments(store: Store, uuid: str, pays: list[OrderPayIn], device: 
         return {"ok": True, "changed": 0}
     if order["closing_id"]:
         raise LedgerError(t("err.ledger.closed"), 409)
-    net = order["total_cents"] - int(store.scalar("SELECT COALESCE(SUM(amount_cents), 0) FROM cancellations "
-                                                  "WHERE order_id=?", (order["id"],)) or 0)
-    alive = sum(p.amount_cents for k, p in want.items() if k not in have or have[k]["undone_at"] is None)
-    if alive > net + 4:                                # bar auf 5 Rappen gerundet: höchstens das gerundete Total
-        raise LedgerError(t("err.ledger.paid_too_much"), 422)
+    if new:                                            # Schlüssel einer anderen Bestellung: 409 (vor der Obergrenze)
+        marks = ",".join("?" * len(new))
+        if store.scalar(f"SELECT 1 FROM order_payments WHERE key IN ({marks}) AND order_id<>? LIMIT 1",
+                        (*(p.key for p in new), oid)):
+            raise LedgerError(t("err.ledger.pay_key_used"), 409)
     ts = now_iso()
-    stmts = []
+    actor = f"device:{device}"
+    stmts: list[Stmt] = []
+    for k in gone:                                     # zuerst zurücknehmen: danach ist wieder Platz für neue
+        # Protokoll nur, wenn die Rücknahme etwas änderte – und dann mit leerer Zeit (der Batch scheitert), falls die
+        # Bestellung inzwischen abgeschlossen ist: auch eine reine Rücknahme prüft den Abschluss beim Schreiben
+        audit_sql, audit_args = lb.audit_if_changed_stmt(actor, "order_part_undo", order=oid,
+                                                         amount=have[k]["amount_cents"], payment=have[k]["payment"])
+        stmts += [("UPDATE order_payments SET undone_at=? WHERE key=? AND order_id=? AND undone_at IS NULL", (ts, k, oid)),
+                  (audit_sql.replace("SELECT ?,?,?,?", "SELECT CASE WHEN (SELECT closing_id FROM orders WHERE id=?) IS NULL "
+                                     "THEN ? END,?,?,?"), (oid, *audit_args))]
     for p in new:
-        stmts += [("INSERT OR IGNORE INTO order_payments(key, order_id, amount_cents, payment, tip_cents, person, items, "
-                   "by_device, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                   (p.key, order["id"], p.amount_cents, p.payment, p.tip_cents, p.person,
-                    json.dumps(p.items) if p.items else None, device, ts)),
-                  lb.audit_stmt(f"device:{device}", "order_part_pay", order=order["id"], amount=p.amount_cents,
-                                payment=p.payment, person=p.person)]
-    for k in gone:
-        stmts += [("UPDATE order_payments SET undone_at=? WHERE key=? AND undone_at IS NULL", (ts, k)),
-                  lb.audit_stmt(f"device:{device}", "order_part_undo", order=order["id"],
-                                amount=have[k]["amount_cents"], payment=have[k]["payment"])]
-    store.batch(stmts, transaction=True)
+        # created_at bleibt leer (der Batch scheitert), wenn die Bestellung inzwischen abgeschlossen ist oder alle
+        # Teilzahlungen zusammen mehr als das Total wären (bar auf 5 Rappen gerundet: höchstens das gerundete Total).
+        # «payrexx» ohne bestätigte Deckung: NULL = wie die Zahlart der Bestellung
+        stmts += [("INSERT INTO order_payments(key, order_id, amount_cents, payment, tip_cents, person, items, by_device, "
+                   f"created_at) SELECT ?,?,?, CASE WHEN ?='payrexx' AND ? + {_PRX_USED} > {_PRX_CONFIRMED} THEN NULL "
+                   f"ELSE ? END, ?,?,?,?, CASE WHEN ? + {_ORDER_PAID} <= MAX({_ORDER_NET}, ({_ORDER_NET} + 2) / 5 * 5) AND "
+                   "(SELECT closing_id FROM orders WHERE id=?) IS NULL THEN ? END",
+                   (p.key, oid, p.amount_cents, p.payment, p.amount_cents, oid, oid, p.payment, p.tip_cents, p.person,
+                    json.dumps(p.items) if p.items else None, device, p.amount_cents, oid, oid, oid, oid, oid, oid, ts)),
+                  lb.audit_stmt(actor, "order_part_pay", order=oid, amount=p.amount_cents, payment=p.payment,
+                                person=p.person)]
+        if p.payment == "payrexx":                     # nur wenn der Schreibbefehl eben auf «wie die Bestellung» fiel
+            audit = lb.audit_stmt(actor, "order_part_payrexx_unconfirmed", order=oid, amount=p.amount_cents)
+            stmts.append((audit[0].replace(" VALUES (?,?,?,?)", " SELECT ?,?,?,? WHERE (SELECT payment FROM "
+                                           "order_payments WHERE key=?) IS NULL"), (*audit[1], p.key)))
+    try:
+        store.batch(stmts, transaction=True)
+    except StoreError as e:
+        if UNDO_CLOSED in str(e):                      # Rücknahme, aber inzwischen abgeschlossen
+            raise LedgerError(t("err.ledger.closed"), 409) from None
+        if PART_TOO_MUCH in str(e):
+            if store.scalar("SELECT closing_id FROM orders WHERE id=?", (oid,)):
+                raise LedgerError(t("err.ledger.closed"), 409) from None
+            if _attempt < 1:                           # gleiche Anfrage zugleich (NOT NULL vor UNIQUE): neu lesen
+                return set_order_payments(store, uuid, pays, device, _attempt + 1)
+            raise LedgerError(t("err.ledger.paid_too_much"), 422) from None
+        if e.is_unique_violation:                      # gleiche Anfrage zugleich: neu lesen; Schlüssel anderswo: 409
+            if _attempt < 1:
+                return set_order_payments(store, uuid, pays, device, _attempt + 1)
+            raise LedgerError(t("err.ledger.pay_key_used"), 409) from None
+        raise
     return {"ok": True, "changed": len(new) + len(gone)}
 
 
@@ -1316,7 +870,7 @@ async def list_orders(scope: str = Query("open", pattern="^(open|all)$"), q: str
                COALESCE((SELECT SUM(amount_cents) FROM cancellations c WHERE c.order_id=o.id), 0) AS storno_cents,
                (SELECT SUM(qty) FROM order_items i WHERE i.order_id=o.id) AS items
         FROM orders o WHERE {' AND '.join(where)} ORDER BY o.id DESC LIMIT ?""", (*args, limit))
-    for r in rows:                                   # «XCover101 (Anna)»: Gerät und Name aus der App
+    for r in rows:                                   # «XCover101 (Bedienung)»: Gerät und Name aus der App
         r["device"] = lb.device_label(r.pop("device_cert"), r["device"])
     return {"orders": rows, "payment_mode": await db(payment_mode, rt.store)}
 

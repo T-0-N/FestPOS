@@ -105,7 +105,10 @@ CREATE TABLE IF NOT EXISTS orders (
     digest       TEXT,                                        -- Prüfsumme des Inhalts (HMAC, app/ledger.py)
     closing_id   INTEGER,                                     -- Tagesabschluss, NULL = noch offen
     tab_id       INTEGER,                                     -- offener Tisch (app/tabs.py), NULL = sofort kassiert
-    no_print     INTEGER NOT NULL DEFAULT 0                   -- 1 = nachgebucht ohne Bon (war schon geliefert)
+    no_print     INTEGER NOT NULL DEFAULT 0,                  -- 1 = nachgebucht ohne Bon (war schon geliefert)
+    client_total INTEGER,                                     -- Total, das das Handy beim Kassieren zeigte (NULL = ältere App)
+    client_at    TEXT,                                        -- Zeit am Handy beim Kassieren (nur zur Information)
+    request_hash TEXT                                         -- Prüfwert des Inhalts: gleiche client_uuid, anderer Inhalt = Fehler
 );
 
 -- Offene Tische (app/tabs.py, Einstellung «Tisch offen lassen»): Bestellungen sammeln sich am Tisch, abgerechnet

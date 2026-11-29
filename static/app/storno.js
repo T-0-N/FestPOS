@@ -28,7 +28,7 @@ function cutFromLines(h, lines) {
 function tabStornoData(d) {
   const paid = {};
   d.payments.filter((p) => !p.undone_at).forEach((p) => Object.entries(p.items || {}).forEach(([k, q]) => { paid[k] = (paid[k] || 0) + q; }));
-  return { closed: !!d.closed_at, tab: d, items: d.items.map((i) => ({ line_no: i.id, name: i.name, options: i.opt, note: "",
+  return { closed: !!d.closed_at, tab: d, items: d.items.map((i) => ({ line_no: i.id, product_id: i.pid, name: i.name, options: i.opt, note: "",
     price_cents: i.price, qty: i.qty + (i.cancelled || 0), cancelled: i.cancelled || 0, paid: Math.min(i.qty, paid[i.id] || 0) })) };
 }
 // Stand des Tisches in die Kasse übernehmen (nach dem Storno oder wenn inzwischen anderswo storniert wurde)
@@ -99,6 +99,8 @@ async function openStorno() {
   refreshStorno();
 }
 const stornoLeft = (i) => i.qty - i.cancelled - (i.paid || 0);
+// Gewählte Produkte mit Restmenge: ein Storno bucht sie nicht zurück (die Küche hat vielleicht schon gekocht, stock.py)
+const stornoStock = () => S.storno.d.items.some((i) => (S.storno.sel[i.line_no] || 0) > 0 && productById(i.product_id)?.stock != null);
 const stornoSum = () => S.storno.d.items.reduce((s, i) => s + (S.storno.sel[i.line_no] || 0) * i.price_cents, 0);
 function stornoHTML() {
   const E = S.storno, d = E.d, h = S.pay;
@@ -124,6 +126,7 @@ function stornoHTML() {
         </div>` : ""}</div>`;
     }).join("")}
     <button class="link" data-act="storno-all">${th(all ? "app.storno.none" : "app.storno.all")}</button>
+    ${stornoStock() ? `<p class="muted" id="storno-stock">${th("app.storno.stock_hint")}</p>` : ""}
     <div class="optg${E.reason ? "" : " todo"}"><div class="optg-h">${th("app.storno.reason")}</div>
       <div class="optg-c">${STORNO_REASONS.map(([v, k]) => `<button class="chip" data-act="storno-reason" data-v="${v}" aria-pressed="${E.reason === v}">${th(k)}</button>`).join("")}</div></div>
     <label class="field">${th("app.storno.note")}<input id="stornonote" value="${esc(E.note)}" maxlength="80" autocomplete="off" enterkeyhint="done"></label>

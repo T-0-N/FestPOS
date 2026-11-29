@@ -274,7 +274,7 @@ def _issue_share(store: Store, src: dict, p: dict, *, request_id: str, share: di
                 break
     else:
         raise ReceiptError(t("err.receipt.busy"), 409)
-    return _result(store, [store.query_one("SELECT * FROM receipts WHERE request_id=?", (request_id,))], copy=False)
+    return _result(store, [store.query_one("SELECT * FROM receipts WHERE request_id=?", (request_id,)) or {}], copy=False)
 
 
 def _job_stmt(request_id: str, order_id: int, printer_id: int, ts: str, copy: bool):
@@ -379,7 +379,7 @@ def issue(store: Store, *, order_id: int | None = None, tab_id: int | None = Non
             # sonst: Nummer vergeben oder anderes Gerät hat diese Bestellung eben quittiert -> neu lesen
     else:
         raise ReceiptError(t("err.receipt.busy"), 409)
-    rec = store.query_one("SELECT * FROM receipts WHERE request_id=?", (request_id,))
+    rec = store.query_one("SELECT * FROM receipts WHERE request_id=?", (request_id,)) or {}
     return _result(store, [rec], copy=False)
 
 
@@ -389,8 +389,7 @@ def copies(store: Store, receipt_ids: list[int], *, request_id: str, by_user: st
     p = printer(store)
     if not p or not p["enabled"]:
         raise ReceiptError(t("err.receipt.not_set_up"), 409)
-    recs = [store.query_one("SELECT * FROM receipts WHERE id=?", (rid,)) for rid in receipt_ids]
-    recs = [r for r in recs if r]
+    recs = [r for r in (store.query_one("SELECT * FROM receipts WHERE id=?", (rid,)) for rid in receipt_ids) if r]
     if not recs:
         raise ReceiptError(t("err.receipt.unknown"), 404)
     ts, who = now_iso(), by_user or (f"device:{by_device}" if by_device else "?")

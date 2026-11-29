@@ -175,7 +175,7 @@ def audit(store: Store, actor: str | None, action: str, **details) -> None:
 
 
 def device_label(cert: str | None, name: str | None) -> str:
-    """«XCover101 (Anna)»: das ausgerollte Gerät (Name im Gerätezertifikat), in Klammern der Name, den die Bedienung
+    """«XCover101 (Bedienung)»: das ausgerollte Gerät (Name im Gerätezertifikat), in Klammern der Name, den die Bedienung
     in der App eingetragen hat. Ohne Zertifikat nur der Name aus der App; derselbe Name nur einmal."""
     cert, name = (cert or "").strip(), (name or "").strip()
     if cert and name and cert.casefold() != name.casefold():

@@ -208,8 +208,8 @@ JOB_STATE = {"done": "ok", "cancelled": "ok", "pending": "wait", "printing": "wa
 
 
 def _with_print(orders: list[dict]) -> None:
-    """Gerät «XCover101 (Anna)» und Druckstand pro Station (ok | wait | problem) an die Bestellungen hängen."""
-    for o in orders:                                 # «XCover101 (Anna)»: Gerät und Name aus der App
+    """Gerät «XCover101 (Bedienung)» und Druckstand pro Station (ok | wait | problem) an die Bestellungen hängen."""
+    for o in orders:                                 # «XCover101 (Bedienung)»: Gerät und Name aus der App
         o["device"] = lb.device_label(o.pop("device_cert", None), o["device"])
     if not orders:
         return
