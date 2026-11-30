@@ -201,8 +201,15 @@ fi
 #    der neuen Version; ein Fehler hier ändert daran nichts (festpos-os-update repariert apt selbst).
 if [ -d "$SRC/os-updates" ] && [ -x "$SBIN/festpos-os-update" ]; then
   echo "==> Betriebssystem: Sicherheitsupdates aus dem Paket"
-  "$SBIN/festpos-os-update" --paket "$SRC/os-updates" ||
+  rc_os=0
+  "$SBIN/festpos-os-update" --paket "$SRC/os-updates" || rc_os=$?
+  if [ "$rc_os" = 3 ]; then             # danach laufen wichtige Dienste nicht mehr: Update-Plan anhalten
+    echo "FEHLER: Nach den Updates des Betriebssystems laufen wichtige Dienste nicht mehr – Pi prüfen (Neustart)." \
+      "Im Cluster NICHT mit dem nächsten Pi weitermachen."
+    exit 1
+  elif [ "$rc_os" != 0 ]; then
     echo "WARNUNG: Updates des Betriebssystems nicht vollständig – Stand unter Wartung › Update. FestPOS läuft."
+  fi
 fi
 [ -n "$NODE_GEAENDERT" ] && echo "HINWEIS: festpos-node (Netz, Firewall, Start) hat sich geändert – wirkt ab dem nächsten Neustart." \
   "Nicht eilig; im Cluster die Pi einzeln neu starten, den druckenden zuletzt."

@@ -9,7 +9,7 @@
    bleibt im Gerät gespeichert: die App startet auch ohne Server in der gewählten Sprache. */
 "use strict";
 const I18n = (() => {
-  let msgs = {}, code = "de", locale = "de-CH", warned = new Set();
+  let msgs = {}, code = "de", locale = "de-CH", warned = new Set(), loaded = "", lastRefresh = 0, gen = 0;
   const CACHE = "festpos.i18n.";
   const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   const escape = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
@@ -33,6 +33,7 @@ const I18n = (() => {
     let v = msgs[key];
     if (v == null || v === "") {
       if (!warned.has(key)) { warned.add(key); console.warn("i18n: Text fehlt:", key); }
+      refresh();
       return key;
     }
     if (typeof v === "object") v = v[plural(p?.count)] ?? v.other ?? "";
@@ -49,18 +50,31 @@ const I18n = (() => {
     rules = null;
     try { document.documentElement.lang = locale; } catch { /* egal */ }
   }
+  /** Ein Text fehlt: Sprachdatei im Hintergrund neu holen (höchstens alle 30 s). Typisch nach einem Update, wenn
+      beim Öffnen der Server zu langsam war und die im Gerät gespeicherte, ältere Datei galt – die Seite zeigt den
+      Text beim nächsten Aufbau. */
+  function refresh() {
+    if (!loaded || Date.now() - lastRefresh < 30000) return;
+    lastRefresh = Date.now();
+    load(loaded, { timeout: 30000, quiet: true });
+  }
   /** Sprache laden. want = "de", "fr" … oder "" / "auto" (= Standard aus der Verwaltung). */
-  async function load(want, { timeout = 5000 } = {}) {
+  async function load(want, { timeout = 5000, quiet = false } = {}) {
     const name = want && want !== "auto" ? want : "auto";
+    // Nur die Antwort der neusten Wahl gilt: ein spätes Nachladen (quiet) oder eine ältere Wahl überschreibt sie nicht
+    const mine = quiet ? gen : ++gen;
+    if (!quiet) loaded = name;
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeout);
     try {
       const r = await fetch(`/i18n/${encodeURIComponent(name)}.json`, { cache: "no-cache", signal: ctrl.signal });
       if (!r.ok) throw new Error(r.status);
       const cat = await r.json();
+      if (mine !== gen) return false;
       use(cat);
       try { localStorage.setItem(CACHE + name, JSON.stringify(cat)); } catch { /* Speicher voll: egal */ }
       return true;
     } catch {
+      if (quiet || mine !== gen) return false;        // Nachladen gescheitert / überholt: die Texte bleiben
       let cat = null;                                  // ohne Server: zuletzt geladene Sprachdatei
       try { cat = JSON.parse(localStorage.getItem(CACHE + name) || localStorage.getItem(CACHE + "auto") || "null"); } catch { /* leer */ }
       use(cat);

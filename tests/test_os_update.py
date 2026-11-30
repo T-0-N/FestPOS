@@ -162,21 +162,43 @@ sys.exit(0)
 FAKE_DPKG_QUERY = r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-inst = json.loads((Path(os.environ["FAKE_DIR"]) / "installed.json").read_text())
+d = Path(os.environ["FAKE_DIR"])
+if "${Priority}" in sys.argv:                          # Priorität: aus prio.json, sonst optional
+    prio = json.loads((d / "prio.json").read_text()) if (d / "prio.json").exists() else {}
+    print(prio.get(sys.argv[-1], "optional"), end="")
+    sys.exit(0)
+inst = json.loads((d / "installed.json").read_text())
 v = inst.get(sys.argv[-1].split(":")[0])
 if v is None:
     sys.exit(1)
 print(f"install ok installed\t{v}", end="")
+'''
+FAKE_SYSTEMCTL = r'''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+f = Path(os.environ["FAKE_DIR"]) / "active"
+sys.exit(0 if sys.argv[-1] in (f.read_text().split() if f.exists() else []) else 3)
 '''
 FAKE_APT_PI = r'''#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
 d = Path(os.environ["FAKE_DIR"])
 (d / "log").open("a").write("apt-get " + " ".join(sys.argv[1:]) + "\n")
+if "-s" in sys.argv:                                   # nur durchrechnen: was apt entfernen würde (sim-remove)
+    for n in ((d / "sim-remove").read_text().split() if (d / "sim-remove").exists() else []):
+        print(f"Remv {n} [1.0]")
+    print("Inst openssl [3.0.11] (3.0.15 local-deb [arm64])")
+    sys.exit(0)
+if "-f" not in sys.argv and ("install" in sys.argv or "dist-upgrade" in sys.argv) and (d / "apt-kills").exists():
+    act = (d / "active").read_text().split()           # danach läuft ein Dienst nicht mehr
+    (d / "active").write_text(" ".join(u for u in act if u != (d / "apt-kills").read_text().strip()))
 if "--no-download" in sys.argv and any(a.endswith(".deb") for a in sys.argv):    # wie das echte apt
     print("E: Internal Error, Pathname to install is not absolute 'x.deb'", file=sys.stderr)
     sys.exit(100)
 if "install" in sys.argv and "-f" not in sys.argv and (d / "apt-refuse").exists():
+    names = (d / "apt-refuse").read_text().split()
+    if names:                                          # wie apt (LC_ALL=C): erst die Liste, dann der Fehler
+        print("The following packages will be REMOVED:\n  " + "* ".join(names) + "*\nThe following packages will be upgraded:\n  openssl")
     print("E: Packages need to be removed but remove is disabled.", file=sys.stderr)
     sys.exit(100)
 if "install" in sys.argv and "-f" not in sys.argv and (d / "apt-fail").exists():
@@ -192,7 +214,7 @@ if "install" in sys.argv and "-f" not in sys.argv and (d / "apt-fail").exists():
     sys.exit(100)
 if "-f" in sys.argv and (d / "apt-f-fail").exists():
     sys.exit(100)
-if "upgrade" in sys.argv:
+if "upgrade" in sys.argv or "dist-upgrade" in sys.argv:
     held = (d / "kept").read_text() if (d / "kept").exists() else ""
     if held:
         print("The following packages have been kept back:\n  " + held + "\n")
@@ -221,7 +243,9 @@ def pi(tmp_path):
     (r / "etc").mkdir(parents=True)
     (r / "etc/os-release").write_text('PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nVERSION_CODENAME=trixie\n')
     env = {**os.environ, "FESTPOS_TEST_ROOT": str(r), "FAKE_DIR": str(d), "FESTPOS_DPKG": _exe(d / "dpkg", FAKE_DPKG),
-           "FESTPOS_DPKG_QUERY": _exe(d / "dpkg-query", FAKE_DPKG_QUERY), "FESTPOS_APT_GET": _exe(d / "apt-get", FAKE_APT_PI)}
+           "FESTPOS_DPKG_QUERY": _exe(d / "dpkg-query", FAKE_DPKG_QUERY), "FESTPOS_APT_GET": _exe(d / "apt-get", FAKE_APT_PI),
+           "FESTPOS_SYSTEMCTL": _exe(d / "systemctl", FAKE_SYSTEMCTL), "FESTPOS_OS_SERVICE_WAIT": "1"}
+    (d / "active").write_text("NetworkManager ssh festpos")
 
     def run(*args):
         p = subprocess.run([sys.executable, str(HELPER), *args], env=env, capture_output=True, text=True, timeout=60)
@@ -254,11 +278,16 @@ def test_pi_refuses_bad_checksum_and_repairs_after_apt_error(pi):
     (pi["fake"] / "apt-fail").write_text("")                       # mittendrin abgebrochen, alles entpackt
     p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
     assert p.returncode == 1 and stand["result"] == "repaired" and "dpkg --configure -a" in log and "apt-get -f install" in log
-    assert all("--no-remove" in ln for ln in log.splitlines() if ln.startswith("apt-get"))   # Reparatur entfernt nichts
+    assert all("--no-remove" in ln for ln in log.splitlines()                  # Reparatur entfernt nichts
+               if ln.startswith("apt-get") and not ln.startswith("apt-get -s "))   # (-s: nur durchgerechnet)
     (pi["fake"] / "installed.json").write_text(start)
-    (pi["fake"] / "apt-refuse").write_text("1")                    # apt lehnt ab, nichts angefangen: fehlgeschlagen
+    (pi["fake"] / "apt-refuse").write_text("")                     # apt lehnt ab, nichts angefangen: fehlgeschlagen
     p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
     assert p.returncode == 1 and stand["result"] == "failed" and "remove is disabled" in stand["error"]
+    (pi["fake"] / "apt-refuse").write_text("chromium-l10n chromium-sandbox")   # müsste entfernen: welche
+    p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
+    assert stand["result"] == "failed" and stand["error"] == "remove: chromium-l10n chromium-sandbox"
+    assert "The following packages will be REMOVED" in p.stdout                  # im Protokoll von update.sh
 
 
 
@@ -332,9 +361,11 @@ def test_os_status_in_system_info_and_online_job(client, monkeypatch, tmp_path):
     stand = tmp_path / "stand.json"
     monkeypatch.setattr(system, "OS_STAND", str(stand))
     assert system.os_status() is None                                    # ohne dpkg (Testrechner) und ohne Stand
-    stand.write_text(json.dumps({"date": "2026-01-02", "result": "repaired", "error": "x" * 500, "open": 3}))
+    stand.write_text(json.dumps({"date": "2026-01-02", "result": "repaired", "error": "x" * 500, "open": 3,
+                                 "removed": ["libcamera0.7", 5, "y" * 200]}))
     s = system.os_status()
     assert s["date"] == "2026-01-02" and s["result"] == "repaired" and len(s["error"]) == 300 and s["open"] == 3
+    assert s["removed"] == ["libcamera0.7", "y" * 80]                                # nur Namen, gekürzt
     monkeypatch.setattr(system, "OS_STAND", str(tmp_path / "fehlt.json"))
     dpkg = tmp_path / "status"
     dpkg.write_text("x")
@@ -465,3 +496,55 @@ def test_release_uses_all_package_lists():
     assert "--pakete deploy/os-pakete.txt $(ls deploy/os-pakete/*.txt" in wf
     newest = (ROOT / "deploy" / "os-pakete.txt").read_bytes()          # release.ps1 legt sie auch pro Tag ab
     assert any(f.read_bytes() == newest for f in (ROOT / "deploy" / "os-pakete").glob("*.txt"))
+
+
+def test_pi_removes_replaced_packages_but_never_important_ones(pi):
+    """Ersetzt das Update ein Paket (libcamera0.7 -> 0.8), darf apt es entfernen – zuerst durchgerechnet. Müsste es
+    ein wichtiges entfernen (Netz, SSH …, oder Priority required/important), spielt der Pi nichts ein."""
+    (pi["fake"] / "sim-remove").write_text("libcamera0.7 librpicam-app1")
+    p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
+    assert p.returncode == 0, p.stdout + p.stderr
+    inst = [ln for ln in log.splitlines() if ln.startswith("apt-get install")]
+    assert len(inst) == 1 and "--no-remove" not in inst[0] and "apt-get -s install" in log
+    assert stand["result"] == "ok" and stand["removed"] == ["libcamera0.7", "librpicam-app1"]
+    for bad, prio in (("network-manager", "optional"), ("openssh-server", "optional"), ("libfoo1", "important")):
+        (pi["fake"] / "log").unlink()
+        (pi["fake"] / "prio.json").write_text(json.dumps({"libfoo1": prio}))
+        (pi["fake"] / "sim-remove").write_text(f"libcamera0.7 {bad}")
+        p, stand, log = pi["run"]("--paket", str(pi["pkg"]))
+        assert p.returncode == 1 and stand["result"] == "failed" and stand["error"] == f"remove: {bad}", bad
+        assert not [ln for ln in log.splitlines() if ln.startswith("apt-get install")]
+
+
+def test_pi_stops_when_a_service_is_gone_after_the_update(pi):
+    """Läuft danach ein wichtiger Dienst nicht mehr, der vorher lief: Ende 3 (update.sh hält den Plan an)."""
+    (pi["fake"] / "apt-kills").write_text("NetworkManager")
+    p, stand, _ = pi["run"]("--paket", str(pi["pkg"]))
+    assert p.returncode == 3 and stand["result"] == "failed" and stand["error"] == "services: NetworkManager"
+
+
+
+@pytest.mark.parametrize("rc, stops", [(0, False), (1, False), (3, True)])
+def test_update_sh_stops_the_plan_only_when_services_are_gone(tmp_path, rc, stops):
+    """Schritt 6 von update.sh: Ende 3 des Helfers -> FEHLER, update.sh endet mit 1 (der Plan hält an);
+    andere Fehler -> nur WARNUNG, FestPOS läuft weiter."""
+    sh = (ROOT / "deploy" / "update.sh").read_text()
+    step = sh[sh.index("# 6. Sicherheitsupdates"):sh.index('[ -n "$NODE_GEAENDERT" ]')]
+    (tmp_path / "os-updates").mkdir()
+    _exe(tmp_path / "festpos-os-update", f"#!/bin/sh\nexit {rc}\n")
+    script = tmp_path / "schritt6.sh"
+    script.write_text(f"set -eu\nSRC={tmp_path}\nSBIN={tmp_path}\n{step}\necho WEITER\n")
+    p = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=30)
+    assert (p.returncode == 1 and "FEHLER" in p.stdout and "WEITER" not in p.stdout) if stops else \
+        (p.returncode == 0 and "WEITER" in p.stdout and ("WARNUNG" in p.stdout) == (rc == 1)), p.stdout + p.stderr
+
+
+def test_pi_online_replaces_packages_with_dist_upgrade(pi):
+    (pi["fake"] / "sim-remove").write_text("libcamera0.7")
+    p, stand, log = pi["run"]("--online")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "-s dist-upgrade" in log and [ln for ln in log.splitlines() if " dist-upgrade -y" in ln]
+    assert stand["result"] == "ok" and stand["removed"] == ["libcamera0.7"]
+    (pi["fake"] / "sim-remove").write_text("libcamera0.7 keepalived")
+    p, stand, log = pi["run"]("--online")
+    assert p.returncode == 1 and stand["error"] == "remove: keepalived"

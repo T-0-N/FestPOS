@@ -8,6 +8,18 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+## [1.1.3]
+
+### Behoben
+- **Sicherheitsupdates blieben hängen, wenn ein Paket ersetzt wird** («Packages need to be removed but remove is
+  disabled», «Zurückgehalten: libcamera…»). Ersetzt ein Update ein Paket durch ein neues, entfernt der Pi jetzt das
+  alte und zeigt es unter «Ersetzt/entfernt». Pakete, ohne die der Pi nicht läuft (Netz, SSH, Python, Anzeige …),
+  entfernt er nie – dann nennt die Verwaltung sie. Läuft nach dem Update ein wichtiger Dienst nicht mehr, hält der
+  Update-Plan an, bevor der nächste Pi drankommt.
+- **Text-Schlüssel statt Text in der Verwaltung** (z.B. «admin.os.e_kept»): War ein Pi nach einem Update beim
+  Öffnen der Seite zu langsam, galten die im Browser gespeicherten, älteren Texte. Fehlt ein Text, lädt die Seite die
+  Texte jetzt selbst neu.
+
 ## [1.1.2]
 
 Bringt die Korrekturen von 1.1.1: Das Update-Paket für 1.1.1 liess sich nicht bauen und ist nie erschienen.

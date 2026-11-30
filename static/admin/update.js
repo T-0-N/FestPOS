@@ -247,6 +247,8 @@ function osErr(e) {
   if (s) return t("admin.os.e_suite", { want: s[1], have: s[2] });
   if (e === "suite ?") return t("admin.os.e_suite_unknown");
   if (e.startsWith("kept back: ")) return t("admin.os.e_kept", { names: e.slice(11) });
+  if (e.startsWith("remove: ")) return t("admin.os.e_remove", { names: e.slice(8) });
+  if (e.startsWith("services: ")) return t("admin.os.e_services", { names: e.slice(10) });
   return e;
 }
 export const osOld = (n) => {
@@ -272,7 +274,8 @@ async function osDraw(known = null) {
     const o = n.info.osup, r = OS_RESULT[o.result];
     return `<tr><td><b>${esc(piName(n.id))}</b></td><td>${esc(fmtDate(o.date))}${osOld(n) ? ` <span class="status pending">${th("admin.os.old")}</span>` : ""}</td>
       <td>${r ? `<span class="status ${r[0]}">${th(r[1])}</span>` : "–"}${o.result === "failed" && o.error
-        ? `<div class="hint os-err">${esc(osErr(String(o.error)))}</div>` : ""}</td>
+        ? `<div class="hint os-err">${esc(osErr(String(o.error)))}</div>` : ""}${o.removed?.length
+        ? `<div class="hint">${esc(t("admin.os.removed", { names: o.removed.join(", ") }))}</div>` : ""}</td>
       <td>${esc(o.kernel || "–")}${o.reboot ? ` <span class="status pending">${th("admin.os.reboot")}</span>` : ""}</td></tr>`;
   };
   box.innerHTML = `<h3>${th("admin.os.title")}</h3><p class="hint">${th("admin.os.hint")}</p>

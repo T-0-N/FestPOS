@@ -697,7 +697,12 @@ nur Debian `<Version>`, `<Version>-updates`, `<Version>-security` und Raspberry 
 legt sie als `os-updates/` ins Paket. Ohne `deploy/os-pakete.txt` entsteht das Paket wie bisher. Stand pro Pi:
 `/api/admin/system` › `info.osup` (Datum, Ergebnis, Grund, Kernel, Neustart nötig); `POST /api/admin/os/online` (kritisch)
 holt die Sicherheitsupdates mit Internet, aus den Quellen der eigenen Debian-Version (`/etc/os-release`). Ein Paket für eine
-andere Debian-Version spielt der Pi nicht ein (Stand «Fehler», Grund `suite <Paket>/<Pi>`).
+andere Debian-Version spielt der Pi nicht ein (Stand «Fehler», Grund `suite <Paket>/<Pi>`). Pakete entfernen: apt rechnet
+zuerst durch (`-s`, Zeilen `Remv`); ersetzte Pakete darf es entfernen (Stand `removed`, «Ersetzt/entfernt»), Pakete
+aus `PROTECTED` in `deploy/festpos-os-update` oder mit Priority required/important nie (Stand «Fehler», Grund
+`remove: <Namen>`; lässt sich der Plan nicht durchrechnen, läuft apt mit `--no-remove` und der Grund ist die Meldung
+von apt). «Mit Internet holen» nimmt dafür `dist-upgrade`. Laufen danach Dienste nicht mehr, die vorher
+liefen (`WATCH`), endet der Helfer mit 3 (Grund `services: <Namen>`), und `update.sh` hält den Update-Plan an.
 
 **Netz** (T-0-N/FestPOS#2, `app/netz.py`): `festpos.conf` hat `NET=Adresse/Grösse` (z.B. `10.20.0.0/22`, bei der
 Ersteinrichtung /16 bis /27); ältere Dateien mit `NET_PREFIX`/`NET_CIDR` gehen weiter (`festpos_net_from_conf` in

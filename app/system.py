@@ -90,7 +90,7 @@ OS_OLD_DAYS = 183
 
 
 def os_status() -> dict | None:
-    """{date: Stand der Pakete (JJJJ-MM-TT), result, error, open, kernel, reboot} – None ohne dpkg (z.B. Tests)."""
+    """{date: Stand der Pakete (JJJJ-MM-TT), result, error, open, removed, kernel, reboot} – None ohne dpkg (Tests)."""
     try:
         d = json.loads(_read(OS_STAND) or "{}")
     except ValueError:
@@ -103,7 +103,8 @@ def os_status() -> dict | None:
         except OSError:
             return None
     return {"date": str(date)[:10], "result": d.get("result"), "error": str(d.get("error") or "")[:300],
-            "open": d.get("open"), "kernel": platform.release(), "reboot": os.path.exists(REBOOT_FLAG)}
+            "open": d.get("open"), "kernel": platform.release(), "reboot": os.path.exists(REBOOT_FLAG),
+            "removed": [str(x)[:80] for x in d.get("removed") or [] if isinstance(x, str)][:20]}
 
 
 def _fw_status() -> dict | None:

@@ -2385,12 +2385,17 @@ eine Sicherung machen und erst dann von Hand einspielen.
 
 ### Sicherheitsupdates des Betriebssystems mit dem Update
 
-Ein offizielles Update-Paket bringt seit 1.2.0 auch die **Sicherheitsupdates für das System der Pi** mit (Kernel,
+Ein offizielles Update-Paket bringt seit 1.1.2 auch die **Sicherheitsupdates für das System der Pi** mit (Kernel,
 OpenSSL, OpenSSH, NetworkManager, dnsmasq, keepalived, Chromium der Statusanzeige …): die CI holt sie beim Release
 aus den offiziellen Quellen von Debian und Raspberry Pi (signierte Paketlisten) für die Pakete des Images. Jeder Pi
 spielt nach dem FestPOS-Update ein, was bei ihm älter ist – ohne Internet, Pi für Pi wie das Update. Schlägt dabei
-etwas fehl, läuft FestPOS trotzdem mit der neuen Version weiter. Der Pi entfernt dabei nie ein Paket: Verlangt ein
-Update das, lehnt er es ab, nichts ändert sich, und der Stand zeigt «fehlgeschlagen». Bricht das Einspielen mittendrin
+etwas fehl, läuft FestPOS trotzdem mit der neuen Version weiter. Ersetzt ein Update ein Paket durch ein neues (z.B.
+libcamera0.7 durch libcamera0.8), entfernt der Pi das alte – das steht danach beim Pi unter «Ersetzt/entfernt».
+Pakete, ohne die der Pi nicht läuft (Netz, SSH, Python, systemd, Chromium der Anzeige, Firewall, Zeit …), entfernt er
+nie: Müsste das Update eines davon entfernen, spielt er nichts ein, und unter «Fehler» stehen die Namen. Läuft nach
+dem Einspielen ein wichtiger Dienst nicht mehr, der vorher lief (Netz, SSH, FestPOS, Datenbank, keepalived), hält der
+Update-Plan an, bevor der nächste Pi drankommt («Nach dem Update laufen diese Dienste nicht mehr: …» – den Pi neu
+starten; hilft das nicht, die Ersatzkarte einsetzen). Bricht das Einspielen mittendrin
 ab (auch bei einem Stromausfall, dann beim nächsten Start), macht der Pi es selbst fertig – Stand «abgebrochen,
 repariert». Gelingt auch das nicht oder fehlen danach noch Pakete, steht «fehlgeschlagen» (halb erneuert: auf dem
 Pi `sudo dpkg --audit` zeigen lassen und von Hand beheben; offene Pakete kommen mit dem nächsten Update).
@@ -2403,6 +2408,26 @@ dann unter Geräte & Netz › Pi die Pi einzeln neu starten (den druckenden zule
 erinnert die Übersicht. Hat ein Pi gerade Internet (dauerhaft verbunden), holt **«Mit Internet holen»** die
 Sicherheitsupdates direkt über apt – nur aus den Sicherheitsquellen; hält apt dabei Pakete zurück, steht
 «fehlgeschlagen» mit ihren Namen. Das Paket wird damit grösser (einige 100 MB).
+
+**Vor dem Update** (sicher ist sicher): Für jeden Pi eine Ersatzkarte bereithalten (Geräte & Netz › Pi › **SD-Karte
+schreiben**). Geht ein Pi beim Update kaputt, Karte tauschen – der Pi holt sich die Daten bei den anderen.
+
+**«Das Update müsste wichtige Pakete entfernen: …»** oder **«Zurückgehalten: …»**: Meist wurde auf diesem Pi von Hand
+etwas installiert oder erneuert, das nicht zum Image gehört (z.B. ein Paket aus einer anderen Quelle), und das
+genannte Paket passt nur zur alten Version. Auf dem Pi nachsehen, wozu es dient:
+```bash
+apt-cache policy NAME                       # installierte Version und Herkunft
+apt-cache rdepends --installed NAME         # was davon abhängt (fällt mit weg)
+```
+Wird es nicht gebraucht: `sudo apt-get remove NAME`. Danach die Updates nochmals holen, auf demselben Weg wie
+vorher: Kam der Fehler von **«Mit Internet holen»**, dort nochmals drücken. Kam er vom **Update-Paket**, es mit dem
+entpackten `festpos.zip` der laufenden Version auf dem Pi nochmals einspielen (wie unter «Von Hand», ohne
+`update.sh`) – das bringt nur, was im Paket neuer ist als auf dem Pi; zurückgehaltene Pakete von «Mit Internet holen»
+erneuert es nur, wenn das Paket sie in neuerer Version enthält:
+```bash
+sudo /usr/local/sbin/festpos-os-update --paket ~/festpos/os-updates
+```
+Die übrigen Pi sind davon nicht betroffen.
 
 ### Pi, die gefehlt haben
 

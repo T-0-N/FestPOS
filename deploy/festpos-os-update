@@ -11,8 +11,12 @@
 Aus dem Paket kommt nur, was hier installiert und älter ist (oder als neu nötig markiert, z.B. ein neuer Kernel);
 jede Datei mit der SHA-256 aus liste.json. Eingespielt wird mit leerer Quellenliste: apt kennt nur, was installiert
 ist, und die Dateien des Pakets – es lädt nichts. (Nicht mit --no-download: damit installiert apt keine .deb-Dateien,
-«Pathname to install is not absolute».) apt entfernt nie ein Paket (--no-remove, sonst könnte z.B. NetworkManager
-verschwinden): verlangt das Update das, lehnt apt ab, nichts ändert sich, Stand «fehlgeschlagen». Vorher und bei einem
+«Pathname to install is not absolute».) Pakete entfernen: apt rechnet das Einspielen zuerst nur durch (-s). Müsste es
+dabei Pakete entfernen (z.B. libcamera0.7, wenn libcamera0.8 es ersetzt), ist das erlaubt – ausser bei Paketen, ohne
+die der Pi nicht läuft (PROTECTED: Netz, SSH, Python, systemd, Chromium der Anzeige …, dazu Priority required/important,
+Essential schützt apt selbst). Dann wird nichts eingespielt, Stand «fehlgeschlagen» mit den Namen. Ohne Entfernen läuft
+apt mit --no-remove. Danach laufen dieselben wichtigen Dienste wie vorher (WATCH), sonst Ende 3: update.sh hält dann den
+Update-Plan an, bevor der nächste Pi drankommt. Vorher und bei einem
 Fehler wird repariert: dpkg --configure -a und apt-get -f install (ohne Download). Brach apt mitten im Einspielen ab,
 macht das die Installation fertig (nicht rückgängig), Stand «repariert». Gelingt die Reparatur nicht (z.B. ein Paket
 lässt sich nicht einrichten), bleibt der halb erneuerte Stand mit «fehlgeschlagen» – dann von Hand nachsehen
@@ -39,6 +43,15 @@ DPKG_STATUS = Path(f"{R}/var/lib/dpkg/status")
 DPKG = os.environ.get("FESTPOS_DPKG", "dpkg")
 DPKG_QUERY = os.environ.get("FESTPOS_DPKG_QUERY", "dpkg-query")
 APT = os.environ.get("FESTPOS_APT_GET", "apt-get")
+SYSTEMCTL = os.environ.get("FESTPOS_SYSTEMCTL", "systemctl")
+# Nie entfernen (ohne sie ist der Pi nicht erreichbar oder FestPOS läuft nicht): müsste das Update eines davon
+# entfernen, spielt der Pi nichts ein
+PROTECTED = re.compile(r"^(network-manager|wpasupplicant|dnsmasq(-base)?|keepalived|nftables|chrony|openssh-server|"
+                       r"openssh-sftp-server|sudo|python3(\.\d+)?(-minimal|-venv)?|libpython3.*|systemd(-sysv)?|udev|dbus|"
+                       r"openssl|curl|fake-hwclock|dosfstools|e2fsprogs|cryptsetup(-bin)?|avahi-daemon|iproute2|apt|dpkg|"
+                       r"cage|chromium(-common)?|raspi-firmware|rpi-eeprom|raspberrypi-sys-mods|linux-image-rpi-.*)$")
+WATCH = ("NetworkManager", "ssh", "festpos", "rqlited", "keepalived")     # laufen sie vorher, danach auch
+SERVICE_WAIT_S = int(os.environ.get("FESTPOS_OS_SERVICE_WAIT", "90"))      # Zeit für die Neustarts durch apt
 OS_RELEASE = Path(f"{R}/etc/os-release")
 
 
@@ -128,6 +141,58 @@ def only_local() -> list[str]:
             "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="]
 
 
+def to_remove(out: str) -> list[str]:
+    """Pakete, die apt für das Update entfernen müsste («The following packages will be REMOVED:», LC_ALL=C)."""
+    names: list[str] = []
+    block = False
+    for line in out.splitlines():
+        if line.startswith("The following packages will be REMOVED"):
+            block = True
+        elif block and line.startswith("  "):
+            names += [n.rstrip("*") for n in line.split()]
+        else:
+            block = False
+    return names
+
+
+def planned_removals(sim: str) -> list[str]:
+    """«apt-get -s …»: welche Pakete apt entfernen würde (Zeilen «Remv name [version]»)."""
+    return [m.group(1).split(":")[0] for m in re.finditer(r"^Remv (\S+)", sim, re.M)]
+
+
+def must_keep(names: list[str]) -> list[str]:
+    """Davon die, ohne die der Pi nicht läuft: PROTECTED oder Priority required/important."""
+    out = []
+    for n in names:
+        p = run([DPKG_QUERY, "-W", "-f", "${Priority}", n], 60)
+        if PROTECTED.match(n) or p.stdout.strip() in ("required", "important"):
+            out.append(n)
+    return out
+
+
+def remove_check(sim: subprocess.CompletedProcess) -> tuple[list[str], list[str]]:
+    """Durchgerechnet -> (würde entfernt, davon geschützt). Rechnung gescheitert: ([], []) – apt läuft dann mit
+    --no-remove und meldet den Fehler selbst."""
+    if sim.returncode:
+        return [], []
+    gone = planned_removals(sim.stdout)
+    return gone, must_keep(gone)
+
+
+def active(units=WATCH) -> set[str]:
+    return {u for u in units if run([SYSTEMCTL, "is-active", "--quiet", u], 30).returncode == 0}
+
+
+def still_running(before: set[str]) -> list[str]:
+    """Laufen nach dem Update die Dienste, die vorher liefen? (apt startet sie neu – etwas Zeit geben)"""
+    end = time.monotonic() + SERVICE_WAIT_S
+    while True:
+        lost = sorted(before - active(tuple(before)))
+        if not lost or time.monotonic() > end:
+            return lost
+        time.sleep(3)
+
+
 def at_target(name: str, arch: str, version: str) -> bool:
     """Installiert und mindestens diese Version? Scheitert der Vergleich, gilt das als nein."""
     cur = installed(name, arch)
@@ -180,19 +245,37 @@ def from_package(src: Path) -> int:
         log("Betriebssystem: zu wenig Platz auf der Karte – nichts geändert")
         write_stand(result="failed", error="space", open=len(sel))
         return 1
-    log(f"Betriebssystem: {len(sel)} Pakete einspielen (Stand {meta.get('date')})")
-    p = run([APT, "install", "--no-install-recommends", *APT_OPTS, *only_local(), *map(str, sel)])
+    files = [*only_local(), *map(str, sel)]
+    gone, keep = remove_check(run([APT, "-s", "install", "--no-install-recommends", *files], 600))
+    if keep:
+        log(f"Betriebssystem: das Update müsste wichtige Pakete entfernen ({', '.join(keep)}) – nichts geändert")
+        write_stand(result="failed", error=("remove: " + " ".join(keep))[:300], open=len(sel))
+        return 1
+    before = active()
+    log(f"Betriebssystem: {len(sel)} Pakete einspielen (Stand {meta.get('date')})"
+        + (f", ersetzt/entfernt: {', '.join(gone)}" if gone else ""))
+    opts = [o for o in APT_OPTS if o != "--no-remove"] if gone else APT_OPTS     # entfernen nur, wenn durchgerechnet
+    p = run([APT, "install", "--no-install-recommends", *opts, *files])
     if p.returncode:
         log("Betriebssystem: apt meldet einen Fehler – repariere")
-        log((p.stderr or p.stdout)[-1500:])
+        log(p.stdout[-1500:] + p.stderr[-1500:])
+        gone = to_remove(p.stdout)                            # müsste entfernen: welche (zum Nachsehen von Hand)
         half = broken()                                       # mitten im Einspielen abgebrochen? sonst blieb alles
         ok = repair()                                         # wie es war (z.B. apt lehnt ab): dann «fehlgeschlagen»
         left = [w for w in want if not at_target(*w)]         # «repariert» nur, wenn danach alles auf dem Stand ist
         write_stand(result="repaired" if half and ok and not left else "failed",
-                    error=(p.stderr or "apt").strip()[-300:], open=len(left))
+                    error=("remove: " + " ".join(gone))[:300] if gone else (p.stderr or "apt").strip()[-300:],
+                    open=len(left))
         return 1
     kernel = any("linux-image" in f.name or "raspi-firmware" in f.name for f in sel)
-    write_stand(result="ok", date=meta.get("date"), open=0, error="", installed=len(sel), kernel_new=kernel)
+    lost = still_running(before)
+    if lost:
+        log(f"FEHLER: nach den Updates des Betriebssystems laufen nicht mehr: {', '.join(lost)}")
+        write_stand(result="failed", date=meta.get("date"), open=0, error="services: " + " ".join(lost),
+                    installed=len(sel), removed=gone, kernel_new=kernel)
+        return 3
+    write_stand(result="ok", date=meta.get("date"), open=0, error="", installed=len(sel), removed=gone,
+                kernel_new=kernel)
     log("Betriebssystem: fertig" + (" – Neustart nötig (neuer Kernel)" if REBOOT.exists() or kernel else ""))
     return 0
 
@@ -213,7 +296,16 @@ def online() -> int:
     if run([APT, *opts, "update", "--error-on=any"], 900).returncode:      # jede Quelle muss aktuell sein
         write_stand(result="failed", error="update")
         return 1
-    p = run([APT, *opts, "upgrade", "--with-new-pkgs", *APT_OPTS])
+    gone, keep = remove_check(run([APT, *opts, "-s", "dist-upgrade"], 900))
+    if keep:
+        write_stand(result="failed", error=("remove: " + " ".join(keep))[:300], online=True)
+        return 1
+    before = active()
+    if gone:                                     # z.B. libcamera0.7 -> 0.8: das kann «upgrade» nicht, dist-upgrade schon
+        log(f"Betriebssystem: ersetzt/entfernt: {', '.join(gone)}")
+        p = run([APT, *opts, "dist-upgrade", *[o for o in APT_OPTS if o != "--no-remove"]])
+    else:
+        p = run([APT, *opts, "upgrade", "--with-new-pkgs", *APT_OPTS])
     if p.returncode:
         half = broken()
         ok = repair()
@@ -225,7 +317,11 @@ def online() -> int:
         write_stand(result="failed", open=int(held.group(1)), online=True,
                     error="kept back: " + (" ".join(names.group(1).split()) if names else held.group(0))[:280])
         return 1
-    write_stand(result="ok", date=time.strftime("%Y-%m-%d"), open=0, error="", online=True)
+    lost = still_running(before)
+    if lost:
+        write_stand(result="failed", error="services: " + " ".join(lost), online=True, removed=gone)
+        return 3
+    write_stand(result="ok", date=time.strftime("%Y-%m-%d"), open=0, error="", online=True, removed=gone)
     return 0
 
 
