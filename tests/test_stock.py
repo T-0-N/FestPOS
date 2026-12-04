@@ -225,3 +225,13 @@ def test_lead_phone_sets_remaining_stock(client, shop, monkeypatch):
     log = client.get("/api/admin/audit?q=product_stock", auth=AUTH).json()["entries"]
     mine = [e for e in log if e["actor"].startswith("device:XCover 1")]
     assert [e["details"]["stock"] for e in mine] in ([3, 0, None], [None, 0, 3])
+
+
+def test_overview_lists_products_to_refill(client, shop):
+    """F4 Nachschub: Übersicht der Verwaltung nennt ausverkaufte und knappe Produkte."""
+    wurst, bier = shop["Bratwurst"], shop["Bier 5dl"]
+    assert client.get("/api/admin/stats", auth=AUTH).json()["stock_low"] == []
+    client.put(f"/api/admin/products/{wurst}/stock", auth=AUTH, json={"stock": 3, "stock_warn": 5})
+    client.put(f"/api/admin/products/{bier}/stock", auth=AUTH, json={"soldout": True})
+    low = {p["name"]: p for p in client.get("/api/admin/stats", auth=AUTH).json()["stock_low"]}
+    assert low["Bratwurst"]["stock"] == 3 and not low["Bratwurst"]["soldout"] and low["Bier 5dl"]["soldout"]

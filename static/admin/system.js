@@ -127,11 +127,13 @@ function piPage(n, system) {
         ${row("admin.system.model", esc(i.model || "–"))}${row("admin.system.os", esc([i.os, i.kernel && `Kernel ${i.kernel}`].filter(Boolean).join(" · ") || "–"))}
         ${row("admin.system.version", esc(i.version || "–"))}${row("admin.system.uptime", esc(fmtUptime(i.boot)))}</dl>
       <dl class="pi-kv">${row("admin.system.temp", i.temp != null ? `${esc(i.temp)} °C` : "–")}
-        ${row("admin.system.disk", esc(of(i.disk_free, i.disk_total)))}${row("admin.system.ram", esc(of(i.ram_free, i.ram_total)))}
+        ${row("admin.system.disk", esc(of(i.disk_free, i.disk_total)))}${row("admin.system.ram", esc(of(i.ram_free, i.ram_total)) + (i.ram_low != null ? ` <span class="hint">· ${th("admin.system.ram_low", {
+          free: fmtBytes(i.ram_low), time: I18n.fmtTime(i.ram_low_at * 1000, { weekday: "short", hour: "2-digit", minute: "2-digit" }) })}</span>` : ""))}
         ${row("admin.system.services", svcCell(n))}
         ${c ? row("admin.time.c_time", `${c.time} <span class="status ${c.bad ? "bad" : "ok"}">${c.diff}</span> · ${c.start} · ${c.zone}`) : ""}
         ${c ? row("admin.time.c_battery", c.battery) : ""}${row("admin.system.backup", bak ? esc(bak) : null)}
-        ${hardenRows(i.harden, row)}</dl></div>${hardenBox(n, many)}</div>
+        ${hardenRows(i.harden, row)}</dl></div>${hardenBox(n, many)}
+      ${n.screen_ram_low ? `<div class="warnbox"><p>${th("admin.display.ram_warn")}</p></div>` : ""}</div>
     ${adm ? `<div class="card" id="dispcard"><h3>${th("admin.display.title_one")}</h3>
       <div id="disp-body" class="hint">${th("admin.common.loading")}</div></div>` : ""}
     ${lead ? `<div class="card"><h3>${th("admin.system.power_title")}</h3><div class="form">

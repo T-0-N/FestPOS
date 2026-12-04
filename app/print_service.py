@@ -937,6 +937,63 @@ def render_password_bon(device: PrinterCfg, *, password: str, node: str, when: s
     return b.cut().build()
 
 
+def render_closing_bon(device: PrinterCfg, r: dict, *, event_name: str, currency: str = "CHF") -> bytes:
+    """Abschluss-Bon (S3): Zahlen des Tagesabschlusses und der Kontrollcode – gross und als QR – zum Aufbewahren. Mit
+    dem Code lässt sich später prüfen, dass dieser und alle früheren Abschlüsse unverändert sind."""
+    from .ledger import paper_code
+    lang = device.lang
+    w = device.chars_per_line
+    code = paper_code(r["chain_hash"])
+    b = Bon(w)
+    b.align("center")
+    if event_name:
+        b.line(event_name)
+    b.size(2, 2).bold().line(t("bon.closing.title", lang, no=r["id"])).bold(False).size()
+    b.line(f"{_dt(r['period_from'])} - {_dt(r['period_to'])}").align("left").rule()
+    rows = [("bon.closing.orders", str(r["orders"])), ("bon.closing.net", f"{currency} {money(r['net_cents'])}")]
+    if r.get("expected_cents") is not None:
+        rows.append(("bon.closing.expected", f"{currency} {money(r['expected_cents'])}"))
+    if r.get("counted_cents") is not None:
+        rows.append(("bon.closing.counted", f"{currency} {money(r['counted_cents'])}"))
+    if r.get("difference_cents") is not None:
+        d = r["difference_cents"]
+        rows.append(("bon.closing.difference", f"{'+' if d > 0 else ''}{money(d)}"))
+    for k, v in rows:
+        b.columns(t(k, lang), v)
+    b.rule().align("center").line(t("bon.closing.code", lang)).size(2, 2).bold()
+    for part in (code[:9], code[10:]):                      # «XXXX-XXXX» / «XXXX-XXXX»
+        b.line(part)
+    b.bold(False).size().feed(1)
+    b.qr(f"festpos-abschluss:{r['id']}:{code}", module=6)
+    b.feed(1).align("left")
+    for chunk in _wrap(t("bon.closing.hint", lang), w):
+        b.line(chunk)
+    b.rule().columns(t("bon.closing.created", lang), _dt(r["created_at"]))
+    return b.cut().build()
+
+
+def render_voucher_bon(device: PrinterCfg, v: dict, *, event_name: str, product: str | None, currency: str = "CHF") -> bytes:
+    """Gutschein (F1): Wert oder Produkt gross, QR mit dem Code, Code zum Eintippen, gültig bis, Notiz."""
+    lang = device.lang
+    b = Bon(device.chars_per_line)
+    b.align("center")
+    if event_name:
+        b.line(event_name)
+    b.size(2, 2).bold().line(t("bon.voucher.title", lang)).bold(False).size()
+    what = f"{currency} {money(v['value_cents'])}" if v["kind"] == "value" else f"1x {product or '?'}"
+    b.size(2, 2).bold().line(what).bold(False).size().feed(1)
+    b.qr(f"festpos-gutschein:{v['code']}", module=8)
+    b.feed(1).size(1, 2).bold().line(v["code"]).bold(False).size()
+    if v.get("note"):
+        b.line(v["note"])
+    if v.get("valid_until"):
+        b.line(t("bon.voucher.valid", lang, date=_dt(v["valid_until"] + "T00:00:00")[:10]))
+    b.align("left").rule()
+    for chunk in _wrap(t("bon.voucher.hint" if v["kind"] == "value" else "bon.voucher.hint_product", lang), device.chars_per_line):
+        b.line(chunk)
+    return b.cut().build()
+
+
 def render_qr_bon(device: PrinterCfg, *, event_name: str, label: str, table_word: str = "Tisch") -> bytes:
     """Tisch-Kärtchen mit QR-Code ("table:<label>") zum Aufkleben/Hinstellen."""
     lang = device.lang
@@ -1004,6 +1061,19 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
     if job["kind"] == "warn":
         return render_warn_bon(device, event_name=store.setting("event_name"), text=job["note"] or "",
                                created_at=job["created_at"])
+    if job["kind"] == "voucher":
+        v = store.query_one("SELECT * FROM vouchers WHERE id=?", (int(job["note"] or 0),))
+        if v is None:
+            raise ValueError(t("err.voucher.unknown"))
+        prod = store.scalar("SELECT name FROM products WHERE id=?", (v["product_id"],)) if v["product_id"] else None
+        return render_voucher_bon(device, v, event_name=store.setting("event_name"), product=prod,
+                                  currency=store.setting("currency", "CHF"))
+    if job["kind"] == "closing":
+        r = store.query_one("SELECT * FROM closings WHERE id=?", (int(job["note"] or 0),))
+        if r is None:
+            raise ValueError(t("err.ledger.closing_unknown"))
+        return render_closing_bon(device, r, event_name=store.setting("event_name"),
+                                  currency=store.setting("currency", "CHF"))
     if job["kind"] == "qr":
         return render_qr_bon(device, event_name=store.setting("event_name"), label=job["note"] or "?",
                              table_word=store.setting("table_word", "Tisch"))
@@ -1045,7 +1115,9 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
                   design=design, images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])),
                   now_label=delivery_times(store)[0],
                   table=order["table_label"], order_id=order["id"], created_at=order["created_at"],
-                  device_name=lb.device_label(order.get("device_cert"), order["device"]),
+                  # persönliche Anmeldung (app/staff.py): nur der Vorname (bei gleichen Vornamen mit Kürzel)
+                  device_name=order["device"] if order.get("staff_id") else
+                  lb.device_label(order.get("device_cert"), order["device"]),
                   table_word=store.setting("table_word", "Tisch"),
                   reprint=bool(job.get("reprint")), test=bool(order.get("test")), lang=device.lang)
 
@@ -1081,6 +1153,10 @@ def job_label(j: dict, table_word: str = "Tisch") -> str:
         return t("admin.jobs.kind_qr", word=word, label=j.get("note") or "")
     if j["kind"] == "warn":
         return t("admin.jobs.kind_warn", text=note_text(j.get("note"), None))
+    if j["kind"] == "closing":
+        return t("admin.jobs.kind_closing", no=j.get("note") or "?")
+    if j["kind"] == "voucher":
+        return t("admin.jobs.kind_voucher", no=j.get("note") or "?")
     no = f"#{(j.get('order_id') or 0):04d}"
     if j["kind"] == "receipt":
         rno = j.get("receipt_no")
@@ -1462,6 +1538,12 @@ def enqueue_test(store: Store, printer_id: int) -> int:
     return store.execute(
         "INSERT INTO print_jobs(station_id, printer_id, kind, created_at) VALUES (?,?,'test',?)",
         (printer_id, printer_id, now_iso())).last_id
+
+
+def enqueue_closing(store: Store, printer_id: int, cid: int) -> int:
+    return store.execute(
+        "INSERT INTO print_jobs(station_id, printer_id, kind, note, created_at) VALUES (?,?,'closing',?,?)",
+        (printer_id, printer_id, str(int(cid)), now_iso())).last_id
 
 
 def enqueue_table_qr(store: Store, printer_id: int, labels: list[str]) -> int:

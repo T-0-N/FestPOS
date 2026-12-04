@@ -280,6 +280,7 @@ button:disabled { opacity: .35; cursor: default; }
 }
 @keyframes up { from { transform: translateY(30%); opacity: .4; } }
 .sheet h2 { font: 700 30px/1.1 var(--display); margin: 8px 0 10px; }
+.sheet .msgtext { font: 600 24px/1.3 var(--body); margin: 4px 0 10px; overflow-wrap: anywhere; }   /* F6: Mitteilung */
 .sheet .row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .sheet .row .nm { flex: 1; font-weight: 600; }
 .sheet .row .sum { font: 600 22px/1 var(--display); min-width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -548,6 +549,10 @@ button:disabled { opacity: .35; cursor: default; }
 .tile .stocktag { align-self: flex-start; margin-top: 4px; font: 600 14px/1 var(--body); padding: 4px 8px; border-radius: 10px;
   background: var(--warn-bg); color: var(--warn-ink); }
 .tile .stocktag.out { background: var(--bad); color: #fff; }
+/* F7: Zeitpreis/Happy Hour auf der Kachel */
+.tile .promotag { align-self: flex-start; margin-top: 4px; font: 600 14px/1 var(--body); padding: 4px 8px; border-radius: 10px;
+  background: var(--hi); color: var(--hi-ink); }
+.tile .pr s { font-weight: 500; opacity: .7; }
 .sheet .row .nm small.bad { color: var(--bad-ink); font-weight: 600; }
 .soldlist { display: flex; flex-direction: column; gap: 6px; }
 .soldrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; padding: 8px 12px 8px 18px;
@@ -838,6 +843,31 @@ body.gast { min-height: 100dvh; }
 .table-display:has(.pindots) span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #lock .pad button { background: var(--paper); color: var(--ink); border: 2px solid var(--lock-bar); }
 #lock .pinmsg { color: var(--bad-ink); font-weight: 700; }   /* «Falsche PIN» bleibt rot, auch dunkel lesbar */
+
+/* Persönliche Anmeldung (static/app/staff.js): Namen als Kacheln (zwei pro Zeile, auch auf 360 px), Kürzel darunter */
+.sl-lead { font-size: 18px; line-height: 1.35; margin: 2px 2px 0; }
+.sl-h { font: 700 18px/1.2 var(--body); margin: 8px 2px 0; color: inherit; }
+.sl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.sl-p { min-height: 64px; border-radius: var(--r); border: 2px solid var(--lock-bar); background: var(--paper); color: var(--ink);
+  display: grid; align-content: center; justify-items: start; gap: 2px; padding: 6px 12px; text-align: left; }
+.sl-p b { font: 700 24px/1.05 var(--display); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-p small { font: 600 15px/1 var(--body); color: var(--muted); letter-spacing: .04em; }
+.sl-p:active { background: var(--surface); }
+.sheet .sl-p { border-color: var(--ink); }
+.sl-empty { font-size: 17px; padding: 10px 2px; }
+.sl-hint { font-size: 15px; margin: 0 2px; opacity: .9; }
+.sl-foot { display: flex; justify-content: center; padding-bottom: 6px; }
+#lock .sl-foot .link, #lock .sl-lead, #lock .sl-hint, #lock .sl-empty { color: var(--warn-ink); }
+.sl-filter { margin: 0; color: inherit; }
+#lock .field input { border-color: var(--lock-bar); }
+.sl-me { display: grid; gap: 2px; padding: 10px 12px; border: 2px solid var(--hi); border-radius: var(--r); background: var(--sel); }
+.sl-me span { font-size: 14px; color: var(--muted); }
+.sl-me b { font: 700 26px/1.1 var(--display); }
+.sl-me small { font-size: 15px; color: var(--muted); }
+.sl-pend { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 10px;
+  border: 2px solid var(--warn); border-radius: var(--r); background: var(--warn-bg); color: var(--warn-ink); }
+.sl-pend .alt { width: auto; min-height: 46px; font-size: 18px; padding: 0 10px; }
+.sl-pend b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Eigene Beträge: unter dem Ziffernblock «… als Teilzahlung» (Rückgeld) bzw. «+ Jemand zahlt …» (Teilen) */
 .part-btn { width: 100%; margin-top: 8px; min-height: 52px; font-size: 19px; }
 #ownsheet .pad { margin-top: 6px; }
@@ -908,6 +938,17 @@ p.tipline { margin: -6px 0 0; }
 .tab-open .tab-all summary { cursor: pointer; font-weight: 600; color: var(--hi); padding: 6px 0 2px; }
 .tab-open .tab-all .lines { display: grid; gap: 4px; font-size: 15px; padding-top: 4px; }
 .tab-open .tab-all .line { display: flex; justify-content: space-between; gap: 10px; }
+/* Depot (static/app/depot.js, F2): Hinweis auf der Kachel, Zeile «Depot zurück» unter den Kategorien, Zeilen im Warenkorb */
+.tile .depottag { align-self: flex-start; margin-top: 4px; font: 600 14px/1 var(--body); padding: 4px 8px; border-radius: 10px;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--line); }
+.tile .menutag { align-self: flex-start; margin-top: 4px; font: 600 14px/1 var(--body); padding: 4px 8px; border-radius: 10px;
+  background: var(--ink); color: var(--paper); }
+.depotrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 12px;
+  font: 600 15px/1.2 var(--body); color: var(--ink); }
+.depotrow span { min-width: 0; }
+.depotrow .chip { flex: none; }
+.row.depot .nm small { color: var(--muted); }
+.row.depot .dq { font: 600 18px/1 var(--body); color: var(--muted); }
 /* Nachbuchen ohne Bon (static/app/send.js): oranger Balken, Hinweis im Warenkorb, Link beim Abrechnen */
 .nb-band { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--warn-bg); color: var(--warn-ink);
   border-bottom: 2px solid var(--warn); font: 600 16px/1.25 var(--body); }

@@ -9,6 +9,7 @@
    einer offenen Bestätigung nicht nochmals 428 auslösen. */
 import { $, api, esc, ME, roleName, setMe, setToken, setTwofaViews, TOKEN, toast } from "./core.js";
 import { setIdle } from "./idle.js";
+import { openPasskeys, pkCall, pkGet, pkHere } from "./passkey.js";
 
 async function post(path, body) {
   let r;
@@ -32,7 +33,8 @@ async function reloadMe() {
   if (me) setMe({ ...ME, ...me });
   return me;
 }
-const codeField = (label = th("admin.login.code"), name = "code") => `<label class="field">${label}<input name="${name}"
+// name «totp»: so erkennen Passwort-Manager (Bitwarden …) das Feld und füllen den Code ein
+const codeField = (label = th("admin.login.code"), name = "totp") => `<label class="field">${label}<input name="${name}"
   class="code-in" inputmode="numeric" autocomplete="one-time-code" maxlength="11" required autocapitalize="characters" spellcheck="false"></label>`;
 function dialog(cls, html) {
   const dlg = document.createElement("dialog");
@@ -61,18 +63,32 @@ export function askConfirm() {
         autocomplete="current-password" required></label>${needCode ? codeField() : ""}</div>
       <p class="err" hidden></p>
       <p class="hint">${th("admin.confirm.hint")}</p>
+      ${needCode && pkHere() ? `<div class="form"><button type="button" class="btn" data-pk>${th("admin.passkey.confirm")}</button></div>` : ""}
       <div class="form dlg-foot"><button type="button" class="btn" data-x>${th("admin.common.cancel")}</button>
         <button type="submit" class="btn pri">${th("admin.login.confirm")}</button></div></form>`);
     let ok = false;
     dlg.addEventListener("close", () => { pending = null; done(ok); });
     $("[data-x]", dlg).addEventListener("click", () => dlg.close());
+    $("[data-pk]", dlg)?.addEventListener("click", async () => {      // S5: Passwort und Passkey statt Code
+      const f = $("form", dlg);
+      if (!f.password.value) { showErr(dlg, t("admin.passkey.need_password")); f.password.focus(); return; }
+      const o = await pkCall("POST", "/me/confirm/passkey/options");
+      if (!o.ok) { showErr(dlg, o.msg); return; }
+      const a = await pkGet(o.data);
+      if (!a) { showErr(dlg, t("admin.passkey.cancelled")); return; }
+      const r = await post("/me/confirm", { password: f.password.value, passkey: a });
+      if (!r.ok) { showErr(dlg, r.msg); return; }
+      takeToken(r.data);
+      ok = true;
+      dlg.close();
+    });
     $("form", dlg).addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target, go = $(".btn.pri", dlg);
       go.disabled = true;
-      const r = await post("/me/confirm", { password: f.password.value, code: f.code?.value || "" });
+      const r = await post("/me/confirm", { password: f.password.value, code: f.totp?.value || "" });
       go.disabled = false;
-      if (!r.ok) { showErr(dlg, r.msg); (f.code || f.password).select(); return; }
+      if (!r.ok) { showErr(dlg, r.msg); (f.totp || f.password).select(); return; }
       takeToken(r.data);
       ok = true;
       dlg.close();
@@ -123,9 +139,9 @@ export async function openSetup() {
     e.preventDefault();
     const go = $(".btn.pri", dlg);
     go.disabled = true;
-    const x = await post("/me/totp/confirm", { code: e.target.code.value });
+    const x = await post("/me/totp/confirm", { code: e.target.totp.value });
     go.disabled = false;
-    if (!x.ok) { showErr(dlg, x.msg); e.target.code.select(); return; }
+    if (!x.ok) { showErr(dlg, x.msg); e.target.totp.select(); return; }
     dlg.close();
     await reloadMe();
     showCodes(x.data.codes, true);
@@ -173,14 +189,16 @@ export async function openTotp() {
       autocomplete="current-password" required></label>${codeField()}</div>
     <p class="hint">${th("admin.totp.action_hint")}</p>
     <p class="err" hidden></p>
+    <div class="form"><button type="button" class="btn" data-passkeys>${th("admin.passkey.title")}</button></div>
     <div class="form dlg-foot"><span class="dlg-extra">${fixed ? "" : `<button type="submit" class="btn danger" value="off">${th("admin.totp.off")}</button>`}</span>
       <button type="button" class="btn" data-x>${th("admin.common.close")}</button>
       <button type="submit" class="btn pri" value="codes">${th("admin.totp.new_codes")}</button></div></form>`);
   $("[data-x]", dlg).addEventListener("click", () => dlg.close());
+  $("[data-passkeys]", dlg).addEventListener("click", () => { dlg.close(); openPasskeys(); });
   $("form", dlg).addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, what = e.submitter?.value === "off" ? "off" : "codes";
-    const x = await post(`/me/totp/${what}`, { password: f.password.value, code: f.code.value });
+    const x = await post(`/me/totp/${what}`, { password: f.password.value, code: f.totp.value });
     if (!x.ok) { showErr(dlg, x.msg); return; }
     dlg.close();
     await reloadMe();

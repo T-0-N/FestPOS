@@ -10,18 +10,30 @@ from .ledger_calc import money
 
 # -- PDF des Abschlusses ----------------------------------------------------------------------------------
 PAY_KEYS = {"cash": "ledger.pay.cash", "card": "ledger.pay.card", "twint": "ledger.pay.twint",
-            "other": "ledger.pay.other", "payrexx": "ledger.pay.payrexx", "none": "ledger.pay.none"}
+            "other": "ledger.pay.other", "payrexx": "ledger.pay.payrexx", "selfuse": "ledger.pay.selfuse",
+            "voucher": "ledger.pay.voucher", "none": "ledger.pay.none"}
 VAT_KEYS = {"normal": "ledger.vat.normal", "reduced": "ledger.vat.reduced", "lodging": "ledger.vat.lodging"}
 
 
 def _who(v: str | None) -> str:
     if v and v.startswith("device:"):
         return t("ledger.who.device", name=v[7:])
+    if v and v.startswith("staff:"):                            # persönliche Anmeldung (app/staff.py)
+        return t("ledger.who.staff", short=v[6:])
     return v or "–"
 
 
 def _dt(v: str | None) -> str:
     return (v or "–").replace("T", " ")[:16]
+
+
+def anomaly_text(a: dict, cur: str = "CHF") -> str:
+    """Eine Auffälligkeit (app/anomalies.py) als Zeile: «Späte Stornos: 3 (CHF 24.00) – #12, #15, #20»."""
+    from .anomalies import TEXT
+    key = TEXT.get(str(a.get("code")))
+    head = t(key, count=a.get("count", 0), who=a.get("who") or "?", pct=a.get("pct", 0)) if key else str(a.get("code"))
+    nums = ", ".join(f"#{n}" for n in a.get("orders") or [])
+    return f"{head} ({cur} {money(a.get('cents') or 0)})" + (f" – {nums}" if nums else "")
 
 
 def closing_pdf(r: dict) -> bytes:
@@ -117,6 +129,17 @@ def closing_pdf(r: dict) -> bytes:
             row([(t("ledger.pdf.tips_device", device=d["device"][:40]), left, "l"),
                  (money(d["amount"]), left + 110 * mm, "r")], size=8.5)
         text(t("ledger.pdf.tips_hint"), size=8.5)
+    dep = s.get("depot")                                    # F2: Depot – kein Umsatz, keine MWST
+    if dep:
+        y[0] -= 4
+        text(t("ledger.pdf.depot"), size=12, bold=True)
+        for k, v in ((t("ledger.pdf.depot_out"), dep["out"]), (t("ledger.pdf.depot_back"), -dep["back"]),
+                     (t("ledger.pdf.depot_paid"), -dep["paid"]), (t("ledger.pdf.depot_saldo"), dep["saldo"])):
+            row([(k, left, "l"), (f"{cur} {money(v)}", left + 110 * mm, "r")], bold=k == t("ledger.pdf.depot_saldo"))
+        for x in dep["kinds"]:
+            row([(t("ledger.pdf.depot_kind", name=x["name"][:30], out=x["out"], back=x["back"] + x["paid"]), left + 4 * mm, "l"),
+                 (money(x["cents"]), left + 110 * mm, "r")], size=8.5)
+        text(t("ledger.pdf.depot_hint"), size=8.5)
     y[0] -= 4
     text(t("ledger.pdf.cash_check"), size=12, bold=True)
     tip_in = ((t("ledger.pdf.tips_total"), tp["total"]),) if tp.get("total") else ()
@@ -146,6 +169,18 @@ def closing_pdf(r: dict) -> bytes:
     for d in s["by_device"]:
         row([(d["device"][:40], left, "l"), (str(d["orders"]), left + 70 * mm, "r"),
              (money(d["storno"]), left + 110 * mm, "r"), (money(d["net"]), left + 150 * mm, "r")])
+    if s.get("by_staff"):                                     # persönliche Anmeldung: Abrechnung pro Person
+        y[0] -= 4
+        text(t("ledger.pdf.by_staff"), size=12, bold=True)
+        row([(t("ledger.pdf.staff"), left, "l"), (t("ledger.pdf.staff_cash"), left + 70 * mm, "r"),
+             (t("ledger.pdf.staff_other"), left + 110 * mm, "r"), (t("ledger.pdf.staff_tips"), left + 150 * mm, "r")],
+            bold=True)
+        for d in s["by_staff"]:
+            bp = d.get("by_payment") or {}
+            cash = bp.get("cash", 0) + bp.get("none", 0)
+            row([(d["staff"][:40], left, "l"), (money(cash), left + 70 * mm, "r"),
+                 (money(sum(bp.values()) - cash), left + 110 * mm, "r"), (money(d.get("tips", 0)), left + 150 * mm, "r")])
+        text(t("ledger.pdf.by_staff_hint"), size=8.5)
     if s.get("storno_list"):
         y[0] -= 4
         text(t("ledger.pdf.stornos"), size=12, bold=True)
@@ -169,6 +204,14 @@ def closing_pdf(r: dict) -> bytes:
                last=rc.get("last") or "–", amount=money(rc.get("amount", 0)), copies=rc.get("copies", 0),
                gaps=", ".join(rc.get("gaps") or []) or "–"), size=9)
         y[0] -= 4
+    anom = s.get("anomalies") or []                         # S2: Auffälligkeiten (ältere Abschlüsse: keine)
+    if "anomalies" in s:
+        text(t("ledger.pdf.anomalies"), size=12, bold=True)
+        if not anom:
+            text(t("ledger.pdf.anomalies_none"), size=9)
+        for a in anom:
+            text(anomaly_text(a, cur), size=9)
+        y[0] -= 4
     text(t("ledger.pdf.check"), size=12, bold=True)
     ch = s["check"]
     text(t("ledger.pdf.check_digests", ok=ch["ok"], bad=len(ch["bad"]), other=ch["other_key"],
@@ -178,6 +221,9 @@ def closing_pdf(r: dict) -> bytes:
     text(t("ledger.pdf.check_gaps", list=", ".join(ch["gaps"]) or "–"), size=9)
     text(t("ledger.pdf.hash", hash=r["chain_hash"]), size=8)
     text(t("ledger.pdf.prev_hash", hash=r["prev_hash"] or "–"), size=8)
+    from .ledger import paper_code                           # S3: zum Aufbewahren auf Papier
+    text(t("ledger.pdf.paper_code", code=paper_code(r["chain_hash"])), size=11, bold=True)
+    text(t("ledger.pdf.paper_hint"), size=8)
     y[0] -= 14
     need(30 * mm)
     c.setLineWidth(0.5)

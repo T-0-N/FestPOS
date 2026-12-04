@@ -39,7 +39,8 @@ function row(p) {
       <span class="sw-txt">${th("admin.printers.active")}</span></label></td>
     <td class="acts"><button class="btn sm" type="button" data-a="test">${th("admin.printers.test")}</button>
       <button class="btn sm" type="button" data-a="status">${th("admin.printers.check")}</button>
-      <button class="btn sm" type="button" data-a="edit">${th("admin.common.edit")}</button></td></tr>`;
+      <button class="btn sm" type="button" data-a="edit">${th("admin.common.edit")}</button>
+      <a class="btn sm" href="/kds.html?station=${p.id}" target="_blank" rel="opener">${th("admin.printers.kds")}</a></td></tr>`;
 }
 function body(p, printers) {
   const others = printers.filter((x) => !p || x.id !== p.id);

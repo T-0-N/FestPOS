@@ -189,6 +189,10 @@ class PwCodeIn(BaseModel):
     code: str = Field(default="", max_length=20)
 
 
+class PwConfirmIn(PwCodeIn):
+    passkey: dict | None = None                          # S5: statt des Codes ein Passkey (passkey.AssertIn)
+
+
 def _me(request: Request) -> dict:
     u = current_user(request) or {}
     if u.get("emergency") or not u.get("id"):
@@ -285,7 +289,8 @@ async def off(p: PwCodeIn, request: Request):
     state = await db(verify_code, u["id"], p.code, u["name"])
     if state != "ok":
         raise code_error(state)
-    await db(lambda: _save(u["id"], {"later": LATER}, [lb.audit_stmt(u["name"], "totp_off")]))
+    await db(lambda: _save(u["id"], {"later": LATER}, [lb.audit_stmt(u["name"], "totp_off"),
+                                                      ("DELETE FROM passkeys WHERE user_id=?", (u["id"],))]))   # S5
     return {"ok": True}
 
 
@@ -310,8 +315,8 @@ async def new_codes(p: PwCodeIn, request: Request):
 
 # -- Kritische Aktionen bestätigen ------------------------------------------------------------------------------------
 @admin_router.post("/me/confirm")
-async def confirm(p: PwCodeIn, request: Request):
-    """Passwort (und Code) nochmals -> neues Token, «bestätigt» für CONFIRM_S."""
+async def confirm(p: PwConfirmIn, request: Request):
+    """Passwort (und Code oder Passkey) nochmals -> neues Token, «bestätigt» für CONFIRM_S."""
     from .core import confirm_session, login_throttle
     u = current_user(request) or {}
     ip = request.client.host if request.client else "?"
@@ -319,7 +324,18 @@ async def confirm(p: PwCodeIn, request: Request):
     if not await db(_check_password, u, p.password):
         login_throttle.fail(ip, u.get("name") or "")
         raise HTTPException(422, i18n.t("err.totp.password"))
-    if has_totp(u):
+    if has_totp(u) and p.passkey is not None:
+        from . import passkey
+        try:
+            a = passkey.AssertIn(**p.passkey)
+        except (TypeError, ValueError):
+            raise HTTPException(422, i18n.t("err.passkey.bad")) from None
+        try:
+            await db(passkey.check_assertion, u["id"], request, "confirm", a)
+        except HTTPException:
+            login_throttle.fail(ip, u.get("name") or "")
+            raise
+    elif has_totp(u):
         state = await db(verify_code, u["id"], p.code, u["name"])
         if state != "ok":
             login_throttle.fail(ip, u.get("name") or "")

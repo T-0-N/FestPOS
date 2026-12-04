@@ -95,9 +95,10 @@ function openHistView(h) {
 // «Erweiterte Einstellungen». Kein Speichern-Knopf: der Name gilt, sobald er geändert ist (Enter, Wegtippen, Schliessen).
 function openSettings() {
   const tc = testCfg();
+  // persönliche Anmeldung (staff.js): statt des Namensfelds die angemeldete Person, Abmelden, Personal (Festleitung)
   openSheet(`<h2>${th("app.settings.title")}</h2>
-    <label class="field">${th("app.settings.name")}
-      <input id="devname" value="${esc(S.device)}" placeholder="${th("app.settings.name_placeholder")}" maxlength="40" autocomplete="off" enterkeyhint="done"></label>
+    ${staffOn() && S.staff ? staffSettingsHTML() : `<label class="field">${th("app.settings.name")}
+      <input id="devname" value="${esc(S.device)}" placeholder="${th("app.settings.name_placeholder")}" maxlength="40" autocomplete="off" enterkeyhint="done"></label>`}
     <div class="actions">
       <button class="alt" data-act="tour-start">${th("app.tour.start")}</button>
       ${S.test ? `<button class="alt testbtn" data-act="test-exit">${th("app.test.exit")}</button>`
@@ -105,7 +106,7 @@ function openSettings() {
       ${S.boot?.can_soldout ? `<button class="alt" data-act="soldout-open">${th("app.stock.manage")}</button>` : ""}
       <button class="alt" data-act="settings-more">${th("app.settings.more")}</button>
     </div>`);
-  $("#devname").addEventListener("change", saveDevName);
+  $("#devname")?.addEventListener("change", saveDevName);
 }
 // Name übernehmen, falls geändert. Auch beim Schliessen oder Wechseln des Fensters (closeSheet, openSheet).
 function saveDevName() {

@@ -1,0 +1,14 @@
+[Unit]
+Description=FestPOS: Name festpos.local im Festnetz (mDNS) auf dem Pi mit der Adresse für Handhelds und PC
+After=festpos-node.service avahi-daemon.service keepalived.service
+Wants=avahi-daemon.service
+ConditionPathExists=/etc/festpos/env
+ConditionPathExists=!/run/festpos/einrichtung
+
+[Service]
+ExecStart=/usr/local/sbin/festpos-name
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

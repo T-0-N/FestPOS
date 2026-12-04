@@ -12,7 +12,8 @@ const tabFor = (label) => TABS.list.find((x) => x.table.toLowerCase() === String
 const tabIdle = (x) => { const m = S.boot?.tabs?.idle || 0; return m > 0 && x.last_at && Date.now() - Date.parse(x.last_at) > m * 60000; };
 const tabSince = (x) => I18n.fmtTime(Date.parse(x.opened_at));
 // «XCover101 (Anna)» -> «Anna» (Name der Bedienung), sonst das Gerät
-const tabWho = (name) => { const m = String(name || "").match(/\(([^)]+)\)$/); return m ? m[1] : (name || "?"); };
+const tabWho = (name) => staffOn() ? (name || "?") : tabWhoDevice(name);   // persönliche Anmeldung: der Name der Person
+const tabWhoDevice = (name) => { const m = String(name || "").match(/\(([^)]+)\)$/); return m ? m[1] : (name || "?"); };
 
 async function loadTabs(force = false) {
   if (!tabsOn() || (!force && Date.now() - TABS.at < 4000)) return;

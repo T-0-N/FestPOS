@@ -71,7 +71,17 @@ def config(store: Store) -> dict:
 
 # -- Eigentümer -----------------------------------------------------------------------------------------
 def owner_of(store: Store, cert: dict | None) -> str | None:
-    """Gerät des Zertifikats: Geräte-ID (T1) – bleibt beim Erneuern gleich; unbekanntes Zertifikat: nach dem Namen."""
+    """Gerät des Zertifikats: Geräte-ID (T1) – bleibt beim Erneuern gleich; unbekanntes Zertifikat: nach dem Namen.
+    Persönliche Anmeldung (app/staff.py): die angemeldete Person («staff:<id>») – der Tisch geht mit ihr ans nächste Gerät."""
+    from . import staff
+    person = staff.owner_override(store)
+    if person:
+        return person
+    return device_owner(store, cert)
+
+
+def device_owner(store: Store, cert: dict | None) -> str | None:
+    """Das Gerät selbst als Eigentümer (ohne persönliche Anmeldung)."""
     if not cert:
         return None
     from . import device_ids
@@ -84,12 +94,25 @@ def open_key(table_label: str, test: bool) -> str:
 
 
 def order_stmts(store: Store, *, table_label: str, test: bool, owner: str | None, owner_name: str | None,
-                ts: str) -> tuple[list[Stmt], str] | None:
+                ts: str, chain: list[tuple[int, str, str]] | None = None) -> tuple[list[Stmt], str] | None:
     """Für orders.create_order: offenen Tisch anlegen, falls es keinen gibt (im selben Batch wie die Bestellung).
+    chain (persönliche Anmeldung): Personen in Reihenfolge [(staff_id, Eigentümer, Name), …] – der Tisch gehört der
+    ersten, die es beim Schreiben noch aktiv gibt (und solange die persönliche Anmeldung an ist), sonst owner/owner_name
+    (das Gerät). So hinterlässt ein gleichzeitiges Löschen, Sperren oder Ausschalten keinen Tisch, den niemand
+    abrechnen kann (Löschen und Ausschalten prüfen offene Tische ebenfalls im Schreibbefehl).
     -> (Statements, Unterabfrage für orders.tab_id) oder None (Einstellung «sofort»)."""
     if mode(store) != "open":
         return None
     key = open_key(table_label, test)
+    if chain:
+        live = ("EXISTS (SELECT 1 FROM staff WHERE id=? AND state='active') AND EXISTS (SELECT 1 FROM settings "
+                "WHERE key='staff_login' AND value='1')")
+        case = "CASE " + " ".join(f"WHEN {live} THEN ?" for _ in chain) + " ELSE ? END"
+        owners = [x for sid, o, _ in chain for x in (sid, o)] + [owner]
+        names = [x for sid, _, n in chain for x in (sid, n)] + [owner_name]
+        return ([("INSERT INTO tabs(table_label, owner, owner_name, opened_at, test, open_key, uuid) "
+                  f"SELECT ?, {case}, {case}, ?,?,?,? WHERE 1 ON CONFLICT(open_key) DO NOTHING",
+                  (table_label, *owners, *names, ts, int(bool(test)), key, str(uuid_mod.uuid4())))], key)
     return ([("INSERT INTO tabs(table_label, owner, owner_name, opened_at, test, open_key, uuid) VALUES (?,?,?,?,?,?,?) "
               "ON CONFLICT(open_key) DO NOTHING", (table_label, owner, owner_name, ts, int(bool(test)), key,
                                                    str(uuid_mod.uuid4())))],
@@ -221,7 +244,19 @@ def may_settle(store: Store, tab: dict, cert: dict | None) -> bool:
         return True
     if me and tab.get("owner") == me:
         return True
+    if device_tab_here(store, tab, cert):
+        return True
     return who(store) == "own_lead" and lb.device_role(store, cert) == "lead"
+
+
+def device_tab_here(store: Store, tab: dict, cert: dict | None) -> bool:
+    """Persönliche Anmeldung: ein Tisch, der dem Gerät gehört (z.B. weil die Person beim Schreiben schon gesperrt war),
+    darf jede Person abrechnen und übergeben, die an genau diesem Gerät angemeldet ist."""
+    from . import staff
+    if not staff.mode_on(store) or not staff.current():
+        return False
+    dev = device_owner(store, cert)
+    return bool(dev) and tab.get("owner") == dev
 
 
 # -- Ändern ---------------------------------------------------------------------------------------------
@@ -235,7 +270,8 @@ def _open_tab(store: Store, tab_id: int) -> dict:
 
 
 def pay(store: Store, *, tab_id: int, key: str, amount: int, payment: str | None, tip: int = 0, part: int | None = None,
-        items: dict | None = None, by_device: str | None = None, by_user: str | None = None) -> None:
+        items: dict | None = None, by_device: str | None = None, by_user: str | None = None,
+        staff_id: int | None = None, staff_name: str | None = None) -> None:
     """Zahlung an einen offenen Tisch (idempotent über key). Mehr als offen ist nicht möglich (bar: auf 5 Rappen).
     Derselbe Schlüssel an einem ANDEREN Tisch: 409 – sonst fehlte die Zahlung still."""
     if _same_key(store, key, tab_id):
@@ -248,10 +284,10 @@ def pay(store: Store, *, tab_id: int, key: str, amount: int, payment: str | None
     payment = payment if payment in PAY_KINDS else None
     # T40: offen und Betrag im Schreibbefehl geprüft – zwei Handys zugleich können nie zusammen mehr als offen buchen
     stmts = [("INSERT INTO tab_payments(key, tab_id, amount_cents, payment, tip_cents, part, items, by_device, by_user, "
-              "created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tabs WHERE id=? AND closed_at IS NULL) "
-              f"AND ? <= {LIMIT_SQL}",
+              "created_at, staff_id, staff) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tabs WHERE id=? "
+              f"AND closed_at IS NULL) AND ? <= {LIMIT_SQL}",
               (key, tab_id, amount, payment, max(0, tip), part, json.dumps(items) if items else None, by_device, by_user,
-               now_iso(), tab_id, amount, *limit_args(tab_id))),
+               now_iso(), staff_id, staff_name, tab_id, amount, *limit_args(tab_id))),
              _if_changed(lb.audit_stmt(by_user or f"device:{by_device}", "tab_pay", tab=tab_id, table=tab["table_label"],
                                        amount=amount, payment=payment, tip=tip, test=bool(tab["test"])))]
     try:
@@ -331,11 +367,23 @@ def close(store: Store, *, tab_id: int, by: str, force: bool = False) -> dict:
     return detail(store, tab_id)
 
 
-def transfer(store: Store, *, tab_id: int, owner: str, owner_name: str, by: str) -> None:
+def transfer(store: Store, *, tab_id: int, owner: str, owner_name: str, by: str,
+             expect_owner: str | None = None, staff_id: int | None = None) -> None:
+    """Tisch übergeben – nur, wenn er beim Schreiben noch dem bisherigen Eigentümer gehört (expect_owner, sonst der eben
+    gelesene): wer zugleich übergibt, überschreibt sich nicht still (409). staff_id: an eine Person (app/staff.py) –
+    nur, solange es sie beim Schreiben noch aktiv gibt."""
     tab = _open_tab(store, tab_id)
-    store.batch([("UPDATE tabs SET owner=?, owner_name=? WHERE id=? AND closed_at IS NULL", (owner, owner_name, tab_id)),
-                 lb.audit_stmt(by, "tab_transfer", tab=tab_id, table=tab["table_label"], to=owner_name,
-                               before=tab.get("owner_name"))], transaction=True)
+    before = tab.get("owner") if expect_owner is None else expect_owner
+    staff_sql = (" AND EXISTS (SELECT 1 FROM staff WHERE id=? AND state='active') "      # Person noch aktiv und
+                 "AND EXISTS (SELECT 1 FROM settings WHERE key='staff_login' AND value='1')") if staff_id else ""  # Anmeldung an
+    res = store.batch([("UPDATE tabs SET owner=?, owner_name=? WHERE id=? AND closed_at IS NULL AND "
+                        "COALESCE(owner, '')=?" + staff_sql,
+                        (owner, owner_name, tab_id, before or "", *((staff_id,) if staff_id else ()))),
+                       _if_changed(lb.audit_stmt(by, "tab_transfer", tab=tab_id, table=tab["table_label"], to=owner_name,
+                                                 before=tab.get("owner_name")))], transaction=True)
+    if not res[0].rows_affected:
+        _open_tab(store, tab_id)                           # inzwischen abgerechnet -> «geschlossen»
+        raise TabError(t("err.tab.changed"), 409)
 
 
 def unpaid(store: Store, *, tab_id: int, by_user: str, note: str | None) -> list[int]:
@@ -529,9 +577,12 @@ async def phone_pay(tab_id: int, p: PayIn, request: Request):
     info, me = await _phone(request)
     await _check_right(tab_id, info)
     by = lb.device_label(info["name"] if info else None, _app_name(request)) or "?"
+    from . import staff
+    person = staff.current()                             # persönliche Anmeldung: wer kassiert hat (Abrechnung pro Person)
     try:
         await db(pay, rt.store, tab_id=tab_id, key=p.key, amount=p.amount_cents, payment=p.payment, tip=p.tip_cents,
-                 part=p.part, items=p.items, by_device=by)
+                 part=p.part, items=p.items, by_device=by, staff_id=person["id"] if person else None,
+                 staff_name=person["label"] if person else None)
         return await db(detail, rt.store, tab_id, me)
     except TabError as e:
         raise _http(e) from None
@@ -607,7 +658,10 @@ async def admin_tabs():
     def run():
         out = open_tabs(rt.store, test=False)
         idle = idle_minutes(rt.store)
-        return {"tabs": out, "idle": idle, **config(rt.store)}
+        from . import staff                              # persönliche Anmeldung: Tische gehören Personen
+        on = staff.mode_on(rt.store)
+        people = [{"id": p["id"], "label": p["label"], "short": p["short"]} for p in staff.people(rt.store)] if on else []
+        return {"tabs": out, "idle": idle, "staff": people, "staff_on": on, **config(rt.store)}
     return await db(run)
 
 
@@ -640,7 +694,8 @@ async def admin_settle(tab_id: int, p: AdminPayIn, request: Request):
 
 
 class TransferIn(BaseModel):
-    device_id: str = Field(min_length=1, max_length=80)
+    device_id: str | None = Field(default=None, min_length=1, max_length=80)
+    staff_id: int | None = Field(default=None, ge=1)      # persönliche Anmeldung: an eine Person (app/staff.py)
 
 
 @admin_router.post("/tabs/{tab_id}/transfer")
@@ -649,8 +704,21 @@ async def admin_transfer(tab_id: int, x: TransferIn, request: Request):
     from . import device_ids
 
     def run():
+        if x.staff_id:
+            from . import staff
+            if not staff.mode_on(rt.store):              # sonst könnte kein Handheld den Tisch mehr abrechnen
+                raise TabError(t("err.staff.off"), 409)
+            p = rt.store.query_one("SELECT id, state FROM staff WHERE id=?", (x.staff_id,))
+            if not p or p["state"] != "active":
+                raise TabError(t("err.staff.unknown"), 404)
+            transfer(rt.store, tab_id=tab_id, owner=staff.owner_key(p["id"]), owner_name=staff.label_of(rt.store, p["id"]),
+                     by=_actor(request), staff_id=p["id"])
+            return detail(rt.store, tab_id)
+        from . import staff
+        if staff.mode_on(rt.store):                      # persönliche Anmeldung: Tische gehören Personen, nicht Geräten
+            raise TabError(t("err.staff.person_only"), 409)
         ph = next((d for d in device_ids.phones_raw(rt.store) if d.get("cert") == x.device_id), None)
-        if not ph:
+        if not ph or not x.device_id:
             raise TabError(t("err.tab.device_unknown"), 404)
         transfer(rt.store, tab_id=tab_id, owner=x.device_id, owner_name=ph.get("name") or x.device_id, by=_actor(request))
         return detail(rt.store, tab_id)

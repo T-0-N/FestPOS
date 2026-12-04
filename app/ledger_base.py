@@ -17,7 +17,8 @@ from datetime import date
 
 from .store import Store, Stmt, now_iso
 
-PAYMENTS = ("cash", "card", "twint", "other", "payrexx")    # payrexx: TWINT/Karte per QR über Payrexx (T13)
+PAYMENTS = ("cash", "card", "twint", "other", "payrexx", "selfuse", "voucher")   # payrexx: über Payrexx (T13);
+# selfuse: Eigenverbrauch der Helfer (app/selfuse.py), voucher: Gutschein (app/vouchers.py) – beide kein Geld in der Kasse
 PAYMENT_MODES = ("off", "optional", "required")
 VAT_CODES = ("normal", "reduced", "lodging")
 DEVICE_ROLES = ("service", "storno", "lead", "status")   # lead = Festleitung: Storno + Ausverkauft
@@ -195,4 +196,8 @@ def device_role(store: Store, cert: dict | None) -> str:
         role = store.scalar("SELECT role FROM device_role_ids WHERE device_id=?", (did,))
     else:
         role = store.scalar("SELECT role FROM device_roles WHERE name=? COLLATE NOCASE", (cert.get("name") or "",))
-    return role if role in DEVICE_ROLES else "service"
+    role = role if role in DEVICE_ROLES else "service"
+    if role != "status":                    # persönliche Anmeldung (app/staff.py): die Rolle der Person zählt
+        from . import staff
+        role = staff.role_override(store) or role
+    return role

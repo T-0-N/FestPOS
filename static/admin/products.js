@@ -7,6 +7,10 @@ import { bindImport, importCards } from "./imports.js";
 import { dragSort, gripCell } from "./dragsort.js";
 import { bindDelivery, deliveryCard } from "./settings.js";
 import { editDialog } from "./dlg.js";
+import { bindPrices, loadPrices, pricesCard } from "./prices.js";
+import { bindMenus, loadMenus, menusCard } from "./menus.js";
+
+document.addEventListener("festpos:products", () => { if (page === "products") RENDER.products(); });
 
 // ------------------------------------------------------------------ Produkte
 let CACHE = { products: [], categories: [], printers: [] };
@@ -27,6 +31,7 @@ RENDER.products = async () => {
   if (!await guard(loadBase)) return;
   const { products, categories, printers, vat } = CACHE;
   const catName = (id) => categories.find((c) => c.id === id)?.name || t("admin.products.no_category");
+  if (can("catalog")) await Promise.all([loadPrices(products, categories), loadMenus(products)]);   // F7: Zeitpreise, Menüs
   if (page !== "products") return;                     // inzwischen andere Seite (REV-048)
   const catVat = (id) => categories.find((c) => c.id === id)?.vat_code || "normal";
   const prodVat = (p) => `<select name="vat" data-f="vat" aria-label="${th("admin.vat.col")}">
@@ -76,8 +81,13 @@ RENDER.products = async () => {
       <p class="hint">${th("admin.products.categories_hint")}</p>
     </div>
     ${can("admin") ? deliveryCard(CACHE.settings) : ""}
+    ${can("catalog") ? pricesCard() : ""}
+    ${can("catalog") ? menusCard() : ""}
     ${importCards()}`;
   applyTabs();
+  bindPrices(() => RENDER.products());
+  bindMenus();
+  document.querySelectorAll("#main [data-reload]").forEach((b) => b.addEventListener("click", () => RENDER.products()));
   bindImport();
   bindDelivery();                                       // T28: Produkte › Lieferzeiten (bisher Einstellungen › Kasse)
 

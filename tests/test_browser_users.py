@@ -42,7 +42,7 @@ def _login(browser, base, name, pw):  # noqa: F811
 def test_each_role_sees_only_its_pages(server, browser):  # noqa: F811
     base, _ = server
     want = {"Vera": ["overview", "orders", "jobs"],
-            "Lea": ["overview", "orders", "jobs", "closing", "audit", "products", "tables", "pos", "devices"]}   # T34
+            "Lea": ["overview", "orders", "jobs", "closing", "analysis", "audit", "products", "tables", "pos", "devices"]}   # T34
     for name, pages in want.items():
         ctx, page, errs = _login(browser, base, name, f"{name}-passwort")
         assert [b.get_attribute("data-page") for b in page.locator(NAV).all()] == pages

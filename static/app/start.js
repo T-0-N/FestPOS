@@ -15,6 +15,7 @@ async function start() {
   const qp = new URLSearchParams(location.search).get("table");
   history.replaceState({ view: "table" }, "", location.pathname);
   S.locked = store.get("locked", false) || pinNeededAtStart();
+  if (S.locked && staffOn()) staffLockStart();
   render();
   if (testAtStart) { toast(t("app.test.ended_start")); reportTest(false, "start"); }
   if (qp) setTable(qp);
@@ -34,7 +35,7 @@ async function start() {
   ["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, touchActivity, { passive: true }));
   document.addEventListener("visibilitychange", () => {
     const pin = S.boot?.pin;
-    if (document.visibilityState === "hidden" && pin?.enabled && pin.on_screen_off) lock();
+    if (document.visibilityState === "hidden" && lockOn() && pin?.on_screen_off) lock();
     else checkLock();
   });
   setInterval(checkLock, 20000);

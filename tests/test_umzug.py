@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography import x509
@@ -261,6 +262,13 @@ def test_plan_check_lists_manual_steps_and_blockers(client, move, monkeypatch):
     assert client.post("/api/admin/umzug/start", auth=AUTH, json=NEW_PLAN).status_code == 409
 
 
+def _printing_here(monkeypatch, u) -> None:
+    """Dieser Pi druckt: eigener Platzhalter statt des laufenden Spoolers – dessen Leader-Überwachung im Hintergrund
+    setzt is_leader sonst nach ein paar Sekunden wieder auf False (Testserver ohne Leader), auf einem langsamen
+    Rechner mitten im Test."""
+    monkeypatch.setattr(u.rt, "spooler", SimpleNamespace(is_leader=True))
+
+
 def test_start_switch_confirm_and_fallback(client, move, monkeypatch):
     u, store = move["umzug"], move["store"]
     tok = client.post("/api/admin/login", json={"name": "admin", "password": "geheim"}).json()["token"]
@@ -276,7 +284,7 @@ def test_start_switch_confirm_and_fallback(client, move, monkeypatch):
     for n in "bc":
         store.execute(u.UPSERT, (u.NODE_KEY + n, json.dumps({"id": m["id"], "prepared": 1, "net": str(OLD),
                                                              "at": int(time.time())})))
-    monkeypatch.setattr(u.rt.spooler, "is_leader", True, raising=False)
+    _printing_here(monkeypatch, u)
     store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "at": int(time.time()) + 5})))
     u.tick()
     assert u.load()["phase"] == "switching"
@@ -390,7 +398,7 @@ def test_serve_uses_old_certificate_on_old_address(tmp_path):
 def test_backup_from_old_net_is_moved_and_keys_refused(client, move, monkeypatch):
     """Sicherung von vor dem Umzug: Adressen in der Datenbank werden umgerechnet, ihre Schlüssel nie eingespielt."""
     u, store = move["umzug"], move["store"]
-    monkeypatch.setattr(u.rt.spooler, "is_leader", True, raising=False)
+    _printing_here(monkeypatch, u)
     u.tick()
     assert store.setting("net_current") == "192.168.55.0/24"                     # Netz der Datenbank gemerkt
     monkeypatch.setenv("FESTPOS_NET", "10.20.0.0/22")                           # Pi im neuen Netz, Daten alt
@@ -446,7 +454,7 @@ def test_gateway_in_plan_moved_checked_and_taken_back(client, move, monkeypatch)
     for n in "bc":
         store.execute(u.UPSERT, (u.NODE_KEY + n, json.dumps({"id": m["id"], "prepared": 1, "net": str(OLD),
                                                              "at": int(time.time())})))
-    monkeypatch.setattr(u.rt.spooler, "is_leader", True, raising=False)
+    _printing_here(monkeypatch, u)
     with u._lock:
         store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "at": int(time.time()) + 5})))
     u.tick()

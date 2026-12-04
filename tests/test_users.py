@@ -42,7 +42,7 @@ def team(client):
 def test_every_rule_matches_a_route_and_defaults_are_safe():
     from app import auth, main
     paths = main.app.openapi()["paths"]                              # alle Routen, auch aus eingebundenen Routern
-    routes = [(m.upper(), p) for p, ops in paths.items() for m in ops if p.startswith(("/api/admin", "/api/status", "/status-einfach"))]
+    routes = [(m.upper(), p) for p, ops in paths.items() for m in ops if p.startswith(("/api/admin", "/api/status", "/status-einfach", "/api/kds"))]
     assert len(routes) > 60
     import re
     concrete = [(m, re.sub(r"\{[^}]+\}", "7", p)) for m, p in routes]
@@ -54,7 +54,11 @@ def test_every_rule_matches_a_route_and_defaults_are_safe():
     assert view_writes == {("POST", "/api/admin/me/password"), ("POST", "/api/admin/me/logout-all"),
                            ("POST", "/api/admin/me/refresh"), ("POST", "/api/admin/me/confirm"),
                            *(("POST", f"/api/admin/me/totp/{x}") for x in ("start", "confirm", "later", "off", "codes")),
-                           ("POST", "/api/admin/jobs/7/reprint"), ("POST", "/api/admin/jobs/7/resolve")}
+                           # eigene Passkeys (S5): wie der eigene zweite Faktor
+                           ("POST", "/api/admin/me/passkeys/options"), ("POST", "/api/admin/me/passkeys"),
+                           ("DELETE", "/api/admin/me/passkeys/7"), ("POST", "/api/admin/me/confirm/passkey/options"),
+                           ("POST", "/api/admin/jobs/7/reprint"), ("POST", "/api/admin/jobs/7/resolve"),
+                           ("POST", "/api/kds/done"), ("POST", "/api/kds/undo")}         # Küchen-Monitor (F5): wie Druckaufträge
     for m, p in concrete:                                            # sicherheitsrelevant: nur Admin
         if p.startswith(("/api/admin/users", "/api/admin/backup", "/api/admin/restore", "/api/admin/cluster/",
                          "/api/admin/reset-orders", "/api/admin/fully/forget", "/api/admin/fully/provision",

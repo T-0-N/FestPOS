@@ -541,6 +541,35 @@ def _json(url: str, token: str) -> dict:
     return d if isinstance(d, dict) else {}
 
 
+PUBLIC_KEY = "update_net_public"      # Repo, das ohne Token geantwortet hat (öffentlich): braucht keinen Token
+
+
+def _remember_public(repo: str) -> None:
+    """Ohne Token gefunden: das Repo ist öffentlich. Merken (nur bei einer Änderung schreiben), damit die Prüfliste nach
+    dem Einspielen einer Sicherung den Token nicht als fehlend meldet."""
+    try:
+        if rt.store.setting(PUBLIC_KEY) != repo:
+            rt.store.execute("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                             (PUBLIC_KEY, repo))
+    except Exception:  # noqa: BLE001 – nur ein Hinweis für die Prüfliste
+        log.warning("Öffentliches Repo nicht gemerkt", exc_info=True)
+
+
+def _forget_public(repo: str) -> None:
+    """Ohne Token nicht (mehr) gefunden: vielleicht inzwischen privat – die Prüfliste soll den Token wieder verlangen."""
+    try:
+        if rt.store.setting(PUBLIC_KEY) == repo:
+            rt.store.execute("DELETE FROM settings WHERE key=?", (PUBLIC_KEY,))
+    except Exception:  # noqa: BLE001 – nur ein Hinweis für die Prüfliste
+        log.warning("Merker «öffentlich» nicht gelöscht", exc_info=True)
+
+
+def needs_token(repo: str) -> bool:
+    """Braucht dieses Repo einen Token? Nein beim Projekt-Repo (öffentlich) und bei einem Repo, das schon ohne Token
+    geantwortet hat. Sonst unbekannt – dann ja (ein privates Repo geht nur mit Token)."""
+    return bool(repo) and repo != DEFAULT_REPO and rt.store.setting(PUBLIC_KEY) != repo
+
+
 def latest(repo: str, token: str) -> dict:
     """Neuster Release -> {tag, version, name, published, size, zip, sig, newer}."""
     try:
@@ -548,8 +577,17 @@ def latest(repo: str, token: str) -> dict:
     except GhError as e:
         if e.code != "gh_not_found":
             raise
-        _json(f"{API}/repos/{repo}", token)                    # Repo da? Dann fehlt nur der Release
+        try:
+            _json(f"{API}/repos/{repo}", token)                # Repo da? Dann fehlt nur der Release
+        except GhError as e2:
+            if e2.code == "gh_not_found" and not token:        # ohne Token nicht sichtbar: privat (geworden)
+                _forget_public(repo)
+            raise
+        if not token:                                          # ohne Token gelesen: öffentlich
+            _remember_public(repo)
         raise GhError("gh_no_release") from None
+    if not token:
+        _remember_public(repo)
     tag = str(d.get("tag_name") or "")[:60]
     version = tag[1:] if tag[:1] in "vV" else tag
     assets = {str(a.get("name") or "").lower(): a for a in d.get("assets") or [] if isinstance(a, dict)}

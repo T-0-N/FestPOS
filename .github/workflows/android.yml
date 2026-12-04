@@ -30,9 +30,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a   # v4
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c   # v6.4.1
         with:
-          gradle-version: "8.9"
+          gradle-version: "9.9.3"         # Android Gradle Plugin 9.5 braucht mindestens 9.6.0 (build.gradle)
       - name: Schlüssel (falls als Secret hinterlegt)
         env:
           KS: ${{ secrets.FESTPOS_TAP_KEYSTORE_B64 }}
@@ -51,11 +51,11 @@ jobs:
           FESTPOS_TAP_KEY_ALIAS: ${{ secrets.FESTPOS_TAP_KEY_ALIAS }}
           FESTPOS_TAP_KEY_PASSWORD: ${{ secrets.FESTPOS_TAP_KEY_PASSWORD }}
         run: |
-          gradle -p android/festpos-tap assembleRelease --no-daemon
+          gradle -p android/festpos-tap assembleRelease --no-daemon --warning-mode all   # veraltete Schreibweisen einzeln zeigen
           mkdir -p out
           cp android/festpos-tap/app/build/outputs/apk/release/*.apk out/festpos-tap.apk
           (cd out && sha256sum festpos-tap.apk > festpos-tap.apk.sha256)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: festpos-tap
           path: out/

@@ -146,6 +146,12 @@ def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason:
                 raise LedgerError(t("err.ledger.too_many", name=it["name"], count=left))
             if qty > 0:
                 want[it["id"]] = qty
+    for i in items:                                    # Menü storniert: seine Bestandteile mit (Bons, Küchen-Monitor)
+        m = by_line.get(i.get("menu_line")) if i.get("menu_line") else None
+        if m and m["id"] in want and i["id"] not in want:
+            q = min(i["qty"] - done.get(i["id"], 0), want[m["id"]] * (i["qty"] // max(m["qty"], 1)))
+            if q > 0:
+                want[i["id"]] = q
     if not want:
         raise LedgerError(t("err.ledger.nothing_left"))
     by_id = {i["id"]: i for i in items}
@@ -192,6 +198,9 @@ def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason:
     # findet ihn schon vor, nichts geht zwischen Storno und Rückerstattung verloren
     from . import gast
     stmts += gast.storno_refund_stmts(store, order_id, amount, client_uuid, by_user or f"device:{by_device}")
+    if full:                                           # F1: ganz storniert -> eingelöste Gutscheine wieder gültig
+        from . import vouchers
+        stmts += vouchers.restore_for_order(store, order_id)
     if collect is not None:                            # T43: nur sammeln – der Aufrufer schreibt alles in einem Batch
         collect.extend(stmts)
         return {"id": None, "order_id": order_id, "amount_cents": amount, "full": full, "printer_ids": sorted(targets)}
@@ -230,16 +239,21 @@ def order_detail(store: Store, order_id: int) -> dict | None:
 
 # -- Offener Zeitraum, Auswertung -------------------------------------------------------------------------
 def _open_rows(store: Store) -> dict:
+    from . import selfuse
     return {
+        "selfuse_no_vat": not selfuse.with_vat(store),                     # Eigenverbrauch ohne MWST (F1)
         "orders": store.query("SELECT * FROM orders WHERE closing_id IS NULL AND test=0 ORDER BY id"),
-        "items": store.query("SELECT i.* FROM order_items i JOIN orders o ON o.id=i.order_id "
+        "items": store.query("SELECT i.*, dk.name AS depot_name FROM order_items i JOIN orders o ON o.id=i.order_id "
+                             "LEFT JOIN depot_kinds dk ON dk.id=i.depot_id "
                              "WHERE o.closing_id IS NULL AND o.test=0 ORDER BY i.order_id, i.line_no, i.id"),
         "cancels": store.query("SELECT c.*, o.client_uuid AS order_uuid FROM cancellations c "
                                "JOIN orders o ON o.id=c.order_id "
                                "WHERE c.closing_id IS NULL AND o.test=0 ORDER BY c.id"),
-        "citems": store.query("SELECT ci.*, i.line_no, i.name, i.price_cents, i.vat_code, i.vat_bp, i.order_id "
+        "citems": store.query("SELECT ci.*, i.line_no, i.name, i.price_cents, i.vat_code, i.vat_bp, i.order_id, "
+                              "i.depot_id, dk.name AS depot_name "
                               "FROM cancellation_items ci JOIN cancellations c ON c.id=ci.cancellation_id "
                               "JOIN order_items i ON i.id=ci.item_id JOIN orders o ON o.id=c.order_id "
+                              "LEFT JOIN depot_kinds dk ON dk.id=i.depot_id "
                               "WHERE c.closing_id IS NULL AND o.test=0 ORDER BY ci.id"),
         "receipts": store.query("SELECT * FROM receipts WHERE closing_id IS NULL AND test=0 ORDER BY id"),
         "rcopies": store.query("SELECT c.id, c.receipt_id FROM receipt_copies c JOIN receipts r ON r.id=c.receipt_id "
@@ -253,6 +267,8 @@ def _open_rows(store: Store) -> dict:
                                  "WHERE p.undone_at IS NULL AND o.closing_id IS NULL AND o.test=0 ORDER BY p.id"),
         # T45: Korrekturen früherer Tage (Rückerstattung einer schon abgeschlossenen Bestellung)
         "corrections": store.query("SELECT * FROM corrections WHERE closing_id IS NULL ORDER BY id"),
+        # F2: Depot zurück, bar ausbezahlt (ohne Bestellung)
+        "depot_ret": store.query("SELECT * FROM depot_returns WHERE closing_id IS NULL AND test=0 ORDER BY id"),
     }
 
 
@@ -270,7 +286,8 @@ FINGERPRINT_SQL = (
     "THEN 1 WHEN 'card' THEN 2 WHEN 'twint' THEN 3 WHEN 'other' THEN 4 WHEN 'payrexx' THEN 5 ELSE 0 END)), 0) "
     "FROM order_payments WHERE undone_at IS NULL) || '|' || "
     "(SELECT COUNT(*) || '/' || COALESCE(SUM(amount_cents), 0) FROM gast_refunds) || '|' || "
-    "(SELECT COUNT(*) || '/' || COALESCE(MAX(id), 0) FROM corrections WHERE closing_id IS NULL)")
+    "(SELECT COUNT(*) || '/' || COALESCE(MAX(id), 0) FROM corrections WHERE closing_id IS NULL) || '|' || "
+    "(SELECT COUNT(*) || '/' || COALESCE(MAX(id), 0) FROM depot_returns WHERE closing_id IS NULL AND test=0)")
 
 
 def payrexx_waiting(store: Store) -> list[dict]:
@@ -295,6 +312,11 @@ def open_summary(store: Store) -> dict:
     s["payrexx"] = payrexx_mod.period(store, [o["id"] for o in rows["orders"]])    # T13
     s["tips"] = tips.period(store, rows["orders"])                                  # Trinkgeld (app/tips.py)
     apply_corrections(s, rows)                                                      # T45: frühere Tage
+    from . import anomalies, selfuse
+    s["anomalies"] = anomalies.find(store, rows)                                    # S2: Auffälligkeiten
+    s["selfuse"] = selfuse.period(store, [o["id"] for o in rows["orders"]])         # F1: Eigenverbrauch
+    s["no_cash"] = no_cash(s)                                                       # F1: nicht im Bargeld
+    _by_staff(store, s, rows)                                                       # Abrechnung pro Person
     s["tips_enabled"] = tips.enabled(store)
     s["payrexx_waiting"] = payrexx_waiting(store)                                   # T45: sperrt den Abschluss
     s["payrexx_late"] = payrexx_late_open(store)                                    # T46: zu entscheiden
@@ -303,6 +325,15 @@ def open_summary(store: Store) -> dict:
     from . import tabs as tabs_mod
     s["open_tabs"] = tabs_mod.count_open(store)                                     # offene Tische: Abschluss gesperrt
     return s
+
+
+def _by_staff(store: Store, s: dict, rows: dict) -> None:
+    """Persönliche Anmeldung (app/staff.py): wer wie viel kassiert hat – nur, wenn es Bestellungen mit Anmeldung gibt
+    (sonst bleibt die Auswertung wie bisher)."""
+    from . import staff
+    per = staff.settlement(store, rows)
+    if per:
+        s["by_staff"] = per
 
 
 def _test_ids(store: Store, rows: dict) -> set[int]:
@@ -348,6 +379,24 @@ def chain_head(cid: int, chain: str) -> str:
     return lb.keyed_hash(f"festpos-closing-head\0{int(cid)}\0{chain}".encode())
 
 
+def paper_code(chain: str | None) -> str:
+    """Kontrollcode für Papier (Abschluss-Bon, PDF): kurz aus der Prüfsumme, 16 Zeichen in Vierergruppen
+    («K7QD-2MXA-…»). Die Prüfsumme eines Abschlusses enthält die aller früheren (Kette): stimmt der Code vom Papier
+    noch und ist die Kette ganz, ist dieser und jeder frühere Abschluss unverändert – auch für jemanden, der den
+    Schlüssel der Kette hat (Admin, Sicherung), denn das Papier lässt sich nicht neu rechnen."""
+    if not chain:
+        return ""
+    raw = base64.b32encode(hashlib.sha256(b"festpos-paper\0" + chain.encode()).digest()).decode()[:16]
+    return "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+
+
+def norm_code(code: str) -> str:
+    """Eingabe vom Papier: Leerzeichen, Bindestriche und Kleinschreibung egal; 0/1/8 wie O/I/B (Base32 hat sie nicht)."""
+    c = "".join(ch for ch in code.upper() if ch.isalnum())
+    c = c.translate(str.maketrans("018", "OIB"))
+    return "-".join(c[i:i + 4] for i in range(0, len(c), 4))
+
+
 def check_chain_hash(r: dict, csv_bytes: bytes, keyed_before: bool = False) -> str:
     """ok | legacy (alte Art ohne Schlüssel, stimmt) | other_key (mit einem früheren Schlüssel, nicht prüfbar) | bad.
     keyed_before: ein früherer Abschluss hat schon die Art mit Schlüssel – dann kann dieser nicht von einer alten
@@ -387,7 +436,7 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
     max_tip = tips.max_id(store)                       # vor dem Lesen: kommt danach ein Trinkgeld, wird neu gerechnet
     fingerprint = store.scalar(f"SELECT {FINGERPRINT_SQL}")                     # T45: ebenso Zahlungen, Korrekturen
     rows = _open_rows(store)
-    if not rows["orders"] and not rows["cancels"] and not rows["corrections"]:
+    if not rows["orders"] and not rows["cancels"] and not rows["corrections"] and not rows["depot_ret"]:
         raise LedgerError(t("err.ledger.nothing_to_close"), 409)
     s = summarize(rows, _test_ids(store, rows))
     from . import payrexx as payrexx_mod
@@ -396,10 +445,16 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
     tip_list = tip.pop("list")
     s["tips"] = {**tip, "paid_out": c.tip_out_cents}
     apply_corrections(s, rows)                                                      # T45: frühere Tage
+    from . import anomalies, selfuse
+    s["anomalies"] = anomalies.find(store, rows)                                    # S2: Auffälligkeiten
+    s["by_hour"] = by_hour(rows["orders"])                                          # F3: Saison-Auswertung
+    s["selfuse"] = selfuse.period(store, [o["id"] for o in rows["orders"]])         # F1: Eigenverbrauch
+    _by_staff(store, s, rows)                                                       # Abrechnung pro Person
     tip = s["tips"]
     expected, diff = cash_check(s["net"], float_cents=c.float_cents, counted=c.counted_cents, card=c.card_cents,
                                 twint=c.twint_cents, other=c.other_cents, payrexx=s["payrexx"]["cents"],
-                                tip=tip["total"], tip_out=c.tip_out_cents)
+                                tip=tip["total"], tip_out=c.tip_out_cents, no_cash=no_cash(s),
+                                depot=(s.get("depot") or {}).get("saldo", 0))
     last = store.query_one("SELECT id, chain_hash FROM closings ORDER BY id DESC LIMIT 1")
     no = (last["id"] if last else 0) + 1
     rec = {"id": no, "created_at": now_iso(), "by_user": actor, "period_from": s["period_from"],
@@ -446,6 +501,8 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
              ("UPDATE receipt_copies SET closing_id=? WHERE closing_id IS NULL AND id<=? AND receipt_id IN "
               "(SELECT id FROM receipts WHERE test=0)", (no, max_rcopy)),
              ("UPDATE corrections SET closing_id=? WHERE closing_id IS NULL AND id<=?", (no, max_corr)),   # T45
+             ("UPDATE depot_returns SET closing_id=? WHERE closing_id IS NULL AND test=0 AND id<=?",       # F2
+              (no, max((x["id"] for x in rows["depot_ret"]), default=0))),
              # T45: diese Kartenzahlungen sind in diesem Abschluss gezählt – nie später nochmals «früherer Tage»
              ("UPDATE payrexx_payments SET closing_id=? WHERE closing_id IS NULL AND status='confirmed' AND test=0 "
               "AND order_id IN (SELECT id FROM orders WHERE closing_id=?)", (no, no)),
@@ -456,6 +513,8 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
              ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               (CHAIN_HEAD, chain_head(no, h))),
              lb.audit_stmt(actor, "closing", closing=no, orders=s["orders"], net=s["net"], difference=diff)]
+    from . import staff
+    stmts += staff.closing_stmts(store)                # persönliche Anmeldung: auf Wunsch alle abmelden
     try:
         store.batch(stmts, transaction=True)
     except StoreError as e:
@@ -470,9 +529,26 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
     return closing_public(store.query_one("SELECT * FROM closings WHERE id=?", (no,)) or {})
 
 
+def no_cash(s: dict) -> int:
+    """Eigenverbrauch und Gutscheine: gebucht, aber kein Geld in der Kasse (F1)."""
+    bp = s.get("by_payment") or {}
+    return int(bp.get("selfuse", 0)) + int(bp.get("voucher", 0))
+
+
+def by_hour(orders: list[dict]) -> dict[str, dict]:
+    """Bestellungen und Betrag (vor Storno) pro Stunde («18»: 18:00–18:59) – für die Saison-Auswertung (F3)."""
+    out: dict[str, dict] = {}
+    for o in orders:
+        e = out.setdefault(str(o["created_at"])[11:13], {"orders": 0, "gross": 0})
+        e["orders"] += 1
+        e["gross"] += int(o["total_cents"])
+    return dict(sorted(out.items()))
+
+
 def closing_public(r: dict) -> dict:
     out = {k: r.get(k) for k in _CLOSING_FIELDS}
     out["chain_hash"] = r["chain_hash"]
+    out["paper_code"] = paper_code(r["chain_hash"])
     out["summary"] = json.loads(r["summary"])
     return out
 
@@ -501,6 +577,23 @@ def verify_closing(store: Store, cid: int) -> dict:
     chain_ok = (r["prev_hash"] or None) == (prev["chain_hash"] if prev else None)
     return {"ok": hash_ok and chain_ok, "hash_ok": hash_ok, "chain_ok": chain_ok, "state": state,
             "chain_hash": r["chain_hash"]}
+
+
+def verify_paper(store: Store, cid: int, code: str) -> dict:
+    """Kontrollcode vom Papier (Abschluss-Bon, PDF) prüfen: passt er zur gespeicherten Prüfsumme dieses Abschlusses
+    und ist die Kette von Abschluss 1 bis hier ganz (jeder verweist auf den vorherigen, jede Prüfsumme stimmt)?
+    -> {match, chain_ok, closings (geprüft), bad (Nummern, die nicht stimmen)}"""
+    r = store.query_one("SELECT id, chain_hash FROM closings WHERE id=?", (cid,))
+    if not r:
+        raise LedgerError(t("err.ledger.closing_unknown"), 404)
+    want = paper_code(r["chain_hash"])                 # als Bytes: Umlaute im Eingetippten geben «falsch», keinen Fehler
+    match = bool(want) and hmac.compare_digest(norm_code(code).encode(), want.encode())
+    bad = []
+    for x in store.query("SELECT id FROM closings WHERE id<=? ORDER BY id", (cid,)):
+        v = verify_closing(store, x["id"])
+        if not v["ok"] and v["state"] != "other_key":          # früherer Schlüssel: nicht prüfbar, nicht falsch
+            bad.append(x["id"])
+    return {"match": match, "chain_ok": not bad, "closings": cid, "bad": bad[:30]}
 
 
 # -- Handy: Zahlart und Storno ----------------------------------------------------------------------------
@@ -560,7 +653,7 @@ class TipIn(BaseModel):
 class OrderPayIn(BaseModel):
     key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     amount_cents: int = Field(ge=1, le=10_000_000)
-    payment: str | None = Field(default=None, pattern="^(cash|card|twint|other|payrexx)$")
+    payment: str | None = Field(default=None, pattern="^(cash|card|twint|other|payrexx|voucher)$")   # voucher: nur bestehende
     tip_cents: int = Field(default=0, ge=0, le=tips.MAX_CENTS)
     person: int | None = Field(default=None, ge=1, le=99)
     items: dict[str, int] | None = None
@@ -603,7 +696,10 @@ def set_order_payments(store: Store, uuid: str, pays: list[OrderPayIn], device: 
                                               "WHERE order_id=?", (oid,))}
     want = {p.key: p for p in pays}
     new = [p for k, p in want.items() if k not in have]
-    gone = [k for k, r in have.items() if k not in want and r["undone_at"] is None]
+    # Gutscheine (F1) setzt nur der Server beim Einlösen: das Handheld legt keine an und nimmt keine zurück
+    if any(p.payment == "voucher" for p in new):
+        raise LedgerError(t("err.voucher.client"), 422)
+    gone = [k for k, r in have.items() if k not in want and r["undone_at"] is None and r["payment"] != "voucher"]
     if not new and not gone:
         return {"ok": True, "changed": 0}
     if order["closing_id"]:
@@ -868,7 +964,7 @@ async def list_orders(scope: str = Query("open", pattern="^(open|all)$"), q: str
         SELECT o.id, o.created_at, o.table_label, o.device, o.device_cert, o.total_cents, o.test, o.payment, o.closing_id,
                o.no_print,
                COALESCE((SELECT SUM(amount_cents) FROM cancellations c WHERE c.order_id=o.id), 0) AS storno_cents,
-               (SELECT SUM(qty) FROM order_items i WHERE i.order_id=o.id) AS items
+               (SELECT SUM(qty) FROM order_items i WHERE i.order_id=o.id AND i.depot_id IS NULL) AS items
         FROM orders o WHERE {' AND '.join(where)} ORDER BY o.id DESC LIMIT ?""", (*args, limit))
     for r in rows:                                   # «XCover101 (Bedienung)»: Gerät und Name aus der App
         r["device"] = lb.device_label(r.pop("device_cert"), r["device"])
@@ -937,7 +1033,7 @@ async def closing_create(c: ClosingIn, request: Request):
 @admin_router.get("/closings")
 async def closing_list():
     rows = await db(rt.store.query, f"SELECT {', '.join(_CLOSING_FIELDS)}, chain_hash FROM closings ORDER BY id DESC")
-    return {"closings": rows}
+    return {"closings": [{**r, "paper_code": paper_code(r["chain_hash"])} for r in rows]}
 
 
 @admin_router.get("/closings/{cid}/pdf")
@@ -965,6 +1061,39 @@ async def closing_verify(cid: int):
         return await db(verify_closing, rt.store, cid)
     except LedgerError as e:
         raise _http(e) from None
+
+
+class PaperIn(BaseModel):
+    code: str = Field(min_length=4, max_length=40)
+
+
+@admin_router.post("/closings/{cid}/paper")
+async def closing_paper(cid: int, p: PaperIn, request: Request):
+    """S3: Kontrollcode vom Abschluss-Bon oder PDF prüfen (steht im Protokoll)."""
+    try:
+        res = await db(verify_paper, rt.store, cid, p.code)
+    except LedgerError as e:
+        raise _http(e) from None
+    await db(lb.audit, rt.store, actor_of(request), "closing_paper", closing=cid, match=res["match"], chain=res["chain_ok"])
+    return res
+
+
+class ClosingBonIn(BaseModel):
+    printer_id: int
+
+
+@admin_router.post("/closings/{cid}/bon")
+async def closing_bon(cid: int, b: ClosingBonIn):
+    """S3: Abschluss-Bon mit Kontrollcode drucken (über die Warteschlange – der Code ist kein Geheimnis)."""
+    from . import print_service as ps
+
+    def run() -> int:
+        if not rt.store.query_one("SELECT id FROM closings WHERE id=?", (cid,)):
+            raise HTTPException(404, t("err.ledger.closing_unknown"))
+        if b.printer_id not in ps.load_printers(rt.store):
+            raise HTTPException(404, t("err.printer.not_found"))
+        return ps.enqueue_closing(rt.store, b.printer_id, cid)
+    return {"job": await db(run)}
 
 
 @admin_router.get("/audit")

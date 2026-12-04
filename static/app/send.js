@@ -69,9 +69,11 @@ function orderBody(id, lines) {
   const body = { client_uuid: id, table: S.table, device: S.device || null,
     lines: lines.map((l) => ({ product_id: l.p.id, qty: l.q, options: l.opts, note: l.note || null, when: l.when || null })),
     // was das Handy beim Kassieren zeigt: weicht der Preis auf dem Server inzwischen ab, steht es im Tagesabschluss
-    client_total: lines.reduce((s, l) => s + l.p.price_cents * l.q, 0), client_at: Date.now() };
+    client_total: lines.reduce((s, l) => s + l.p.price_cents * l.q, 0) + depotTotal(lines), client_at: Date.now() };
+  if (Object.keys(depotBack()).length) body.depot_back = depotBack();   // F2: Depot zurück, verrechnet
   if (S.test) body.test = true;
   if (nbOn()) body.no_print = true;
+  if (staffOn() && S.staff?.token) body.staff = S.staff.token;    // wer bestellt hat – reist im Ausgang mit (staff.js)
   return body;
 }
 
@@ -106,12 +108,19 @@ function nbLeave() {
   S.nb = null;
 }
 const nbItems = (lines) => lines.map((l) => `${l.q}× ${l.p.name}`).join(", ");
-function addHist(id, lines, extra) {
+function addHist(id, lines, extra, table = S.table, dlines = depotLines(lines)) {   // dlines: gesendete Depotzeilen   // table: der gesendete Tisch (S.table kann sich beim Warten ändern)
   const items = lines.map((l, i) => ({ id: i + 1, pid: l.p.id, name: l.p.name, opt: optText(l), price: l.p.price_cents, qty: l.q }));
+  dlines.forEach((d) => items.push({ id: items.length + 1, pid: null, depot: d.depot, name: d.name, opt: "", price: d.price, qty: d.qty }));   // F2
   const total = items.reduce((s, i) => s + i.price * i.qty, 0);
   const tabMode = tabsOn() || undefined;             // Tisch bleibt offen (static/app/tabs.js)
-  history_ = trimHist([{ id, table: S.table, items, total, ts: Date.now(), test: S.test || undefined, tabMode, ...extra }, ...history_]);
+  history_ = trimHist([{ id, table, items, total, ts: Date.now(), test: S.test || undefined, tabMode, ...extra }, ...history_]);
   store.set("history", history_);
+}
+// Warenkorb leeren, der eben gesendet wurde. Hat sich während des Wartens jemand anders angemeldet (persönliche
+// Anmeldung), nur den gespeicherten Warenkorb der Person leeren, die gesendet hat – nie den der neuen Person.
+function clearSentCart(key) {
+  if (key === cartKey("cart")) { S.cart = {}; saveCart(); }
+  else { store.set(key, {}); store.set(key.replace(/^cart/, "depot"), null); }   // verrechnetes Depot ging mit
 }
 let sending = false;
 async function send() {
@@ -125,8 +134,9 @@ async function send() {
     return;
   }
   // ausverkauft oder nicht mehr genug (laut Handy): gar nicht erst senden
+  if (cartTotal() < 0) { buzz([60, 40, 60]); openCart(); return; }   // F2: mehr Depot zurück als die Bestellung
   if (cartProblems().length) { S.check = { problems: S.check?.problems || [] }; buzz([60, 40, 60]); openCart(); return; }
-  const id = uuid(), body = orderBody(id, lines);
+  const id = uuid(), body = orderBody(id, lines), sentKey = cartKey("cart"), dsent = depotLines(lines);   // Warenkorb der Person, die sendet; Depot wie gesendet
   if (waitForServer(lines)) {
     sending = true;
     setSending(true);
@@ -150,10 +160,10 @@ async function send() {
       try { j = await r.json(); } catch { j = null; }
       if (j) {
         const nb = S.nb;
-        addHist(id, lines, { status: "sent", order_id: j.order_id, warnings: j.warnings || [], nb: nb ? true : undefined });
+        addHist(id, lines, { status: "sent", order_id: j.order_id, warnings: j.warnings || [], nb: nb ? true : undefined }, body.table, dsent);
         serverTotal(id, j.total_cents);
         if (tabsOn()) loadTabs(true);
-        S.cart = {}; saveCart(); S.check = null; S.nb = null;
+        clearSentCart(sentKey); S.check = null; S.nb = null;
         closeSheet();
         buzz(40);
         if (nb?.tab) {                             // zurück zur Abrechnung (über Zurück: kein doppelter Eintrag)
@@ -170,14 +180,14 @@ async function send() {
     // keine Antwort (Zeit abgelaufen), Gerät gesperrt, Server-Fehler: wie bisher über den Ausgang
   }
   closeSheet();
-  addHist(id, lines, { status: "wait", nb: S.nb ? true : undefined });
+  addHist(id, lines, { status: "wait", nb: S.nb ? true : undefined }, body.table, dsent);
   S.nb = null;
   outbox.push(body);
   if (!store.set("outbox", outbox)) {              // Speicher voll/gesperrt: nicht still verlieren (REV-047)
     toast(t("app.order.store_failed"), true);
     buzz([80, 60, 80]);
   }
-  S.cart = {}; saveCart(); S.check = null;
+  clearSentCart(sentKey); S.check = null;
   buzz(40);
   openPay(id, true);
   flush();
@@ -186,5 +196,7 @@ async function send() {
 // Verlauf: die neuesten 40 – ältere nur, solange sie nicht gesendet sind oder als abgelehnt noch offen (T42)
 function trimHist(list) {
   const open = new Set(rejected.map((r) => r.id));
-  return list.filter((h, i) => i < 40 || (h.status !== "sent" && h.status !== "rejected") || open.has(h.id));
+  // … und keine Bestellung, deren Teilzahlungen noch zum Server müssen (payment.js, partq)
+  return list.filter((h, i) => i < 40 || (h.status !== "sent" && h.status !== "rejected") || open.has(h.id) ||
+    partq.includes(h.id));
 }

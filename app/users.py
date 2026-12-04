@@ -214,7 +214,10 @@ async def edit_user(uid: int, e: UserEdit, request: Request):
             res = rt.store.batch([
                 (f"UPDATE users SET {', '.join(dict.fromkeys(sets))} WHERE id=?{guard}", (*args, uid)),
                 lb.audit_if_changed_stmt(_who(request), "user_update", name=old["name"], role=e.role, active=e.active,
-                                         password=bool(e.password), totp_reset=bool(e.totp_reset))],
+                                         password=bool(e.password), totp_reset=bool(e.totp_reset)),
+                # Passkeys gibt es nur zum zweiten Faktor (S5): neu einrichten heisst auch neue Passkeys
+                *([("DELETE FROM passkeys WHERE user_id=? AND (SELECT totp FROM users WHERE id=?) IS NULL", (uid, uid))]
+                  if e.totp_reset else [])],
                 transaction=True)
             if not res[0].rows_affected:
                 if not rt.store.query_one("SELECT id FROM users WHERE id=?", (uid,)):
@@ -235,7 +238,9 @@ async def delete_user(uid: int, request: Request):
         raise HTTPException(422, i18n.t("err.users.last_admin"))
     name = cur["name"] if cur else None
     res = await db(rt.store.batch, [(f"DELETE FROM users WHERE id=? AND {NOT_LAST_ADMIN}", (uid,)),
-                                    lb.audit_if_changed_stmt(_who(request), "user_delete", name=name)], True)
+                                    lb.audit_if_changed_stmt(_who(request), "user_delete", name=name),
+                                    ("DELETE FROM passkeys WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM users WHERE id=?)",
+                                     (uid, uid))], True)
     if not res[0].rows_affected:
         if await db(rt.store.query_one, "SELECT id FROM users WHERE id=?", (uid,)):
             raise HTTPException(422, i18n.t("err.users.last_admin"))

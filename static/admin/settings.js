@@ -3,7 +3,7 @@
 import { $, api, can, esc, guard, LANGS, myLang, setLangs, toast, wordOf } from "./core.js";
 import { bindTap, tapCard } from "./payrexx.js";
 import { attachSaveBar } from "./savebar.js";
-import { applyTabs, brandMark, loadBrand, logoImg, pageHead, RENDER, rerender, shell, show, showVersion, view } from "./shell.js";
+import { applyTabs, brandMark, loadBrand, loadNav, logoImg, pageHead, redrawNav, RENDER, rerender, shell, show, showVersion, view } from "./shell.js";
 import { apkCard, bindApk, bindFullyCard, bindProvision, bindTemplate, bindWlan, fullyCard, fullyPhones, provisionCard, setFully,
   templateCard, wlanCard } from "./fully.js";
 
@@ -82,6 +82,8 @@ export async function renderDisplay(only = null) {
       if (st.reboot_needed) lines.push(`<b class="err">${th("admin.display.reboot_needed")}</b>`);
       if (st.rebooting) lines.push(th("admin.display.rebooting"));
     }
+    // Weniger als 4 GB: Statusanzeige (Chromium) am Pi braucht viel Speicher
+    if (n.ram_small) lines.push((type && type !== "none") || st.connectors?.length ? `<b class="err">${th("admin.display.ram_warn")}</b>` : th("admin.display.ram_hint"));
     const sizeOpts = SIZES.some(([v]) => v === c.size) ? SIZES : [...SIZES, [c.size, c.size]];
     const sizeLabel = (l) => (l.startsWith("admin.") ? th(l) : esc(l));
     return `<form class="disp" data-node="${esc(n.node)}">
@@ -310,10 +312,29 @@ async function renderPhoneSettings(tab) {
         </select></label>
         <label class="check"><input type="checkbox" data-k="pin_on_screen_off" data-type="bool" data-label="admin.pin.screen_off" ${s.pin_on_screen_off !== "0" ? "checked" : ""}> ${th("admin.pin.screen_off")}</label>
       </div>
+      <h4>${th("admin.staff.login_h")}</h4>
+      <p class="hint">${th("admin.staff.login_hint")}</p>
+      <label class="check"><input type="checkbox" data-k="staff_login" data-type="bool" data-label="admin.staff.login_on" ${s.staff_login === "1" ? "checked" : ""}> ${th("admin.staff.login_on")}</label>
+      <div class="form" style="margin-top:8px">
+        <label>${th("admin.staff.hours")}<select data-k="staff_hours" data-type="int" data-label="admin.staff.hours">
+          ${[4, 6, 8, 10, 12, 14, 16, 18, 24].map((v) => `<option value="${v}" ${String(v) === (s.staff_hours || "12") ? "selected" : ""}>${th("admin.staff.hours_n", { count: v })}</option>`).join("")}
+        </select></label>
+        <label>${th("admin.staff.pin_len")}<select data-k="staff_pin_len" data-type="int" data-label="admin.staff.pin_len">
+          ${[4, 6].map((v) => `<option value="${v}" ${String(v) === (s.staff_pin_len || "4") ? "selected" : ""}>${th("admin.staff.pin_len_n", { count: v })}</option>`).join("")}
+        </select></label>
+        <label class="check"><input type="checkbox" data-k="staff_logout_closing" data-type="bool" data-label="admin.staff.logout_closing" ${s.staff_logout_closing !== "0" ? "checked" : ""}> ${th("admin.staff.logout_closing")}</label>
+      </div>
+      ${s.staff_login === "1" ? `<p class="hint">${th("admin.staff.login_more")} <a href="#staff" data-page="staff">${th("admin.nav.staff")}</a></p>`
+        : `<p class="hint">${th("admin.staff.login_off_hint")}</p>`}
     </div>
     <div data-in="app">${testCard(s, stats)}</div></div>`;
   applyTabs();
   bindTest(stats);
-  // T28 Stufe 2: ein Speichern-Balken für Bedienung, PIN-Sperre und Testmodus
-  attachSaveBar($("#appsettings"), { onSaved: () => rerender() });
+  // T28 Stufe 2: ein Speichern-Balken für Bedienung, PIN-Sperre und Testmodus. Persönliche Anmeldung ein/aus:
+  // die Seite «Personal» im Menü ein-/ausblenden
+  attachSaveBar($("#appsettings"), { onSaved: async (body) => {
+    const nav = body && "staff_login" in body;
+    rerender();                                         // zuerst neu zeichnen, dann nur das Menü (Seite evtl. schon gewechselt)
+    if (nav) { await loadNav(); redrawNav(); }
+  } });
 }

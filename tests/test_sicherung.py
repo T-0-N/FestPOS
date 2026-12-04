@@ -482,3 +482,20 @@ def test_mixed_stick_folder(client, tmp_path):
     assert _st().setting("event_name") == "vor der Sperre"
     assert core.rt.store.scalar("SELECT revoked_at FROM device_certs WHERE serial='S1'") is not None
     assert _restore(client, manual).status_code == 428                          # heruntergeladen: eigenes Passwort
+
+
+def test_token_missing_only_for_private_repo(client):
+    """Prüfliste: Ein öffentliches Repo braucht keinen Token – fehlt er, ist das kein fehlender Zugang."""
+    from app import restore_check, update_net
+
+    def missing() -> list:
+        return restore_check._secrets_item().get("missing") or []
+    _set("update_net", json.dumps({"repo": update_net.DEFAULT_REPO}))
+    assert "update" not in missing()                         # Projekt-Repo: öffentlich
+    _set("update_net", json.dumps({"repo": "verein/festpos-privat"}))
+    assert "update" in missing()                             # unbekannt: könnte privat sein
+    update_net._remember_public("verein/festpos-privat")     # hat ohne Token geantwortet
+    assert "update" not in missing()
+    _set("update_net_token", "x" * 40)
+    _set("update_net", json.dumps({"repo": "verein/anderes"}))
+    assert "update" not in missing()                         # Token da

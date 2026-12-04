@@ -285,8 +285,10 @@ def test_status_for_phones_with_certificate(client, shop, monkeypatch):
     assert s["viewer"] == "device" and s["nav"] == {"app": True, "admin": True} and s["me"] is None
     s = client.get("/api/status", auth=AUTH).json()                                      # Verwaltungs-Port, angemeldet
     assert s["viewer"] == "user" and s["nav"] == {"app": False, "admin": True}
-    assert client.get("https://testserver:443/api/nav").json() == {"phone": True, "phone_port": 443, "tabs": False}
-    assert client.get("/api/nav").json() == {"phone": False, "phone_port": 443, "tabs": False}
+    assert client.get("https://testserver:443/api/nav").json() == {"phone": True, "phone_port": 443, "tabs": False,
+                                                                   "staff": False, "extras": False, "menus": False}
+    assert client.get("/api/nav").json() == {"phone": False, "phone_port": 443, "tabs": False, "staff": False,
+                                             "extras": False, "menus": False}
     core.rt.store.execute("UPDATE device_certs SET revoked_at='x'")                      # (keine Zertifikate da)
     monkeypatch.setattr(devices, "revoked_serials", lambda: {"abc"})
     assert client.get(url).status_code == 401                                            # gesperrt

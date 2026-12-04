@@ -13,6 +13,8 @@ import "./orders.js";
 import "./opentabs.js";
 import "./jobs.js";
 import "./closing.js";
+import "./analysis.js";
+import "./extras.js";
 import "./products.js";
 import "./tables.js";
 import "./printers.js";
@@ -21,6 +23,7 @@ import "./devices.js";
 import "./settings.js";
 import "./kassepage.js";
 import "./users.js";
+import "./staff.js";
 import "./update.js";
 import "./internet.js";
 

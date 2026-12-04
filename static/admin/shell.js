@@ -1,4 +1,5 @@
 /* FestPOS – Verwaltung › Gerüst: Menü, Seiten und Reiter, Anmeldung, Logo, Links. Jede Seite trägt sich in RENDER ein. */
+import { pkCall, pkGet, pkHere } from "./passkey.js";
 import { $, $$, api, can, esc, forgetLogin, guard, LANG_KEY, LANGS, ME, myLang, roleName, setLangs, setLoginView, setMe, setNet, setToken, TOKEN } from "./core.js";
 import { setIdle, startIdle, stopIdle } from "./idle.js";
 import { drawAsk, setGoPi, startClock } from "./clock.js";
@@ -12,15 +13,17 @@ import { checkSetup } from "./twofa.js";
 const PAGES = [
   ["overview", "admin.nav.overview", "base", ""],
   ["orders", "admin.nav.orders", "orders", "op"], ["opentabs", "admin.nav.opentabs", "tabs", "op"], ["jobs", "admin.nav.jobs", "jobs", "op"], ["closing", "admin.nav.closing", "closing", "op"],
+  ["analysis", "admin.nav.analysis", "closing", "op"],  // F3: Saison-Auswertung, Einkaufsvorschlag
   ["audit", "admin.nav.audit", "audit", "op"],          // T20: Protokoll betrifft alles, nicht nur das Kassenbuch
-  ["products", "admin.nav.products", ["catalog", "stock"], "prep"], ["tables", "admin.nav.tables", "tables", "prep"], ["pos", "admin.nav.pos", ["admin", "testmode"], "prep"],
+  ["products", "admin.nav.products", ["catalog", "stock"], "prep"], ["extras", "admin.nav.extras", "catalog", "prep"], ["tables", "admin.nav.tables", "tables", "prep"], ["pos", "admin.nav.pos", ["admin", "testmode"], "prep"],
+  ["staff", "admin.nav.staff", "devices", "prep"],      // persönliche Anmeldung am Handheld (app/staff.py)
   ["devices", "admin.nav.devices", ["system", "devices", "printers"], "sys"], ["users", "admin.nav.users", "admin", "sys"], ["maint", "admin.nav.maint", "admin", "sys"],
 ];
 const GROUPS = { op: "admin.nav.g_op", prep: "admin.nav.g_prep", sys: "admin.nav.g_sys" };
 // Reiter innerhalb einer Seite: [Reiter, Text, Recht(e)]. Die Karten tragen data-in="<reiter>".
 const TABS = {
   products: [["products", "admin.tab.products", ["catalog", "stock"]], ["categories", "admin.tab.categories", "catalog"], ["delivery", "admin.tab.delivery", "admin"],
-    ["import", "admin.tab.import", "catalog"]],
+    ["prices", "admin.tab.prices", "catalog"], ["menus", "admin.tab.menus", "catalog"], ["import", "admin.tab.import", "catalog"]],
   pos: [["event", "admin.tab.host", "admin"], ["kasse", "admin.tab.kasse", "admin"], ["app", "admin.tab.app", ["admin", "testmode"]], ["bon", "admin.tab.bons", "admin"]],
   devices: [["pi", "admin.tab.pi", "system"], ["list", "admin.tab.phones", "devices"], ["setup", "admin.tab.dev_settings", "admin"],
     ["printers", "admin.nav.printers", "printers"], ["net", "admin.tab.net", "devices"]],
@@ -31,9 +34,12 @@ const VIEWS = {
   pos: { event: "event", kasse: "kasse", app: "app", bon: "bon" },
   devices: { pi: "system", list: "devices", setup: "devsetup", printers: "printers", net: "internet" },
 };
-// «Offene Tische» nur mit der Einstellung «Tisch offen lassen» (oder solange noch einer offen ist): /api/nav
-const myPages = () => PAGES.filter(([id, , need]) => can(need) && (id !== "opentabs" || NAV.tabs));
-const myTabs = (pg) => (TABS[pg] || []).filter(([, , need]) => can(need));
+// «Offene Tische» nur mit der Einstellung «Tisch offen lassen» (oder solange noch einer offen ist), «Personal» nur mit
+// eingeschalteter persönlicher Anmeldung, «Helfer, Gutscheine & Depot» nur mit Kontingent, Gutscheinen oder Depot
+// (Kasse › Zusatzfunktionen): /api/nav
+const myPages = () => PAGES.filter(([id, , need]) => can(need) && (id !== "opentabs" || NAV.tabs) && (id !== "staff" || NAV.staff)
+  && (id !== "extras" || NAV.extras));
+const myTabs = (pg) => (TABS[pg] || []).filter(([id, , need]) => can(need) && (id !== "menus" || NAV.menus));   // Menüs: nur eingeschaltet
 const TAB = {};                                        // gewählter Reiter pro Seite
 export const curTab = (pg) => { const list = myTabs(pg); return (list.find(([id]) => id === TAB[pg]) || list[0] || [])[0]; };
 export let page = location.hash.slice(1) || "overview";
@@ -216,13 +222,14 @@ export function showLogin(msg = "") {
   $("#app").innerHTML = `<div class="login"><form class="card" id="login">
       ${BRAND.logo ? logoImg(BRAND.logo, false, "login-logo") : ""}
       <h2>${th("admin.login.title")}</h2>
-      <label class="field">${th("admin.login.user")}<input id="user" autocomplete="username" maxlength="60" autocapitalize="off" spellcheck="false"></label>
-      <label class="field">${th("admin.login.password")}<input type="password" id="pw" autocomplete="current-password" required autofocus></label>
+      <label class="field">${th("admin.login.user")}<input id="user" name="username" autocomplete="username" maxlength="60" autocapitalize="off" spellcheck="false" autofocus></label>
+      <label class="field">${th("admin.login.password")}<input type="password" id="pw" name="password" autocomplete="current-password" required></label>
       <p class="hint">${th("admin.login.emergency_hint")}</p>
       ${msg ? `<p class="err">${esc(msg)}</p>` : ""}
       <button class="btn pri" type="submit">${th("admin.login.submit")}</button>
       <nav class="login-jump" aria-label="${th("admin.nav.jump_aria")}">${jumpLinks("btn")}</nav>
     </form></div>`;
+  $("#user").focus();                                  // gleich den Benutzer tippen (autofocus gilt bei innerHTML nicht)
   $("#login").addEventListener("submit", async (e) => {
     e.preventDefault();
     let r;
@@ -232,7 +239,7 @@ export function showLogin(msg = "") {
     } catch { return showLogin(t("admin.common.server_unreachable")); }
     const d = await r.json().catch(() => null);
     if (!r.ok) return showLogin(r.status === 401 ? t("admin.login.wrong") : (typeof d?.detail === "string" ? d.detail : t("admin.common.error_status", { status: r.status })));
-    if (d.second_step) return showLoginCode(d.pending, d.name);   // zweiter Faktor: zweiter Schritt (T-0-N/FestPOS#9)
+    if (d.second_step) return showLoginCode(d.pending, d.name, "", false, d.passkey);   // zweiter Schritt (#9; Passkey: S5)
     await loggedIn(d);
   });
 }
@@ -246,31 +253,44 @@ async function loggedIn(d) {
   checkSetup();                                        // zweiter Faktor Pflicht, noch nicht eingerichtet
 }
 // Zweiter Schritt: Code aus der Authenticator-App oder ein Wiederherstellungs-Code (pending gilt 5 Minuten)
-function showLoginCode(pending, name, msg = "", recovery = false) {
+function showLoginCode(pending, name, msg = "", recovery = false, passkey = false) {
   $("#app").innerHTML = `<div class="login"><form class="card" id="login">
       ${BRAND.logo ? logoImg(BRAND.logo, false, "login-logo") : ""}
       <h2>${th("admin.login.title")}</h2>
       <p>${th("admin.login.step2", { name })}</p>
+      <input type="text" name="username" autocomplete="username" value="${esc(name)}" hidden readonly>
       <label class="field">${th(recovery ? "admin.login.recovery" : "admin.login.code")}<input id="code" class="code-in" required autofocus
-        autocomplete="one-time-code" ${recovery ? 'maxlength="11" autocapitalize="characters"' : 'inputmode="numeric" maxlength="7"'} spellcheck="false"></label>
+        ${recovery ? 'name="recovery" autocomplete="off" maxlength="11" autocapitalize="characters"'
+          : 'name="totp" autocomplete="one-time-code" inputmode="numeric" maxlength="7"'} spellcheck="false"></label>
       <p class="hint">${recovery ? th("admin.login.recovery_hint")
         : `${th("admin.login.code_hint")} <a href="#" id="use-recovery">${th("admin.login.use_recovery")}</a>`}</p>
       ${msg ? `<p class="err">${esc(msg)}</p>` : ""}
       <button class="btn pri" type="submit">${th("admin.login.confirm")}</button>
+      ${passkey && !recovery && pkHere() ? `<button class="btn" type="button" id="use-passkey">${th("admin.passkey.login")}</button>` : ""}
       <nav class="login-jump" aria-label="${th("admin.nav.jump_aria")}">${jumpLinks("btn")}</nav>
     </form></div>`;
-  $("#use-recovery")?.addEventListener("click", (e) => { e.preventDefault(); showLoginCode(pending, name, "", true); });
+  $("#code").focus();
+  $("#use-recovery")?.addEventListener("click", (e) => { e.preventDefault(); showLoginCode(pending, name, "", true, passkey); });
+  $("#use-passkey")?.addEventListener("click", async () => {         // S5: Passkey statt Code
+    const o = await pkCall("POST", "/login/passkey/options", { pending });
+    if (!o.ok) return o.status === 409 && !pkHere() ? showLogin(o.msg) : showLoginCode(pending, name, o.msg, false, passkey);
+    const a = await pkGet(o.data);
+    if (!a) return showLoginCode(pending, name, t("admin.passkey.cancelled"), false, passkey);
+    const r = await pkCall("POST", "/login/passkey", { pending, ...a });
+    if (!r.ok) return r.status === 409 ? showLogin(r.msg) : showLoginCode(pending, name, r.msg, false, passkey);
+    await loggedIn(r.data);
+  });
   $("#login").addEventListener("submit", async (e) => {
     e.preventDefault();
     let r;
     try {
       r = await fetch("/api/admin/login/totp", { method: "POST", headers: { "Content-Type": "application/json", "X-Festpos-UI": "1", "X-Festpos-Lang": I18n.lang },
                                                  body: JSON.stringify({ pending, code: $("#code").value }) });
-    } catch { return showLoginCode(pending, name, t("admin.common.server_unreachable"), recovery); }
+    } catch { return showLoginCode(pending, name, t("admin.common.server_unreachable"), recovery, passkey); }
     const d = await r.json().catch(() => null);
     const text = typeof d?.detail === "string" ? d.detail : t("admin.common.error_status", { status: r.status });
     if (r.status === 409) return showLogin(text);                // zu lange gewartet: nochmals mit Passwort
-    if (!r.ok) return showLoginCode(pending, name, text, recovery);
+    if (!r.ok) return showLoginCode(pending, name, text, recovery, passkey);
     await loggedIn(d);
   });
 }

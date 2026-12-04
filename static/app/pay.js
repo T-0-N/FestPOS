@@ -227,7 +227,9 @@ function keypad(target) {
 // Bestellung, nicht zur Art). Antippen: Quittung (nur mit Positionen) oder letzte Zahlung rückgängig.
 function partProg(cur = "") {
   const h = S.pay, P = S.part, { rest } = partState(), total = round5(netOf(h)), paid = total - rest;
-  const chips = P.paid.map((p, i) => (p.person
+  const chips = P.paid.map((p, i) => (p.payment === "voucher"
+    ? `<button class="pc done" data-act="ez-person" data-n="${i}">${th("app.voucher.chip", { amount: chf(p.amount) })}</button>`
+    : p.person
     ? `<button class="pc done" data-act="ez-person" data-n="${i}">${th("app.split.chip", { n: p.person, amount: chf(p.amount), kind: kindShort(p) })}</button>`
     : Object.keys(p.items || {}).length
     ? `<button class="pc done" data-act="ez-person" data-n="${i}">${th("app.pay.ez_chip_done", { n: i + 1, amount: chf(p.amount) })}</button>`

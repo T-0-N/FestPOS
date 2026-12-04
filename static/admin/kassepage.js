@@ -56,6 +56,8 @@ function statuses() {
   const pm = v["settings.payment_mode"] || "off";
   set("pay", `${t(PAY_ST[pm] || PAY_ST.off)} · ${t(v["settings.tips_enabled"] ? "admin.kasse.st_tips_on" : "admin.kasse.st_tips_off")}`, pm === "off" ? "" : "ok");
   set("vat", t(v["vat.enabled"] ? "admin.kasse.st_on" : "admin.kasse.st_off"), v["vat.enabled"] ? "ok" : "");
+  const xs = ["selfuse_enabled", "vouchers_enabled", "depot_enabled", "menus_enabled"].filter((k) => v[`settings.${k}`]).length;
+  set("extra", xs ? t("admin.kasse.st_extra_n", { count: xs }) : t("admin.kasse.st_off"), xs ? "ok" : "");
   if ("payrexx.enabled" in v) set("payrexx", t(v["payrexx.enabled"] ? "admin.kasse.st_on" : "admin.kasse.st_off"), v["payrexx.enabled"] ? "ok" : "");
   const g = gastState();
   if ("gast.open" in v) set("gast", t(v["gast.open"] && g && !g.closed ? "admin.kasse.st_open_qr" : "admin.kasse.st_closed"),
@@ -96,12 +98,13 @@ async function save() {
       if (el?.dataset.type === "secret" && !v) continue;                  // Schlüssel: nur wenn neu eingetippt
       body[key] = v;
     }
-    if (a === "settings" && "tab_mode" in body) navChanged = true;
+    // Menü der Verwaltung: «Offene Tische», «Helfer, Gutscheine & Depot», Reiter «Menüs»
+    if (a === "settings" && ["tab_mode", "selfuse_enabled", "selfuse_quota", "vouchers_enabled", "depot_enabled", "menus_enabled"].some((k) => k in body)) navChanged = true;
     if (!await guard(() => api("PUT", PATH[a], body))) return;            // Fehler: Rest bleibt geändert
   }
   toast(t("admin.common.saved"));
   setDirty(false);
-  if (navChanged) { await loadNav(); redrawNav(); }                    // «Offene Tische» im Menü
+  if (navChanged) { await loadNav(); redrawNav(); }
   RENDER.kasse();
 }
 
@@ -130,10 +133,20 @@ RENDER.kasse = async () => {
     <label class="sw"><input type="checkbox" ${field("tips_enabled", "bool", "admin.kasse.tips")} ${s.tips_enabled === "1" ? "checked" : ""}><i aria-hidden="true"></i> ${th("admin.kasse.tips")}</label>
     <p class="hint">${th("admin.kasse.h_tips")}</p>
     ${more("admin.kasse.payment_hint", "admin.kasse.tips_hint")}`;
+  const sw = (k, label, def = "0") => `<label class="sw"><input type="checkbox" ${field(k, "bool", label)} ${(s[k] ?? def) === "1" ? "checked" : ""}><i aria-hidden="true"></i> ${th(label)}</label>`;
+  const zusatz = `
+    ${sw("selfuse_enabled", "admin.kasse.x_selfuse")}
+    <div class="form" style="margin:4px 0 0 28px">${sw("selfuse_quota", "admin.kasse.x_selfuse_quota")}
+      ${select("selfuse_vat", "str", "admin.kasse.x_selfuse_vat", s.selfuse_vat ?? "1", [["1", "admin.kasse.x_vat_with"], ["0", "admin.kasse.x_vat_without"]])}</div>
+    <p class="hint">${th("admin.kasse.h_selfuse")}</p>
+    ${sw("vouchers_enabled", "admin.kasse.x_vouchers")}<p class="hint">${th("admin.kasse.h_vouchers")}</p>
+    ${sw("depot_enabled", "admin.kasse.x_depot")}<p class="hint">${th("admin.kasse.h_depot")}</p>
+    ${sw("menus_enabled", "admin.kasse.x_menus")}<p class="hint">${th("admin.kasse.h_menus")}</p>`;
   $("#main").innerHTML = `<div id="kpage">${pageHead()}
     <p class="hint k-lead">${th("admin.kasse.lead")}</p>
     ${card("tab", "admin.kasse.c_tab", "admin.kasse.sub_tab", abrechnen)}
     ${card("pay", "admin.kasse.c_pay", "admin.kasse.sub_pay", zahlarten)}
+    ${card("extra", "admin.kasse.c_extra", "admin.kasse.sub_extra", zusatz)}
     ${card("vat", "admin.vat.title", "admin.kasse.sub_vat", `<div id="vatbox"><p class="hint">${th("admin.common.loading")}</p></div>`)}
     ${prx ? card("payrexx", "admin.kasse.c_payrexx", "admin.kasse.sub_payrexx", prx) : ""}
     ${gst ? card("gast", "admin.kasse.c_gast", "admin.kasse.sub_gast", gst) : ""}

@@ -489,16 +489,30 @@ async def reset_orders(request: Request, confirm: str = Query(..., description="
         # Nummern beginnen danach wieder bei 1: was an einer Bestellnummer hängt (Trinkgeld, Payrexx, Online-Bestellung)
         # darf nicht an einer neuen Bestellung gleicher Nummer landen – steht alles im Tagesabschluss
         res = await db(rt.store.batch, [guard, ("DELETE FROM print_jobs", ()), ("DELETE FROM order_items", ()),
+                                        *_voucher_back("SELECT id FROM orders WHERE test=1"),
                                         ("DELETE FROM orders", ()), ("DELETE FROM tips", ()),
                                         ("DELETE FROM payrexx_payments", ()),
                                         ("DELETE FROM tab_payments", ()), ("DELETE FROM tabs", ()),
                                         ("UPDATE gast_orders SET order_id=NULL", ()),
-                                        ("DELETE FROM order_payments", ())])
+                                        ("DELETE FROM order_payments", ()),
+                                        # Küchen-Monitor, Eigenverbrauch, Gutschein-Einlösungen hängen an der Nummer
+                                        ("DELETE FROM kds_done", ()), ("DELETE FROM selfuse_uses", ()),
+                                        ("DELETE FROM voucher_uses", ())])
     except StoreError as e:
         if "NOT NULL constraint failed: audit_log.at" not in str(e):
             raise
         raise HTTPException(409, t("err.ledger.close_first", count=await db(ledger.open_orders, rt.store))) from None
-    return {"deleted_orders": res[3].rows_affected}
+    return {"deleted_orders": res[3 + len(_voucher_back(""))].rows_affected}
+
+
+def _voucher_back(orders_sql: str) -> list:
+    """Gutscheine, die mit diesen Bestellungen (SQL, liefert Bestell-IDs) eingelöst wurden, wieder gültig machen –
+    vor dem Löschen der Bestellungen und Einlösungen (wie beim Storno, app/vouchers.restore_for_order)."""
+    uses = f"undone_at IS NULL AND order_id IN ({orders_sql})"
+    return [(f"UPDATE vouchers SET left_cents = left_cents + (SELECT COALESCE(SUM(cents), 0) FROM voucher_uses u "
+             f"WHERE u.voucher_id=vouchers.id AND u.{uses}) WHERE kind='value' AND id IN "
+             f"(SELECT voucher_id FROM voucher_uses WHERE {uses})", ()),
+            (f"UPDATE vouchers SET used=0 WHERE kind='product' AND id IN (SELECT voucher_id FROM voucher_uses WHERE {uses})", ())]
 
 
 @admin_router.post("/test-orders/delete")
@@ -509,7 +523,9 @@ async def delete_test_orders(request: Request, confirm: str = Query(..., descrip
         raise HTTPException(400, t("err.common.confirm_ja"))
     test_ids = "SELECT id FROM orders WHERE test=1"
     busy = f"SELECT order_id FROM print_jobs WHERE status='printing' AND order_id IN ({test_ids})"
+    gone = f"({test_ids}) AND order_id NOT IN ({busy})"     # Übungsbestellungen, die jetzt gelöscht werden
     res = await db(rt.store.batch, [
+        *_voucher_back(f"SELECT order_id FROM voucher_uses WHERE order_id IN {gone}"),
         (f"DELETE FROM print_jobs WHERE order_id IN ({test_ids}) AND order_id NOT IN ({busy})", ()),
         (f"DELETE FROM receipt_copies WHERE receipt_id IN (SELECT id FROM receipts WHERE test=1 AND order_uuid NOT IN "
          f"(SELECT client_uuid FROM orders WHERE id IN ({busy})))", ()),
@@ -521,10 +537,14 @@ async def delete_test_orders(request: Request, confirm: str = Query(..., descrip
          "(SELECT tab_id FROM orders WHERE tab_id IS NOT NULL))", ()),
         ("DELETE FROM tabs WHERE test=1 AND id NOT IN (SELECT tab_id FROM orders WHERE tab_id IS NOT NULL)", ()),
         ("DELETE FROM order_payments WHERE order_id NOT IN (SELECT id FROM orders)", ()),
+        ("DELETE FROM kds_done WHERE order_id NOT IN (SELECT id FROM orders)", ()),
+        ("DELETE FROM selfuse_uses WHERE order_id NOT IN (SELECT id FROM orders)", ()),
+        ("DELETE FROM voucher_uses WHERE order_id NOT IN (SELECT id FROM orders)", ()),
     ], transaction=True)
-    if res[5].rows_affected:
-        await db(lb.audit, rt.store, ledger.actor_of(request), "test_orders_delete", count=res[5].rows_affected)
-    return {"deleted_orders": res[5].rows_affected}
+    n = res[5 + len(_voucher_back(""))].rows_affected   # DELETE FROM orders (nach den Gutschein-Anweisungen)
+    if n:
+        await db(lb.audit, rt.store, ledger.actor_of(request), "test_orders_delete", count=n)
+    return {"deleted_orders": n}
 
 
 # -- Nach der Ersteinrichtung (T11) ------------------------------------------------------------------------------

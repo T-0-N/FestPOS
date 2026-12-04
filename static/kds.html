@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="de-CH" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FestPOS</title>
+<link rel="icon" href="icons/icon-192.png">
+<style>
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; src: url(fonts/barlow-condensed-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700; src: url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); }
+/* Küchen- und Bar-Monitor (F5). Farben hell und dunkel; Standard folgt dem Gerät, ?farbe=hell|dunkel übersteuert. */
+:root {
+  --bg: #f2f4f2; --card: #ffffff; --line: #d5dbd6; --ink: #121512; --muted: #5c665e;
+  --ok: #1f8a3a; --wait: #b58000; --bad: #c62f33; --hi: #019724; --btn: #121512; --btn-ink: #ffffff; --test: #ffe08a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1210; --card: #1b201c; --line: #2c342e; --ink: #f2f5f2; --muted: #9aa69c;
+    --ok: #2bb34a; --wait: #f2b705; --bad: #e5484d; --hi: #019724; --btn: #f2f5f2; --btn-ink: #0f1210; --test: #5a4a12;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1210; --card: #1b201c; --line: #2c342e; --ink: #f2f5f2; --muted: #9aa69c;
+  --ok: #2bb34a; --wait: #f2b705; --bad: #e5484d; --hi: #019724; --btn: #f2f5f2; --btn-ink: #0f1210; --test: #5a4a12;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { min-height: 100%; background: var(--bg); color: var(--ink);
+  font: 600 18px/1.2 "Barlow Condensed", "Arial Narrow", sans-serif; font-variant-numeric: tabular-nums; }
+body { padding: 10px 16px 16px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+header h1 { font-size: 30px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+header .count { color: var(--muted); font-size: 22px; }
+header .sp { flex: 1; }
+header select, header a, header button { font: inherit; font-size: 18px; color: var(--ink); background: var(--card);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; text-decoration: none; }
+header .clock { font-size: 30px; font-weight: 700; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; align-items: start; }
+.ticket { background: var(--card); border: 1px solid var(--line); border-top: 8px solid var(--ok); border-radius: 12px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ticket.wait { border-top-color: var(--wait); }
+.ticket.late { border-top-color: var(--bad); }
+.ticket.test { background: var(--test); }
+.ticket .top { display: flex; align-items: baseline; gap: 8px; }
+.ticket .no { font-size: 28px; font-weight: 700; }
+.ticket .tbl { font-size: 24px; min-width: 0; overflow-wrap: anywhere; }
+.ticket .age { margin-left: auto; font-size: 24px; font-weight: 700; }
+.ticket .by { color: var(--muted); font-size: 15px; overflow-wrap: anywhere; }
+.ticket ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ticket li { font-size: 24px; line-height: 1.15; overflow-wrap: anywhere; }
+.ticket li b { display: inline-block; min-width: 1.8em; }
+.ticket li .opt, .ticket li .note { display: block; font-size: 18px; color: var(--muted); padding-left: 1.8em; }
+.ticket li .note { font-style: italic; }
+.ticket li .when { font-size: 15px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
+.ticket .done { font: inherit; font-size: 24px; font-weight: 700; padding: 12px; border: 0; border-radius: 10px;
+  background: var(--btn); color: var(--btn-ink); cursor: pointer; touch-action: manipulation; }
+.ticket .done:disabled { opacity: .5; }
+.empty { color: var(--muted); font-size: 26px; padding: 30px 0; text-align: center; }
+.recent { margin-top: 16px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 18px; }
+.recent button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+.msg { padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--bad); color: var(--bad); margin-bottom: 12px; font-size: 22px; }
+/* Abholanzeige für die Gäste: grosse Nummern */
+.pickup h2 { font-size: 34px; margin-bottom: 12px; }
+.pickup .nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 14px; }
+.pickup .num { background: var(--card); border: 1px solid var(--line); border-left: 10px solid var(--hi); border-radius: 14px; padding: 14px;
+  display: flex; flex-direction: column; gap: 4px; }
+.pickup .num b { font-size: 64px; line-height: 1; }
+.pickup .num span { font-size: 22px; color: var(--muted); overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title" data-i18n="status.kds.title">Küche</h1><span class="count" id="count"></span>
+  <span class="sp"></span>
+  <select id="station" data-i18n-attr="aria-label:status.kds.station"></select>
+  <a id="view" href="#"></a>
+  <span class="clock" id="clock"></span>
+</header>
+<div class="msg" id="msg" hidden></div>
+<main id="board"></main>
+<div class="recent" id="recent"></div>
+<script src="common.js"></script>
+<script src="i18n.js"></script>
+<script src="kds.js"></script>
+</body>
+</html>

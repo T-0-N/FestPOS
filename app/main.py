@@ -31,6 +31,7 @@ from . import gast as gast_mod
 from . import web as web_mod
 from . import bon_design
 from . import plan as plan_mod
+from . import staff as staff_mod
 from . import tabs as tabs_mod
 from . import tips as tips_mod
 from . import auth, catalog, certs, cluster as cluster_mod, device_ids, devices, dhcp as dhcp_mod, display, fully, fully_apk, i18n, ledger, \
@@ -42,6 +43,16 @@ from . import release as release_mod
 from . import krypt as krypt_mod
 from . import gateway as gateway_mod
 from . import umzug as umzug_mod
+from . import passkey as passkey_mod
+from . import messages as messages_mod
+from . import accounting as accounting_mod
+from . import analysis as analysis_mod
+from . import kds as kds_mod
+from . import pricing as pricing_mod
+from . import vouchers as vouchers_mod
+from . import selfuse as selfuse_mod
+from . import depot as depot_mod
+from . import menus as menus_mod
 from . import ledger_base as lb
 from .core import (APP_VERSION, LOGIN_MAX_FAILS, LOGIN_WINDOW_S, PW_WARN_LEN, Config, RequestGate, Throttle,  # noqa: F401
                    admin, admin_allowed_from, cluster_info, db, current_user, emergency_problem,
@@ -320,6 +331,16 @@ async def device_heartbeat(request: Request) -> Response | None:
     return None
 
 
+async def staff_gate(request: Request) -> Response | None:
+    """Persönliche Anmeldung (app/staff.py): Ausweis der Person (X-Festpos-Staff) einmal pro Anfrage prüfen und für
+    diese Anfrage merken – Rechte, offene Tische und Zahlungen fragen danach staff.current()."""
+    staff_mod.set_current(None)
+    token = request.headers.get(staff_mod.HEADER)
+    if token and rt.ready and request.url.path.startswith("/api/") and devices.via_phone(request):
+        staff_mod.set_current(await db(staff_mod.resolve, store, token, devices.client_cert(request)))
+    return None
+
+
 async def revoked_gate(request: Request) -> Response | None:
     """Gesperrtes Gerätezertifikat (T3): an einer Stelle für alle Routen der App abweisen – vor dem Lebenszeichen,
     ein gesperrtes Handy erscheint also auch nicht als online. Die Prüfungen in den Routen bleiben als zweite Sicherung."""
@@ -405,7 +426,7 @@ def security_headers(path: str, headers: MutableHeaders) -> None:
 
 
 # Reihenfolge wie früher die einzelnen Middleware-Schichten (aussen -> innen); die erste Antwort gilt
-GATES = (not_ready_yet, admin_cert_gate, admin_port_guard, no_cloudflare, revoked_gate, device_heartbeat)
+GATES = (not_ready_yet, admin_cert_gate, admin_port_guard, no_cloudflare, revoked_gate, staff_gate, device_heartbeat)
 
 
 class AppGates:
@@ -568,10 +589,11 @@ async def bootstrap(request: Request):
             "event_name": store.setting("event_name"),
             "currency": store.setting("currency", "CHF"),
             "categories": store.query("SELECT id, name, color, sort FROM categories ORDER BY sort, name"),
-            "products": [{**p, "options": options_mod.loads(p["options"])} for p in store.query(
+            # F7: price_cents = Preis jetzt (Zeitpreise), base_price_cents = normaler Preis, promo = Name der Regel
+            "products": [{**p, "options": options_mod.loads(p["options"])} for p in pricing_mod.apply_to_products(store, store.query(
                 "SELECT id, name, price_cents, category_id, single_ticket, image_id, sort, options, color, delivery, "
                 "delivery_allowed, delivery_required, soldout, stock, stock_warn FROM products WHERE active=1 "
-                "ORDER BY sort, name")],
+                "ORDER BY sort, name"))],
             "tables": [r["label"] for r in store.query("SELECT label FROM tables ORDER BY sort, label")],
             "show_history": store.setting("show_history", "1") == "1",
             "show_recent_tables": store.setting("show_recent_tables", "1") == "1",
@@ -581,6 +603,7 @@ async def bootstrap(request: Request):
             "tabs": tabs_mod.config(store),                       # offene Tische: Modus, wer abrechnet, Hinweis nach Minuten
             "delivery_times": delivery_times(store),
             "pin": pin_config(request) if devices.via_phone(request) else None,
+            "staff": staff_mod.boot_info(store) if devices.via_phone(request) else {"on": False},   # persönliche Anmeldung
             "payrexx": payrexx.ready() if devices.via_phone(request) else False,   # T13: Zahlart anbieten
             "test": test_config() if devices.via_phone(request) else None,
             "product_images": _setting_choice("product_images", ("none", "small", "large"), "small"),
@@ -593,6 +616,9 @@ async def bootstrap(request: Request):
             "languages": i18n.available(),
             "cert": devices.cert_status(request),
             "payment_mode": ledger.payment_mode(store),
+            "extras": extras(store),                              # F1/F2: Eigenverbrauch, Gutscheine, Depot, Menüs
+            "depot": depot_mod.for_phone(store),                  # F2: Depot-Arten und Depot pro Produkt (None = aus)
+            "menus": menus_mod.for_phone(store),                  # Menü-Produkte (IDs, None = aus)
             "stock_check": stock_mod.check_config(store),          # vor dem Kassieren auf den Server warten
             "can_storno": bool(info) and lb.device_role(store, info) in lb.STORNO_ROLES,
             "can_soldout": bool(info) and lb.device_role(store, info) == "lead",   # Ausverkauft markieren
@@ -661,6 +687,8 @@ async def phone_status(request: Request):
                 "notice": system_mod.phone_notice(),                 # Herunterfahren/Neustart angekündigt (T27, T32)
                 "uplink": _uplink_for_phone(),                       # Router ohne Verbindung, nur wenn gebraucht
                 "payrexx_double": payrexx.doubles_for(store, info),  # zweite Kartenbelastung (T44): Hinweis
+                "messages": messages_mod.phone_messages(request),     # F6: Mitteilungen der Festleitung
+                "prices": pricing_mod.signature(store),             # F7: Zeitpreise geändert -> Preisliste neu laden
                 **test_mode.phone_status_extra(request)}
     return await db(load)
 
@@ -709,6 +737,8 @@ class OrderIn(BaseModel):
     no_print: bool = False                                # «Nachbuchen ohne Bon»: war schon geliefert, keine Bons
     client_total: int | None = Field(default=None, ge=0, le=100_000_000)    # Total, das das Handy beim Kassieren zeigte
     client_at: int | None = None                          # Zeit am Handy (ms seit 1970), nur Info – unplausibel: None
+    depot_back: dict[int, int] | None = Field(default=None, max_length=20)   # F2: Depot zurück, verrechnet
+    staff: str | None = Field(default=None, max_length=1200)   # Ausweis der Person, die bestellt hat (app/staff.py)
 
 
 def client_time(ms: int | None) -> str | None:
@@ -725,6 +755,14 @@ def client_time(ms: int | None) -> str | None:
 async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.phone_only)):
     name = o.device
     cert = devices.client_cert(request)                  # ausgerolltes Gerät (z.B. XCover101), neben dem App-Namen
+    who = await db(staff_mod.for_order, store, o.staff, cert)   # persönliche Anmeldung: wer hat sie aufgenommen
+    # persönliche Anmeldung: wem ein neuer offener Tisch gehört – die Person der Bestellung, sonst die hier angemeldete,
+    # sonst das Gerät; welche Person es beim Schreiben noch gibt, entscheidet der Schreibbefehl (tabs.order_stmts)
+    here = staff_mod.current()
+    chain = [(p["id"], staff_mod.owner_key(p["id"]), p["label"]) for p in (who, here) if p]
+    dev_owner = await db(tabs_mod.device_owner, store, cert)
+    if who:
+        name = who["label"]                              # der Name kommt aus dem Ausweis, nicht vom Handy
     print_test = True
     if o.test:
         cfg = await db(test_config)
@@ -749,8 +787,12 @@ async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.pho
         res = await db(create_order, store, client_uuid=o.client_uuid, table_label=o.table,
                        lines=[l.model_dump() for l in o.lines], device=name, test=o.test, print_test=print_test,
                        payment=o.payment, device_cert=cert["name"] if cert else None,
-                       tab_owner=await db(tabs_mod.owner_of, store, cert), no_print=o.no_print,
-                       client_total=o.client_total, client_at=client_time(o.client_at))
+                       tab_owner=dev_owner if chain else await db(tabs_mod.owner_of, store, cert),
+                       tab_owner_name=(cert["name"] if cert else None) if chain else None,
+                       staff_id=who["id"] if who else None, tab_chain=chain or None,
+                       no_print=o.no_print,
+                       client_total=o.client_total, client_at=client_time(o.client_at),
+                       depot=True, depot_back=o.depot_back)
     except OrderError as e:
         await rejected(str(e))
         if e.stock:                                    # ausverkauft / nicht genug: alle Produkte und der neue Stand
@@ -797,7 +839,9 @@ async def admin_login(body: LoginIn, request: Request):
         raise HTTPException(401, t("err.login.wrong"))
     if user.get("totp_on"):                              # zweiter Faktor: zweiter Schritt (T-0-N/FestPOS#9)
         from . import twofa
-        return {"second_step": True, "pending": twofa.pending_token(user), "name": user["name"]}
+        n_keys = await db(store.scalar, "SELECT COUNT(*) FROM passkeys WHERE user_id=?", (user["id"],))
+        return {"second_step": True, "pending": twofa.pending_token(user), "name": user["name"],
+                "passkey": bool(n_keys)}                 # S5: statt des Codes auch mit Passkey
     login_throttle.ok(ip, name)
     if user.get("emergency"):                            # jede Notfall-Anmeldung im Protokoll (T-0-N/FestPOS#15)
         await db(lb.audit, store, auth.EMERGENCY_NAME, "emergency_login", ip=ip, node=Config.node)
@@ -833,10 +877,61 @@ async def admin_login_totp(body: LoginTotpIn, request: Request):
     return {**issue_session(user["id"], user["gen"], idle_s), **await db(users_mod.me_info, user)}
 
 
+class LoginPendingIn(BaseModel):
+    pending: str = Field(max_length=200)
+
+
+async def _pending_or_409(pending: str) -> dict:
+    from . import twofa
+    user = await db(twofa.pending_user, pending)
+    if not user:
+        raise HTTPException(409, t("err.totp.pending_expired"))   # zurück zum Passwort
+    return user
+
+
+@app.post("/api/admin/login/passkey/options")
+async def admin_login_passkey_options(body: LoginPendingIn, request: Request):
+    """Zweiter Schritt mit Passkey (S5): Challenge für die Passkeys dieses Benutzers."""
+    user = await _pending_or_409(body.pending)
+    return await db(passkey_mod.assertion_options, user["id"], request, "login")
+
+
+class LoginPasskeyIn(passkey_mod.AssertIn):
+    pending: str = Field(max_length=200)
+
+
+@app.post("/api/admin/login/passkey")
+async def admin_login_passkey(body: LoginPasskeyIn, request: Request):
+    """Zweiter Schritt mit Passkey (S5) -> Sitzungs-Token, wie mit dem Code."""
+    ip = request.client.host if request.client else "?"
+    login_throttle.check(ip)
+    user = await _pending_or_409(body.pending)
+    name = login_name(user["name"])
+    login_throttle.check_name(ip, name)
+    try:
+        await db(passkey_mod.check_assertion, user["id"], request, "login", body)
+    except HTTPException as e:
+        if e.status_code == 422:
+            login_throttle.fail(ip, name)
+            raise HTTPException(401, e.detail) from None
+        raise
+    login_throttle.ok(ip, name)
+    await db(store.execute, "UPDATE users SET last_login=? WHERE id=?", (time.strftime("%Y-%m-%dT%H:%M:%S"), user["id"]))
+    idle_s = await db(idle_seconds, user)
+    return {**issue_session(user["id"], user["gen"], idle_s), **await db(users_mod.me_info, user)}
+
+
 @app.get("/api/logo")
 async def logo():
     """Logo für die Verwaltung (auch schon bei der Anmeldung): {"logo": "/media/…" oder null, "logo_plate": bool}."""
     return JSONResponse(await db(logo_info, store), headers={"Cache-Control": "no-store"})
+
+
+def extras(st: Store) -> dict:
+    """Zusatzfunktionen (Kasse & App › Kasse), alle standardmässig aus."""
+    on = lambda k: st.setting(k, "0") == "1"                  # noqa: E731
+    return {"selfuse": on("selfuse_enabled"), "selfuse_quota": on("selfuse_enabled") and on("selfuse_quota"),
+            "vouchers": on("vouchers_enabled"), "depot": on("depot_enabled"), "menus": on("menus_enabled")}
 
 
 @app.get("/api/nav")
@@ -845,7 +940,12 @@ async def nav(request: Request):
     Handy-Port? Dann ist die Bestell-App gleich unter «/» erreichbar, sonst über den Handy-Port (nur mit Zertifikat)."""
     # tabs: Seite «Offene Tische» im Menü nur mit «Tisch offen lassen» (oder solange noch einer offen ist)
     tabs = await db(lambda: tabs_mod.mode(store) == "open" or tabs_mod.count_open(store) > 0)
-    return {"phone": devices.via_phone(request), "phone_port": Config.phone_port or None, "tabs": tabs}
+    # staff: Seite «Personal» nur mit eingeschalteter persönlicher Anmeldung (app/staff.py)
+    staff_on = await db(staff_mod.mode_on, store)
+    ex = await db(extras, store)
+    return {"phone": devices.via_phone(request), "phone_port": Config.phone_port or None, "tabs": tabs, "staff": staff_on,
+            "menus": ex["menus"],                                      # Reiter «Menüs» unter Produkte
+            "extras": ex["selfuse_quota"] or ex["vouchers"] or ex["depot"]}   # Seite «Helfer, Gutscheine & Depot» nur, wenn gebraucht
 
 
 # -- Cluster ------------------------------------------------------------------
@@ -899,6 +999,7 @@ async def stats():
     row["mac_alarms"] = await db(devices.mac_alarm_names)       # zwei Geräte mit demselben Zertifikat (T4)
     row["fully_outdated"] = [p["name"] for p in await db(fully_apk.outdated)]    # Fully-Version weicht ab (T6)
     row["test_devices"] = await db(test_mode.active)             # Handys gerade im Testmodus (T7)
+    row["stock_low"] = await db(stock_mod.status_list, store)    # F4 Nachschub: ausverkauft oder Warnschwelle erreicht
     row["restore"] = await db(restore_check.overview_state)      # Sicherung eingespielt, Prüfliste offen (T8)
     pw = await db(maintenance.password_info)
     unprinted = ["backup_pw_unprinted"] if pw["set"] and not pw["printed"] else []
@@ -924,6 +1025,8 @@ app.include_router(tables.admin_router)
 app.include_router(plan_mod.admin_router)
 app.include_router(bon_design.admin_router)
 app.include_router(tabs_mod.router)
+app.include_router(staff_mod.router)
+app.include_router(staff_mod.admin_router)
 app.include_router(tabs_mod.admin_router)
 app.include_router(maintenance.admin_router)
 app.include_router(restore_check.admin_router)
@@ -952,6 +1055,20 @@ app.include_router(saison.admin_router)                   # Saison abschliessen:
 app.include_router(firewall.admin_router)                 # Firewall: Verbindungen ins Internet (#10)
 app.include_router(sicherheit.admin_router)               # Sicherheitsereignisse in der Übersicht (#11)
 app.include_router(twofa.admin_router)                    # zweiter Faktor, kritische Aktionen bestätigen (#9)
+app.include_router(passkey_mod.admin_router)              # Passkeys statt Code (S5)
+app.include_router(messages_mod.router)                   # Mitteilungen an die Handhelds (F6)
+app.include_router(messages_mod.admin_router)
+app.include_router(accounting_mod.admin_router)           # Buchhaltungs-Export
+app.include_router(analysis_mod.admin_router)             # Saison-Auswertung (F3)
+app.include_router(kds_mod.router)                        # Küchen- und Bar-Monitor (F5)
+app.include_router(pricing_mod.admin_router)              # Zeitpreise / Happy Hour (F7)
+app.include_router(selfuse_mod.router)                    # Eigenverbrauch (F1)
+app.include_router(selfuse_mod.admin_router)
+app.include_router(vouchers_mod.router)                   # Gutscheine (F1)
+app.include_router(vouchers_mod.admin_router)
+app.include_router(depot_mod.router)                      # Depot (F2)
+app.include_router(depot_mod.admin_router)
+app.include_router(menus_mod.admin_router)                # Menüs aus Bestandteilen
 app.include_router(system_mod.router)
 app.include_router(system_mod.admin_router)
 app.include_router(status_mod.router)

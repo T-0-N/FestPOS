@@ -230,7 +230,7 @@ def _with_print(orders: list[dict]) -> None:
 _ORDER_COLS = ("SELECT o.id, o.created_at, o.table_label, o.device, o.device_cert, o.test, o.no_print, o.payment, "
                "o.tab_id, o.total_cents - COALESCE((SELECT SUM(amount_cents) FROM cancellations WHERE order_id=o.id),0) "
                "AS total_cents, (SELECT COUNT(*) FROM cancellations WHERE order_id=o.id) AS stornos, "
-               "(SELECT SUM(qty) FROM order_items WHERE order_id=o.id) AS items FROM orders o ")
+               "(SELECT SUM(qty) FROM order_items WHERE order_id=o.id AND depot_id IS NULL) AS items FROM orders o ")
 
 
 def orders_since_closing(before: int | None, limit: int) -> dict:
@@ -287,7 +287,7 @@ def _status_data(local: bool = False, user: dict | None = None) -> dict:
         "SELECT o.id, o.created_at, o.table_label, o.device, o.device_cert, o.test, "
         "o.total_cents - COALESCE((SELECT SUM(amount_cents) FROM cancellations WHERE order_id=o.id),0) AS total_cents, "
         "(SELECT COUNT(*) FROM cancellations WHERE order_id=o.id) AS stornos, "
-        "(SELECT SUM(qty) FROM order_items WHERE order_id=o.id) AS items FROM orders o ORDER BY o.id DESC LIMIT 40")
+        "(SELECT SUM(qty) FROM order_items WHERE order_id=o.id AND depot_id IS NULL) AS items FROM orders o ORDER BY o.id DESC LIMIT 40")
     _with_print(recent)
     printers = []
     for r in ps.queue_status_cached(rt.store):
@@ -371,10 +371,16 @@ def _status_data(local: bool = False, user: dict | None = None) -> dict:
         "internet": internet_view(pis),                             # dauerhaft verbunden: Weg, erreichbar, Tunnel
         "update": update_mod.status_view(),                          # Update läuft / USB-Stick, None = nichts
         "notice": system_mod.power_notice(),                        # Herunterfahren/Neustart angekündigt (T27)
+        "messages": _messages(),                                    # F6: Mitteilungen der Festleitung an alle
         # nur für den Bildschirm am Pi selbst: Drehung, Grösse, Touch
         "kiosk": ({k: v for k, v in _display_cfg(Config.node).items() if k in ("type", "rotate", "size", "touchtest", "cal")}
                   if local else None),
     }
+
+
+def _messages() -> list[dict]:
+    from . import messages
+    return messages.for_status(rt.store)
 
 
 @router.get("/api/status", dependencies=[Depends(status_access)])

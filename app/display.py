@@ -48,6 +48,14 @@ def _display_cfg(node: str) -> dict:
     return c
 
 
+def screen_in_use(node: str) -> bool:
+    """Bildschirm an diesem Pi: eingerichtet (Verwaltung) oder angeschlossen (vom Pi gemeldet)."""
+    if _display_cfg(node).get("type") not in (None, "", "none"):
+        return True
+    con = _load(f"display_status.{node}").get("connectors")
+    return bool(con) and isinstance(con, list)
+
+
 def _display_update(node: str, **changes) -> dict:
     cur = _display_cfg(node)
     cur.update(changes)
@@ -73,8 +81,9 @@ def _display_local_status() -> dict:
             st = json.load(f)
     except (OSError, ValueError):
         pass
+    from .monitor import host_checks                 # Tests: nichts vom Testrechner abfragen
     con = []
-    for c in sorted(glob.glob("/sys/class/drm/card*-*")):
+    for c in sorted(glob.glob("/sys/class/drm/card*-*")) if host_checks() else []:
         try:
             with open(c + "/status") as f:
                 if f.read().strip() != "disconnected" and "Writeback" not in c:
@@ -83,7 +92,6 @@ def _display_local_status() -> dict:
             continue
     st["connectors"] = con
     st["kiosk_installed"] = bool(shutil.which("cage") and shutil.which("chromium"))
-    from .monitor import host_checks                 # Tests: nichts vom Testrechner abfragen
     try:
         st["kiosk"] = subprocess.run(["systemctl", "is-active", "--quiet", "festpos-kiosk"], capture_output=True,
                                      timeout=3).returncode == 0 if shutil.which("systemctl") and host_checks() else False
@@ -140,12 +148,16 @@ class DisplayActionIn(BaseModel):
 async def get_display():
     def run():
         out = []
+        from . import system                       # system.py importiert dieses Modul
+        now = time.time()
         for n in _display_nodes():
             try:
                 st = json.loads(rt.store.setting(f"display_status.{n}") or "{}")
             except ValueError:
                 st = {}
-            out.append({"node": n, "here": n == Config.node, "cfg": _display_cfg(n), "status": st})
+            # ram_small: weniger als 4 GB – die Verwaltung warnt, sobald ein Bildschirm gewählt oder angeschlossen ist
+            out.append({"node": n, "here": n == Config.node, "cfg": _display_cfg(n), "status": st,
+                        "ram_small": system.ram_small(system._info_of(n, now)[0])})
         return {"types": {k: i18n.t(v) for k, v in DISPLAY_TYPES.items()}, "nodes": out}
     return await db(run)
 

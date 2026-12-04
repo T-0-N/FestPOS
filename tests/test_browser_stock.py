@@ -354,3 +354,31 @@ def test_lead_sets_remaining_stock(server, browser, width):  # noqa: F811
     for n in ("Bier 5dl", "Bratwurst"):
         c.put(f"/api/admin/products/{ids[n]}/stock", auth=AUTH, json={"soldout": False, "stock": None})
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [412, 360])
+def test_time_price_on_tile(server, browser, width):  # noqa: F811
+    """F7: Zeitpreis (ganzer Tag) – Kachel zeigt den Namen der Aktion, den alten Preis durchgestrichen, den neuen."""
+    base, c = server
+    ids = _ids(c)
+    r = c.post("/api/admin/price-rules", auth=AUTH, json={"name": "Happy Hour", "product_id": ids["Mineral"],
+                                                          "start": "00:00", "end": "00:00", "kind": "price", "value": 300})
+    assert r.status_code == 200, r.text
+    try:
+        ctx = browser.new_context(viewport={"width": width, "height": 892}, has_touch=True, extra_http_headers=PHONE)
+        ctx.add_init_script("localStorage.setItem('festpos.device', JSON.stringify('XCover 1'))")
+        page = ctx.new_page()
+        errs = _watch(page)
+        page.goto(base + "/index.html")
+        page.wait_for_selector('[data-act="digit"]')
+        _open_table(page, "5")
+        tile = _tile(page, "Mineral")
+        if not tile.count():
+            page.locator("nav [data-act='cat']", has_text="Getränke").click()
+        assert tile.locator(".promotag").inner_text() == "Happy Hour"
+        assert tile.locator(".pr s").inner_text() == "4.00" and "3.00" in tile.locator(".pr").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        assert not [e for e in errs if "422" not in e], errs
+        ctx.close()
+    finally:
+        c.delete(f"/api/admin/price-rules/{r.json()['id']}", auth=AUTH)

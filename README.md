@@ -104,6 +104,12 @@ Sicherheitslücken melden: [SECURITY.md](SECURITY.md) · Lizenz: GPLv3 ([LICENSE
 - **PIN-Sperre** (optional, orange mit Schloss – nicht mit der Tischwahl zu verwechseln; ● getippt, ○ fehlt noch): nach Inaktivität und/oder wenn
   der Bildschirm aus war, funktioniert offline; pro Gerät
   eine eigene PIN möglich (Verwaltung › Handhelds, T14), sonst gilt die gemeinsame
+- **Persönliche Anmeldung** (optional, statt PIN fürs Gerät): jede Person meldet sich mit Namen (Kachel oder Kürzel)
+  und eigener PIN an, der Server prüft die PIN; «Neu hier?» am Handheld mit Freigabe durch die Festleitung (am selben
+  Gerät, an ihrem Handheld oder in der Verwaltung); die Festleitung erfasst Personen auch direkt am Handheld. Rechte
+  (Storno, Ausverkauft …), offene Tische und Warenkorb gehören der Person; beim Abmelden offene Tische behalten oder
+  übergeben; auf dem Bon steht der Vorname (bei gleichen Vornamen mit Kürzel); der Tagesabschluss rechnet pro Person ab.
+  Die Seite Verwaltung › Personal steht nur im Menü, solange die persönliche Anmeldung eingeschaltet ist
 - **Testmodus** zum Üben (Test-PIN wählbar): überall gelb-schwarz gekennzeichnet, Übungsbestellungen zählen nirgends,
   Druck wählbar und dann gross als TEST markiert; beim Start der App immer aus, beenden auch aus der Statusanzeige
   und der Verwaltung, Beginn und Ende im Protokoll
@@ -389,6 +395,8 @@ app/
   plan.py           Tischplan: Bereiche mit Grundriss (Bild in images), Lage/Grösse/Drehung/Form der Tische, Beschriftungen;
                     plan_for_phone für /api/bootstrap
   settings_admin.py Einstellungen der Verwaltung (PIN und Test-PIN nur als Hash, Protokolleintrag)
+  staff.py          Persönliche Anmeldung am Handheld: Personal (Name, Kürzel, Rolle, PIN als scrypt), Ausweis pro
+                    Anfrage (X-Festpos-Staff, ContextVar), «Neu hier?» mit Freigabe, Abrechnung pro Person
   maintenance.py    Verwaltung › Wartung: Sicherung (herunterladen, einspielen: gleiches System / neuer Pi),
                     Sicherungs-Passwort, Bestellungen zurücksetzen, Übungen löschen
   main.py           FastAPI: Start, Middleware, Kellner-API (Bootstrap, Bestellungen), Anmeldung, Health für keepalived
@@ -533,12 +541,20 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | Methode | Pfad | Zweck |
 |---|---|---|
 | GET | `/api/bootstrap` | Alles fürs Handheld in einem Request: Produkte, Kategorien, Tische |
-| POST | `/api/orders` | Bestellung `{client_uuid, table, device, lines:[{product_id, qty}], test?, payment?, no_print?, client_total?, client_at?}`; `no_print`: nachgebucht ohne Bon (Einstellung `nachbuchen`, sonst 422); `client_total`/`client_at` (ms): Total und Zeit am Handy beim Kassieren – weicht das Total ab, gilt der Server-Preis, die Abweichung steht im Protokoll (`price_diff`) und im Abschluss (`price_diff`); dieselbe `client_uuid` mit anderem Inhalt: 422; Optionen, die nicht zum Produkt passen: angenommen, mit `warnings` und Protokoll (`order_options`); ausverkauft / nicht genug: 422 mit `detail`, `stock_problems:[{product_id, name, left}]` (alle) und `stock` (neuer Stand) |
+| POST | `/api/orders` | Bestellung `{client_uuid, table, device, lines:[{product_id, qty}], test?, payment?, no_print?, client_total?, client_at?, depot_back?}`; `depot_back {Art-ID: Stück}`: Depot zurück, verrechnet (F2; das Depot der Produkte setzt der Server selbst als Zeilen ohne Bon und MWST, Total < 0: 422); `no_print`: nachgebucht ohne Bon (Einstellung `nachbuchen`, sonst 422); `client_total`/`client_at` (ms): Total und Zeit am Handy beim Kassieren – weicht das Total ab, gilt der Server-Preis, die Abweichung steht im Protokoll (`price_diff`) und im Abschluss (`price_diff`); dieselbe `client_uuid` mit anderem Inhalt: 422; Optionen, die nicht zum Produkt passen: angenommen, mit `warnings` und Protokoll (`order_options`); ausverkauft / nicht genug: 422 mit `detail`, `stock_problems:[{product_id, name, left}]` (alle) und `stock` (neuer Stand) |
 | GET | `/i18n/{sprache}.json` | Sprachdatei (`auto` = Standardsprache), fehlende Texte aus `de` ergänzt |
 | POST | `/api/admin/test-orders/delete?confirm=JA` | Übungsbestellungen aus dem Testmodus löschen |
 | POST | `/api/admin/devices/test-exit` | Testmodus beenden (ab Festleitung): `{key, name}` für ein Handheld (Schlüssel aus `/api/status` bzw. `/api/admin/devices` › `test`) oder `{all: true}` |
 | POST | `/api/status/test-exit` | Dasselbe am Bildschirm des Pi, nur vom Pi selbst und ohne Anmeldung |
 | GET | `/api/status/orders?before=&limit=50`, `/api/status/orders/{id}` | Statusanzeige (T29): Bestellungen seit dem Tagesabschluss, neueste zuerst, seitenweise (`orders, more, count, total_cents`); eine Bestellung mit Positionen, Stornos, Bons pro Drucker, Zahlart, Trinkgeld. Rechte wie `/api/status` |
+| POST | `/api/phone/staff/login` | Persönliche Anmeldung: `{id, pin}` → `{token, exp, staff, offline}` (Ausweis für `X-Festpos-Staff` und das Feld `staff` einer Bestellung; `offline`: PBKDF2-Prüfwert fürs Wiederanmelden ohne Verbindung); 401 falsch, 423 warten/gesperrt, 409 `need_pin` |
+| POST | `/api/phone/staff/set-pin` | Erste Anmeldung bzw. nach «PIN zurücksetzen»: `{id, pin}` (nur, solange keine PIN gesetzt ist) → wie Anmelden |
+| POST | `/api/phone/staff/enrol` | «Neu hier?»: `{name, short, pin}` → wartet auf Freigabe |
+| POST | `/api/phone/staff/{id}/approve` | Freigeben: angemeldete Festleitung oder `{lead_id, lead_pin}` am selben Gerät |
+| GET/POST | `/api/phone/staff`, `/api/phone/staff/add`, `/api/phone/staff/{id}/manage` | Festleitung am Handheld: Personal ansehen, hinzufügen (Rolle bis Storno), `{action: reset\|block\|unblock\|reject\|role}` |
+| POST | `/api/phone/staff/transfer` | Offene Tische an eine Person übergeben `{tabs, to}` (eigene; Festleitung alle) |
+| POST | `/api/phone/staff/logout` | Abmelden (Protokoll) |
+| GET/POST/PUT/DELETE | `/api/admin/staff[/{id}]` | Verwaltung › Personal (Recht «Geräte»; Rolle Festleitung vergibt nur Admin); `DELETE /api/admin/staff` = alles löschen |
 | POST | `/api/phone/test` | Handheld meldet Beginn/Ende des Testmodus fürs Protokoll: `{on, how}` (`app`, `tour`, `start`, `remote`, `admin`) |
 | POST | `/api/time/sync` | Handheld meldet seine Uhr – nur zur Anzeige der Abweichung unter Geräte, stellt den Pi nie (T2) |
 | GET | `/api/admin/time` | Uhrzeit (ab Festleitung): Zeitstand aller Pi (Zeit, Zeitzone, RTC-Batterie, Quelle), Bestätigung, Gründe für den Hinweis (`never`, `restart`, `old`, `unsure`, `cluster`), Uhren der Handhelds, Zeitserver per USB |
@@ -635,6 +651,28 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | POST | `/api/admin/orders/{id}/receipt` | Quittung `{request_id, copy_of?, recipient?}` – noch nicht Quittiertes, sonst Kopien (ab Festleitung) |
 | GET/POST | `/api/admin/closings/open`, `/closings` | Offener Zeitraum, Tagesabschluss erstellen `{float_cents, counted_cents, card_cents, twint_cents, other_cents, tip_out_cents, note}` |
 | GET | `/api/admin/closings/{id}/pdf`, `/csv`, `/verify` | Abschluss als PDF/CSV, Prüfsumme und Kette prüfen |
+| GET, POST, PUT, DELETE | `/api/admin/price-rules`, `/{id}` | Zeitpreise/Happy Hour (`app/pricing.py`, Recht `catalog`): `{name, product_id oder category_id, days "1234567", start, end, kind price\|percent, value, active}`; die Preisliste (`/api/bootstrap`) hat `price_cents` (jetzt), `base_price_cents`, `promo`; `/api/phone/status` `prices` ändert sich, wenn eine Regel beginnt oder endet |
+| GET | `/api/kds?station=`, `/api/kds/stations` | Küchen- und Bar-Monitor (`app/kds.py`, `static/kds.html`): offene Bestellungen der Station, Abholnummern; Zugang wie `/api/status` |
+| POST | `/api/kds/done`, `/api/kds/undo` | `{order_id, station}`: fertig bzw. wieder offen (Gerät mit Zertifikat, Pi selbst oder Recht `jobs`) |
+| GET | `/api/phone/helpers` | F1 Eigenverbrauch (`app/selfuse.py`): Helfer mit Rest-Kontingent pro Kategorie (nur mit Kontingent) |
+| POST | `/api/orders/selfuse` | `{client_uuid, helper_id?, name?}`: ganze Bestellung als Eigenverbrauch (Zahlart `selfuse`), Kontingent pro Festtag |
+| GET, POST, PUT, DELETE | `/api/admin/helpers`, `/{id}` | Helferliste `{name, group, quota {Kategorie-ID: Stück}, active}` (Recht `catalog`) |
+| POST | `/api/orders/voucher/check`, `/api/orders/voucher` | F1 Gutscheine (`app/vouchers.py`): `{code, client_uuid}` prüfen bzw. einlösen -> Teilzahlung `voucher` mit Schlüssel vom Server (`{key, cents, left_after}`); das Handheld kann sie nicht anlegen oder zurücknehmen |
+| GET, POST | `/api/admin/vouchers` | Gutscheine mit Stand (`open`, `used`, `expired`, `voided`) bzw. anlegen `{kind value\|product, value_cents, product_id, count, note, valid_until}` (Recht `catalog`) |
+| POST | `/api/admin/vouchers/{id}/void`, `/vouchers/print` | Ungültig machen; `{printer_id, ids}` als QR-Bons drucken |
+| POST | `/api/depot/return` | F2 Depot (`app/depot.py`): `{key, back {Art-ID: Stück}, test}` bar auszahlen (nochmals senden = gleich); verrechnen geht über `depot_back` bei `POST /api/orders` |
+| GET, POST, PUT, DELETE | `/api/admin/depot`, `/{id}` | Depot-Arten `{name, cents, sort, active}` mit Anzahl Produkte (Recht `catalog`); `/api/bootstrap` hat `depot {kinds, products}` (None = aus) |
+| PUT | `/api/admin/products/{id}/depot` | `{depot_id}` (null = ohne Depot) |
+| GET | `/api/admin/menus` | Menüs aus Bestandteilen (`app/menus.py`, Recht `catalog`) `{enabled, menus [{id, name, price_cents, menu}]}`; `/api/bootstrap` hat `menus` (IDs, None = aus), `/api/nav` `menus` |
+| PUT | `/api/admin/products/{id}/menu` | `{parts [{pid, qty}], choices [{name, pids, qty}]}` (leer = kein Menü): Auswahlgruppen werden Pflicht-Optionen; bestellt: Bestandteile als Positionen zum Preis 0 (`order_items.menu_line`) mit eigenem Bon |
+| GET, POST | `/api/admin/messages` | F6 Mitteilungen an die Handhelds: Liste (mit «gelesen» und Handhelds) bzw. `{text, target (Geräte-ID oder leer = alle), minutes 5–720}`; ab Festleitung (Rechte `devices` oder `orders_edit`) |
+| POST | `/api/admin/messages/{id}/end` | Mitteilung zurückziehen |
+| POST | `/api/phone/messages/{id}/seen` | Handheld: Mitteilung gelesen («OK»); die aktiven kommen mit `/api/phone/status` (`messages`) |
+| GET | `/api/admin/accounting/journal?first=&last=&fmt=banana\|csv` | Buchungsjournal der Abschlüsse (`app/accounting.py`, ab Festleitung): Beleg `FP-<Nr>`, über ein Durchlaufkonto |
+| GET | `/api/admin/analysis?year=&days=&reserve=` | Saison-Auswertung (`app/analysis.py`, ab Festleitung): Festtage, Stunden, Produkte mit Vorjahr und Einkaufsvorschlag; `/analysis/suggest.csv` als Datei |
+| GET, PUT | `/api/admin/accounting` | Konten für den Export (`{accounts: {cash, card, twint, other, payrexx, clearing, revenue, revenue_reduced, revenue_lodging, tips, difference, selfuse, voucher, depot}}`; ändern nur Admin) |
+| POST | `/api/admin/closings/{id}/paper` | `{code}`: Kontrollcode vom Papier prüfen (S3) -> `{match, chain_ok, closings, bad}`; im Protokoll |
+| POST | `/api/admin/closings/{id}/bon` | `{printer_id}`: Abschluss-Bon mit Kontrollcode drucken (Warteschlange, Art `closing`) |
 | GET | `/api/admin/audit?q=` | Protokoll (ab Festleitung) |
 | GET/PUT/POST/DELETE | `/api/admin/vat`, `/vat/rates`, `/vat/rates/{id}` | MWST ein/aus, MWST-Nr., Sätze mit „gültig ab“ (ändern nur Admin) |
 | PUT | `/api/admin/products/{id}/vat`, `/api/admin/devices/role` | MWST eines Produkts (Admin); Rolle eines Geräts `{device, role: service\|storno\|lead}` – `device` = Geräte-ID (Zertifikat) oder ID des Handhelds; alte Form `{name, role}` (ab Festleitung) |
@@ -678,6 +716,17 @@ zurück. Kritische Aktionen (`auth.CRITICAL`, Einstellungen `auth.CRITICAL_SETTI
 ohne antwortet der Server 428 `{"code": "confirm_needed"}`; `POST /api/admin/me/confirm` `{password, code}` gibt ein
 neues Token, das 5 Minuten als bestätigt gilt (im signierten Token, auf allen Pi gleich, bleibt beim Verlängern).
 Basic Auth gilt als bestätigt, ausser der Benutzer hat einen zweiten Faktor – dann nur lesen.
+
+**Passkeys** (`app/passkey.py`, WebAuthn ohne Zusatzpaket: CBOR, ES256/EdDSA/RS256 mit `cryptography`): nur zu einem
+eingeschalteten zweiten Faktor, nur unter einem Namen (`festpos.local`, `localhost`; unter einer IP 409). Die Anmeldung
+meldet `passkey: true`, wenn der Benutzer einen hat; `POST /api/admin/login/passkey/options` `{pending}` gibt die
+Challenge (signiert, 2 Minuten, pro Zweck), `POST /api/admin/login/passkey` `{pending, token, cred_id, client_data,
+auth_data, signature}` das Token. Eigene: `GET /api/admin/me/passkeys`, `POST /me/passkeys/options`, `POST /me/passkeys`
+`{token, name, password, code, client_data, attestation}` (Passwort und Code), `DELETE /me/passkeys/{id}` (kritische
+Aktion: frische Bestätigung); jede Challenge gilt nur einmal (Tabelle `passkey_used`); bestätigen:
+`POST /me/confirm/passkey/options`, dann `POST /me/confirm` `{password, passkey: {…}}`. Geprüft werden Herkunft,
+Name, Challenge, «Benutzer anwesend», Signatur und Zähler (darf nur steigen). Tabelle `passkeys`. Den Namen
+`festpos.local` gibt im Betrieb `deploy/festpos-name` per mDNS (avahi, `/etc/avahi/hosts`) auf dem Pi mit der VIP bekannt.
 
 **Sicherheitsereignisse** (`app/sicherheit.py`, ab Recht «Protokoll»): `GET /api/admin/security` – Ereignisse seit dem
 letzten «Gesehen» (`count`, `events`, `last`); `POST /api/admin/security/seen?upto=<id>` blendet sie für alle aus.

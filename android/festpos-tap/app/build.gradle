@@ -13,35 +13,35 @@ if (festposMatch.matches()) {
 }
 
 android {
-    namespace "ch.festpos.tap"
-    compileSdk 34
+    namespace = "ch.festpos.tap"
+    compileSdk = 34
     defaultConfig {
-        applicationId "ch.festpos.tap"
-        minSdk 26                  // wie die Payrexx-SDK
-        targetSdk 34
-        versionCode festposCode
-        versionName festposVersion
+        applicationId = "ch.festpos.tap"
+        minSdk = 26                  // wie die Payrexx-SDK
+        targetSdk = 34
+        versionCode = festposCode
+        versionName = festposVersion
     }
     // Signieren: mit dem Schlüssel aus den Umgebungsvariablen (CI-Secrets), sonst Debug-Schlüssel (nur zum Testen)
     signingConfigs {
         release {
             def ks = System.getenv("FESTPOS_TAP_KEYSTORE")
             if (ks) {
-                storeFile file(ks)
-                storePassword System.getenv("FESTPOS_TAP_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("FESTPOS_TAP_KEY_ALIAS")
-                keyPassword System.getenv("FESTPOS_TAP_KEY_PASSWORD")
+                storeFile = file(ks)
+                storePassword = System.getenv("FESTPOS_TAP_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FESTPOS_TAP_KEY_ALIAS")
+                keyPassword = System.getenv("FESTPOS_TAP_KEY_PASSWORD")
             }
         }
     }
     buildTypes {
         release {
-            minifyEnabled false
-            signingConfig System.getenv("FESTPOS_TAP_KEYSTORE") ? signingConfigs.release : signingConfigs.debug
+            minifyEnabled = false
+            signingConfig = System.getenv("FESTPOS_TAP_KEYSTORE") ? signingConfigs.release : signingConfigs.debug
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 }

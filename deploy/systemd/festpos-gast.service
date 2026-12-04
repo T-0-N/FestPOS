@@ -48,6 +48,7 @@ SocketBindDeny=any
 InaccessiblePaths=-/var/lib/festpos -/var/lib/festpos-krypt -/run/festpos-krypt -/run/festpos-geheim -/etc/festpos -/boot -/root -/var/log
 UMask=0077
 MemoryMax=256M
+OOMScoreAdjust=500
 TasksMax=64
 
 [Install]

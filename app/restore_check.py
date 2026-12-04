@@ -109,7 +109,8 @@ def _secrets_item() -> dict:
         repo = (json.loads(s("update_net") or "{}") or {}).get("repo")
     except (ValueError, AttributeError):
         repo = None
-    if repo and not s("update_net_token"):
+    from .update_net import needs_token                    # öffentliches Repo: Token unnötig
+    if repo and not s("update_net_token") and needs_token(str(repo)):
         missing.append("update")
     return _item("secrets", "manual" if missing else "ok", missing=missing)
 

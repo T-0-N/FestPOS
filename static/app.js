@@ -74,7 +74,12 @@ const ICON = {
 // ------------------------------------------------------------------ Zustand
 // Testmodus endet beim Start der App (T7): nach Neuladen, Neustart von Fully oder Handy wird wieder echt bestellt
 const testAtStart = !!store.get("test", false);
-if (testAtStart) ["test", "cart.test", "cartTable.test"].forEach((k) => store.del(k));
+if (testAtStart) {
+  ["test", "cart.test", "cartTable.test"].forEach((k) => store.del(k));
+  try {                                     // Übungs-Warenkörbe pro Person (persönliche Anmeldung, static/app/staff.js)
+    Object.keys(localStorage).filter((k) => /^festpos\.(cart|cartTable)\.s\d+\.test$/.test(k)).forEach((k) => localStorage.removeItem(k));
+  } catch { /* egal */ }
+}
 const S = {
   view: "table",
   input: "",                       // Ziffernblock Tisch
@@ -92,6 +97,7 @@ const S = {
   splitGiven: "",
   part: { sel: {}, given: "", paid: [], step: "pick" },
   device: store.get("device", ""),
+  staff: store.get("staff", null),  // persönliche Anmeldung (static/app/staff.js): Person mit Ausweis
   pinInput: "",
   testPin: "",
   locked: false,
@@ -99,9 +105,11 @@ const S = {
   net: "ok",                       // ok | wait | off
   nb: null,                        // Nachbuchen ohne Bon: { table, tab? } (static/app/send.js)
 };
-// Warenkorb und Tisch des Warenkorbs: im Testmodus getrennt, damit Üben nie echte Bestellungen vermischt
-const cartKey = (k) => (S.test ? `${k}.test` : k);
+// Warenkorb und Tisch des Warenkorbs: im Testmodus getrennt, damit Üben nie echte Bestellungen vermischt; mit
+// persönlicher Anmeldung pro Person (wer sich abmeldet, findet den eigenen Warenkorb wieder)
+const cartKey = (k) => `${k}${S.boot?.staff?.on && S.staff ? `.s${S.staff.id}` : ""}${S.test ? ".test" : ""}`;
 S.cart = loadCart();
+S.depotBack = store.get(cartKey("depot"), null);   // F2: Depot zurück, mit der nächsten Bestellung verrechnet (app/depot.js)
 let outbox = store.get("outbox", []);
 let history_ = store.get("history", []);
 let rejected = store.get("rejected", []);      // abgelehnte Bestellungen: bleiben sichtbar, bis jemand entscheidet
@@ -184,5 +192,8 @@ function stockRefused(p, add = 1) {
   return !!why;
 }
 const cartCount = () => cartLines().reduce((s, l) => s + l.q, 0);
-const cartTotal = () => cartLines().reduce((s, l) => s + l.q * l.p.price_cents, 0);
-const saveCart = () => (S.tour ? true : store.set(cartKey("cart"), S.cart));    // Einführung: nichts speichern
+const cartTotal = () => { const ls = cartLines(); return ls.reduce((s, l) => s + l.q * l.p.price_cents, 0) + depotTotal(ls); };   // mit Depot (F2)
+function saveCart() {                             // Einführung: nichts speichern
+  if (!Object.keys(S.cart).length && S.depotBack) { S.depotBack = null; saveDepot(); }   // leerer Warenkorb: nichts mehr zu verrechnen
+  return S.tour ? true : store.set(cartKey("cart"), S.cart);
+}

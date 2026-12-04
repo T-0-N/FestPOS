@@ -19,6 +19,8 @@ ExecStart=/opt/festpos/venv/bin/python -m app.serve
 AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
 Restart=always
 RestartSec=1
+# Arbeitsspeicher knapp: App und Druck nach der Datenbank zuletzt beenden (Statusanzeige, Gästedienst zuerst)
+OOMScoreAdjust=-800
 # Härtung: keine neuen Rechte (Uhrzeit stellt der root-Dienst festpos-settime.path, kein sudo – REV-050),
 # kein Zugriff auf /home und /root, /usr /boot /etc nur lesen, eigenes /tmp
 NoNewPrivileges=yes

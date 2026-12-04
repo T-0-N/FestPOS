@@ -498,3 +498,48 @@ def test_split_each_person_with_payment_and_undo_any(server, browser):  # noqa: 
         ctx.close()
     finally:
         c.put("/api/admin/settings", auth=AUTH, json={"payment_mode": "off"})
+
+
+def test_delayed_part_sync_keeps_order_and_payments(server, browser):  # noqa: F811
+    """Teilzahlung wartet auf den Server (Ausfall), danach kommen über 40 neue Bestellungen in den Verlauf:
+    die wartende Bestellung bleibt im Verlauf, und beim Nachsenden bleibt ihre Teilzahlung beim Server gebucht
+    (keine leere Liste, die sie zurücknähme)."""
+    base, c = server
+    c.put("/api/admin/settings", auth=AUTH, json={"payment_mode": "optional"})
+    try:
+        ctx, page, errs = _pay_view(browser, base)                     # 33.00
+        oid = page.evaluate("S.pay.id")
+        page.route("**/api/orders/payments", lambda r: r.fulfill(status=503, body="{}"))
+        page.click('[data-act="mode"][data-m="split"]')
+        page.click('[data-act="split"][data-d="1"]')                    # 3 × 11.00
+        page.click('#payfoot [data-act="split-go"]')
+        page.click('#personkind [data-v="card"]')
+        page.click('#payfoot [data-act="split-paid"]')
+        _until(page, f"partq.includes('{oid}') && !partFlushing")      # Server nicht erreicht: wartet
+        undone = len(c.get("/api/admin/audit?q=order_part_undo", auth=AUTH).json()["entries"])
+        page.evaluate("""() => {
+          const now = Date.now(), neu = [];
+          for (let i = 0; i < 45; i++) neu.push({ id: 'neu-' + i, table: '1', items: [], total: 0, ts: now + i, status: 'sent' });
+          history_ = trimHist([...neu, ...history_]);
+        }""")
+        assert page.evaluate(f"history_.findIndex((h) => h.id === '{oid}')") >= 40   # alt, aber noch da
+        page.unroute("**/api/orders/payments")
+        page.evaluate("flushParts()")
+        _until(page, "!partq.length")
+        assert page.evaluate(f"history_.find((h) => h.id === '{oid}').paid.length") == 1
+        assert len(c.get("/api/admin/audit?q=order_part_undo", auth=AUTH).json()["entries"]) == undone
+        # fehlt der Eintrag trotzdem einmal im Verlauf: nichts senden statt einer leeren Liste
+        page.route("**/api/orders/payments", lambda r: r.fulfill(status=503, body="{}"))
+        page.evaluate(f"queueParts('{oid}')")
+        _until(page, f"partq.includes('{oid}') && !partFlushing")
+        page.evaluate(f"history_ = history_.filter((h) => h.id !== '{oid}')")
+        page.unroute("**/api/orders/payments")
+        page.evaluate("flushParts()")
+        _until(page, "!partq.length")
+        assert len(c.get("/api/admin/audit?q=order_part_undo", auth=AUTH).json()["entries"]) == undone
+        pays = c.get("/api/admin/closings/open", auth=AUTH).json()["summary"]["by_payment"]
+        assert pays.get("card", 0) >= 1100, pays
+        assert not [e for e in errs if "503" not in e], errs
+        ctx.close()
+    finally:
+        c.put("/api/admin/settings", auth=AUTH, json={"payment_mode": "off"})

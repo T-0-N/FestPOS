@@ -214,6 +214,11 @@ async def update_product(pid: int, p: ProductIn, request: Request):
                   None if p.delivery is None else int(p.delivery), pid))
     if not r.rows_affected:
         raise HTTPException(404)
+    if old and old["name"] != p.name:                  # Menüs wählen ihre Auswahl nach Namen: mit umbenennen
+        from . import menus
+        stmts = await db(menus.rename_stmts, rt.store, pid, old["name"], p.name)
+        if stmts:
+            await db(rt.store.batch, stmts, True)
     if old and (old["name"] != p.name or old["price_cents"] != p.price_cents or bool(old["active"]) != p.active):
         await db(lb.audit, rt.store, ledger.actor_of(request), "product_update", id=pid,
                  old={"name": old["name"], "price": old["price_cents"], "active": bool(old["active"])},
@@ -224,6 +229,10 @@ async def update_product(pid: int, p: ProductIn, request: Request):
 @admin_router.delete("/products/{pid}")
 async def delete_product(pid: int, request: Request):
     """Hart löschen ist ok: Bestellungen haben einen Snapshot. Meist reicht aber aktiv=0."""
+    from . import menus
+    used = await db(menus.in_use, rt.store, pid)
+    if used:                                           # Bestandteil eines Menüs: zuerst dort entfernen
+        raise HTTPException(409, t("err.menu.in_use", list=", ".join(used)))
     old = await db(rt.store.query_one, "SELECT name, price_cents FROM products WHERE id=?", (pid,))
     await db(rt.store.execute, "DELETE FROM products WHERE id=?", (pid,))
     if old:

@@ -427,6 +427,9 @@ function render(s) {
   if (s.security) problems.push(s.security);
   // Ausverkauft und Restmenge an der Warnschwelle (Verwaltung › Preisliste › Bestand)
   for (const p of s.stock || []) waits.push(p.soldout ? t("status.stock.out", { name: p.name }) : t("status.stock.low", { name: p.name, count: p.stock }));
+  // F6: Mitteilung an alle – bleibt sichtbar, auch wenn es Probleme gibt
+  const msgs = (s.messages || []).map((m) => t("status.msg.line", { text: m.text }));
+  waits.push(...msgs);
   for (const w of s.warnings || []) if (STATUS_WARN[w]) (STATUS_WARN_BAD.has(w) ? problems : waits).push(t(STATUS_WARN[w]));
   if (s.einzelbetrieb) problems.push(t("status.cluster.einzelbetrieb"));
 
@@ -434,7 +437,7 @@ function render(s) {
   $("pill").className = "pill" + (problems.length ? " bad" : waits.length ? " wait" : "");
   $("state").textContent = problems.length ? t("status.head.problems", { count: problems.length })
     : waits.length ? t("status.head.check") : t("status.head.all_ok");
-  $("detail").textContent = (problems.length ? problems : waits).join(", ") ||
+  $("detail").textContent = (problems.length ? [...problems, ...msgs] : waits).join(", ") ||
     (s.totals?.last_at ? t("status.head.last_order", { time: hhmm(s.totals.last_at) }) : t("status.head.ready_first"));
 
   const tot = s.totals || {};

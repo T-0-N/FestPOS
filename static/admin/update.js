@@ -283,7 +283,7 @@ async function osDraw(known = null) {
       <th>${th("admin.os.result")}</th><th>${th("admin.os.kernel")}</th></tr></thead><tbody>${nodes.map(row).join("")}</tbody></table></div>`
       : `<p class="hint">${th("admin.os.unknown")}</p>`}
     ${nodes.some((n) => n.info.osup.reboot) ? `<p class="warnbox">${th("admin.os.reboot_hint")}</p>` : ""}
-    <div class="form"><button type="button" class="btn" id="os-online">${th("admin.os.online")}</button></div>
+    <div class="form"><button type="button" class="btn" id="os-online">${th("admin.os.online_pi", { pi: piName((sys?.nodes || []).find((n) => n.here)?.id || "") })}</button></div>
     <p class="hint">${th("admin.os.online_hint")}</p>`;
   $("#os-online").addEventListener("click", async (e) => {
     e.target.disabled = true;

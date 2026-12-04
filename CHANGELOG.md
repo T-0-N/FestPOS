@@ -8,6 +8,87 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+### Neu
+- **Persönliche Anmeldung am Handheld** (Verwaltung › Kasse & App › Bestell-App, statt PIN fürs Gerät): jede Person
+  meldet sich mit Namen bzw. Kürzel und eigener PIN an; der Server prüft die PIN, ohne Verbindung kommt nur wieder
+  hinein, wer schon an diesem Gerät angemeldet war. Personal direkt am Handheld erfassen: «Neu hier?» mit Freigabe
+  durch die Festleitung (am selben Gerät, an ihrem Handheld oder in der Verwaltung), die Festleitung erfasst auch
+  selbst. Rechte, offene Tische und Warenkorb gehören der Person; beim Abmelden offene Tische behalten oder
+  übergeben. Auf dem Bon steht der Vorname (bei gleichen Vornamen mit Kürzel). Neue Seite Verwaltung › **Personal**
+  (freigeben, PIN zurücksetzen, sperren, löschen, alles löschen); im Tagesabschluss **Abrechnung pro Person**.
+- **Arbeitsspeicher pro Pi:** Geräte & Netz › Pi zeigt bei «RAM frei» auch den tiefsten Wert seit dem Start («am
+  wenigsten frei: … (Sa 21:14)») – so lässt sich am vollsten Festtag prüfen, ob der Pi reicht.
+- **Warnung bei Bildschirm am Pi mit weniger als 4 GB:** Ist ein Bildschirm gewählt oder angeschlossen, warnen
+  Übersicht, Pi-Seite und «Bildschirm am Pi» – die Statusanzeige (Chromium) braucht viel Arbeitsspeicher.
+
+- **Auffälligkeiten im Tagesabschluss:** Vorschau, gespeicherter Abschluss und PDF nennen Stornos lange nach der
+  Bestellung, viele Stornos an einem Gerät, «Nachgebucht ohne Bon», nachträglich geänderte Zahlarten, Stornos in der
+  Verwaltung und Übungsbestellungen während des Betriebs – mit Betrag und Bestellnummern, als Hinweis.
+- **Kontrollcode auf Papier:** Jeder Tagesabschluss hat einen kurzen Kontrollcode (aus der Prüfsumme der Kette), im
+  PDF und auf einem neuen **Abschluss-Bon** (nach dem Abschluss automatisch, wenn angekreuzt). «Mit Papier prüfen»
+  zeigt, ob dieser und alle früheren Abschlüsse unverändert sind – auch gegenüber jemandem mit dem Schlüssel der Kette.
+- **Image und Release prüfbar:** `SHA256SUMS` wird mit dem Update-Schlüssel signiert (`SHA256SUMS.sig`, eigener
+  Namensraum); `tools/image_pruefen.py` prüft Signatur und Prüfsumme eines heruntergeladenen Images, ZIPs oder APKs.
+- **Passkeys für die Verwaltung:** statt des Codes aus der Authenticator-App bei der Anmeldung und beim Bestätigen
+  (Benutzermenü › Zweiter Faktor › Passkeys). Gehen unter `https://festpos.local:8443`; den Namen gibt der Pi mit der
+  Adresse für Handhelds und PC im Festnetz per mDNS bekannt (neuer Dienst `festpos-name`, Firewall: mDNS aus dem
+  Festnetz). Einen Passkey hinzufügen verlangt Passwort und Code, Löschen eine Bestätigung; jede Passkey-Anmeldung
+  gilt nur einmal, über alle Pi und auch bei Passkeys ohne Zähler.
+
+- **Nachschub-Hinweis:** Übersicht der Verwaltung listet knappe und ausverkaufte Produkte; Handhelds der Festleitung
+  melden einmal mit Vibration, wenn ein Produkt die Warnschwelle erreicht.
+
+- **Mitteilungen an die Handhelds:** Die Festleitung schickt in der Übersicht eine kurze Meldung an alle oder an ein
+  Handheld; die Handhelds zeigen sie als Fenster mit «OK» (vibriert), an alle auch auf der Statusanzeige. Die
+  Verwaltung sieht, wer gelesen hat, und kann zurückziehen.
+
+- **Buchhaltungs-Export:** Tagesabschluss › Buchhaltung lädt das Buchungsjournal der Abschlüsse für Banana oder als
+  CSV (z.B. ClubDesk, Excel) – Umsatz nach MWST-Satz, Zahlungen nach Zahlart, Trinkgeld, Kassendifferenz; Konten
+  einstellbar.
+
+- **Auswertung der Saison** (neue Seite, ab Festleitung): Festtage, Umsatz mit Vorjahr, Bestellungen pro Stunde,
+  Renner und Ladenhüter, pro Produkt Menge pro Festtag und ein Einkaufsvorschlag fürs nächste Jahr (auch als CSV).
+  Neue Abschlüsse speichern dafür die Bestellungen pro Stunde.
+
+- **Küchen- und Bar-Monitor** (`kds.html`): offene Bestellungen pro Station mit Alter und «Fertig», dazu eine
+  Abholanzeige mit den fertigen Nummern – zusätzlich zu den Bons. Link «Monitor» pro Drucker in der Verwaltung.
+
+- **Zeitpreise / Happy Hour:** Produkte › Zeitpreise – fester Preis oder Rabatt für ein Produkt oder eine Kategorie an
+  Tagen und Uhrzeiten; Handhelds zeigen die Aktion auf der Kachel, der Pi bucht den Zeitpreis (auch QR-Bestellung).
+
+- **Eigenverbrauch der Helfer** (freiwillig, Kasse › Zusatzfunktionen): an der Kasse unter «Mehr …», ohne oder mit
+  Helferliste und Kontingent pro Kategorie und Festtag, mit oder ohne MWST; im Abschluss eigene Zeile, nicht im Bargeld.
+
+- **Gutscheine** (freiwillig): Wert- und Produktgutscheine mit QR anlegen und drucken (Helfer, Gutscheine & Depot), an der
+  Kasse unter «Mehr …» scannen oder eintippen; zählt als Teilzahlung, Rest bleibt gültig, Storno gibt den Wert zurück.
+
+- **Depot** (freiwillig): Depot-Arten mit Betrag pro Produkt; an der Kasse automatisch als eigene Zeile ohne MWST und
+  ohne Bon, «↩ Depot zurück» auszahlen oder mit der Bestellung verrechnen; im Abschluss ausgegeben, zurück und Saldo
+  (kein Umsatz, im erwarteten Bargeld), Export auf das Konto «Depot».
+
+- **Menüs aus Bestandteilen** (freiwillig, Produkte › Menüs): feste Bestandteile und Auswahl («Getränk»); jeder
+  Bestandteil auf den Bon seiner Station, Umsatz und MWST auf dem Menü, Restmenge bei den Bestandteilen.
+
+### Geändert
+- **Swap nur im Arbeitsspeicher (zram):** Raspberry Pi OS schreibt sonst ab und zu Seiten nach `/var/swap` auf die
+  SD-Karte («zram+file»). Jetzt nur noch zram, die Datei wird gelöscht; gilt ab dem nächsten Neustart.
+- **Speicher knapp:** Der Kernel beendet zuerst Statusanzeige und Gästedienst, die Datenbank und die Kasse zuletzt.
+- Doku: Ein Pi 5 mit 2 GB genügt ohne Bildschirm am Pi.
+- **Anmeldung der Verwaltung:** Der Cursor steht gleich im Feld «Benutzer». Beim Passwort steht nicht mehr «(aus
+  festpos.conf)», der Notfall-Hinweis nennt das Notfall-Passwort aus der Ersteinrichtung.
+- **Code aus der Authenticator-App für Passwort-Manager:** Die Code-Felder (Anmeldung, Bestätigen) heissen `totp`, der
+  Benutzer steht im selben Formular – Bitwarden und andere erkennen das Feld und füllen den Code ein. Das Feld für den
+  Wiederherstellungs-Code wird nicht mehr automatisch gefüllt.
+- **Betriebssystem «Mit Internet holen»** nennt im Knopf den Pi, für den es gilt (nur der Pi dieser Verwaltung).
+- **Bausteine aktualisiert:** Webserver, PDF-Erzeugung, Verschlüsselung und die Bauumgebung der App FestPOS Tap
+  sind auf dem neuesten Stand. An der Bedienung ändert sich nichts.
+
+### Behoben
+- Verwaltung: Das Menü zeigt «Helfer, Gutscheine & Depot» und den Reiter «Menüs» gleich nach dem Einschalten
+  (bisher erst nach dem Neuladen).
+- **«Zugangsdaten fehlen: GitHub-Token»** nach dem Einspielen einer Sicherung auch bei einem öffentlichen Repo. Das
+  Projekt-Repo braucht keinen Token, ebenso ein Repo, das schon einmal ohne Token geantwortet hat.
+
 ## [1.1.3]
 
 ### Behoben

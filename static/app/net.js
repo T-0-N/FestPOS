@@ -9,6 +9,7 @@ async function api(path, opts = {}) {
     // Gerätename, wartende Bestellungen, Version und Testmodus: für die Statusanzeige (Handy online?)
     const hb = { "X-Festpos-Device": encodeURIComponent(S.device || "").slice(0, 120), "X-Festpos-Outbox": String(outbox.length),
       "X-Festpos-Version": APP_VERSION, "X-Festpos-Lang": I18n.lang, "X-Festpos-Test": S.test ? "1" : "0" };
+    if (staffOn() && S.staff?.token) hb["X-Festpos-Staff"] = S.staff.token;      // persönliche Anmeldung (staff.js)
     if (BAT.level != null) Object.assign(hb, { "X-Festpos-Battery": String(BAT.level), "X-Festpos-Charging": BAT.charging ? "1" : "0" });
     return await fetch(path, { ...opts, signal: ctrl.signal, headers: { "Content-Type": "application/json", ...hb, ...(opts.headers || {}) } });
   } finally { clearTimeout(timer); }
@@ -110,7 +111,7 @@ function bindNetEvents() {
 // Einstellungen. Den Stand der Drucker meldet der Server (/api/phone/status, alle 10 Sekunden).
 // Mobilfunk-Router oder (dauerhaft über WLAN/USB des Pi) das Internet ohne Verbindung, obwohl gebraucht
 const upName = () => (PST.uplink?.kind === "internet" ? t("app.status.internet") : PST.uplink?.name || t("app.status.uplink"));
-const PST = { printers: null, receipt: null, at: 0, lowSeen: new Set(), uplink: null };
+const PST = { printers: null, receipt: null, at: 0, lowSeen: new Set(), uplink: null, prices: null };
 // Papier fast leer: nur für Handys mit Rolle Festleitung (gelb wie in der Statusanzeige), die Bedienung sieht erst «leer»
 const paperLow = () => (S.boot?.can_soldout ? (PST.printers || []).filter((p) => p.state === "ok" && p.paper_low) : []);
 function prnSummary() {
@@ -166,6 +167,10 @@ async function pollStatus() {
     if (j.stock) applyStock(j.stock);
     festposNotice(j.notice || null);                  // Herunterfahren / Neustart angekündigt (T27)
     noteDoubles(j.payrexx_double || []);              // zweite Kartenbelastung, auch nach «Bezahlt ✓» (T44)
+    noteMessages(j.messages || []);                   // F6: Mitteilung der Festleitung
+    // F7: Zeitpreis beginnt oder endet -> Preisliste gleich neu laden (sonst spätestens nach 20 Sekunden)
+    if (typeof j.prices === "string" && PST.prices != null && j.prices !== PST.prices && !outbox.length) loadBoot();
+    if (typeof j.prices === "string") PST.prices = j.prices;
     // Statusanzeige oder Verwaltung hat den Testmodus dieses Handys beendet (T7)
     if (j.test_exit && S.test) { closeOverlays(); setTest(false, "remote"); toast(t("app.test.ended_remote"), true); }
     // Einstellung «Übungsbestellungen drucken» geändert (T19): Text im gelben Balken nachführen
@@ -180,6 +185,40 @@ async function pollStatus() {
     if (!outbox.length) setNet("ok");
   } catch { setNet("off"); }
   refreshStatus();
+}
+// F6: Mitteilung der Festleitung – Fenster mit «OK» (vibriert), «OK» meldet dem Server «gelesen». Jede genau einmal;
+// läuft gerade etwas anderes (Kasse, Fenster offen), wartet sie bis zum nächsten Abfragen.
+function noteMessages(list) {
+  msgAckFlush();                                   // Lesebestätigungen, die offline nicht ankamen, nachholen
+  const seen = new Set(store.get("msgSeen", []));
+  const m = list.find((x) => !seen.has(x.id));
+  if (!m || $(".sheet-bg") || S.view === "pay") return;
+  buzz([200, 100, 200]);
+  openSheet(`<h2>${th("app.msg.title")}</h2><p class="msgtext">${esc(m.text)}</p>
+    <p class="muted small">${th("app.msg.from", { by: m.by || "–", time: String(m.at || "").slice(11, 16) })}</p>
+    <div class="actions"><button class="go" data-act="msg-ok" data-id="${m.id}">${th("app.msg.ok")}</button></div>`, { outside: "ignore" });
+}
+async function msgOk(id) {
+  const seen = new Set(store.get("msgSeen", []));
+  seen.add(id);
+  store.set("msgSeen", [...seen].slice(-100));
+  closeSheet();
+  store.set("msgAck", [...new Set([...store.get("msgAck", []), id])].slice(-50));   // bis der Server es bestätigt
+  msgAckFlush();
+}
+let msgAcking = false;
+async function msgAckFlush() {
+  const pending = store.get("msgAck", []);
+  if (msgAcking || !pending.length) return;
+  msgAcking = true;
+  try {
+    for (const id of pending) {
+      let r = null;
+      try { r = await api(`/api/phone/messages/${id}/seen`, { method: "POST", body: "{}" }); } catch { r = null; }
+      if (!r) break;                               // offline: beim nächsten Abfragen nochmals
+      if (r.ok || r.status === 404) store.set("msgAck", store.get("msgAck", []).filter((x) => x !== id));   // 404: Mitteilung weg
+    }
+  } finally { msgAcking = false; }
 }
 // T44: Doppelbelastung einer Kartenzahlung, die dieses Handy gestartet hat – jede genau einmal melden
 function noteDoubles(list) {
@@ -204,10 +243,22 @@ function applyStock(st) {
     Object.assign(p, next);
     changed = true;
   }
+  noteStockLow();
   if (!changed) return;
   store.set("boot", S.boot);
   syncStockTiles();
   if ($("#soldoutsheet")) $("#soldoutsheet").innerHTML = soldoutBody();
+}
+// F4 Nachschub: Handhelds der Festleitung melden einmal (mit Vibration), wenn ein Produkt die Warnschwelle erreicht –
+// wie «Papier fast leer». Wieder über der Schwelle (nachgefüllt): beim nächsten Mal wieder melden.
+const STOCK_SEEN = new Set();
+function noteStockLow() {
+  if (!S.boot?.can_soldout) return;
+  for (const p of S.boot.products || []) {
+    const low = stockLow(p) && !soldOut(p);
+    if (low && !STOCK_SEEN.has(p.id)) { toast(t("app.stock.refill", { name: p.name, count: p.stock })); buzz([40, 60, 40]); }
+    if (low) STOCK_SEEN.add(p.id); else STOCK_SEEN.delete(p.id);
+  }
 }
 const stockSig = (p) => (soldOut(p) ? "out" : stockLow(p) ? `low${p.stock}` : "");
 function syncStockTiles() {

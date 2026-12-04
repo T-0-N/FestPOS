@@ -1,0 +1,34 @@
+#!/bin/bash
+# FestPOS – Name «festpos.local» im Festnetz bekanntgeben (mDNS über avahi-daemon), nur auf dem Pi, der die Adresse für
+# Handhelds und PC (VIP) gerade trägt. Damit ist die Verwaltung auch unter https://festpos.local:8443 erreichbar (steht im
+# Serverzertifikat) – nötig für Passkeys, die Browser unter einer IP-Adresse nicht erlauben (app/passkey.py).
+#
+# Läuft dauernd (festpos-name.service) und prüft alle 5 Sekunden: VIP hier -> «VIP festpos.local» in /etc/avahi/hosts,
+# sonst leer; bei einer Änderung liest avahi-daemon die Datei neu. Im Einzelbetrieb trägt Pi A die VIP immer.
+#   FESTPOS_ENV (Test): andere env-Datei, FESTPOS_AVAHI_HOSTS: andere Hosts-Datei, FESTPOS_NAME_EINMAL=1: nur einmal
+set -u
+ENV=${FESTPOS_ENV:-/etc/festpos/env}
+HOSTS=${FESTPOS_AVAHI_HOSTS:-/etc/avahi/hosts}
+NAME=festpos.local
+
+vip_of() { sed -n 's/^FESTPOS_VIP="\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' "$ENV" 2>/dev/null | head -1; }
+here() { ip -4 -o addr show 2>/dev/null | grep -q " inet $1/"; }
+
+zeile="-"                                              # beim Start immer schreiben
+while :; do
+  vip=$(vip_of)
+  want=""
+  if [ -n "$vip" ] && here "$vip"; then want="$vip $NAME"; fi
+  if [ "$want" != "$zeile" ] || [ ! -f "$HOSTS" ]; then
+    install -d "$(dirname "$HOSTS")"
+    # nur als erledigt merken, wenn Schreiben und Ersetzen geklappt haben (sonst beim nächsten Durchgang nochmals)
+    if printf '# generiert von festpos-name – nicht von Hand ändern\n%s\n' "$want" > "$HOSTS.neu" && mv "$HOSTS.neu" "$HOSTS"; then
+      zeile=$want
+      if [ -z "${FESTPOS_NAME_EINMAL:-}" ]; then
+        systemctl reload avahi-daemon 2>/dev/null || systemctl restart avahi-daemon 2>/dev/null || true
+      fi
+    fi
+  fi
+  [ -n "${FESTPOS_NAME_EINMAL:-}" ] && exit 0
+  sleep 5
+done

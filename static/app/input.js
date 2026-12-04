@@ -70,6 +70,12 @@ document.addEventListener("click", (e) => {
     case "cart-add": changeQty(id, +1, b.dataset.key); openCart(); break;
     case "cart-sub": changeQty(id, -1, b.dataset.key); openCart(); break;
     case "cart-edit": openOpts(S.cart[b.dataset.key]?.pid, b.dataset.key); break;
+    case "depot-open": openDepot(); break;                 // F2: Depot (static/app/depot.js)
+    case "depot-add": depotStep(+b.dataset.id, 1); break;
+    case "depot-sub": depotStep(+b.dataset.id, -1); break;
+    case "depot-pay": depotPay(); break;
+    case "depot-offset": depotOffset(); break;
+    case "depot-unback": depotUnback(+b.dataset.id); break;
     case "cart-clear": S.cart = {}; S.check = null; saveCart(); closeSheet(); render(); break;
     case "check-fix": checkFix(); break;
     case "close-sheet": closeSheet(); break;
@@ -130,7 +136,7 @@ document.addEventListener("click", (e) => {
     case "part-undo": {                              // jede Person, nicht nur die letzte
       closeSheet();
       const i = b.dataset.n != null ? +b.dataset.n : S.part.paid.length - 1, p = S.part.paid[i];
-      if (!p || p.receipt || p.payrexx || (S.pay?.tab && S.tabSettling)) break;
+      if (!p || p.receipt || p.payrexx || p.payment === "voucher" || (S.pay?.tab && S.tabSettling)) break;   // Gutschein bleibt
       if (S.pay?.tab) tabDropPaid(p); else S.part.paid.splice(i, 1);   // offener Tisch: Rücknahme merken (undo, tabs.js)
       const tk = p.tk || (p.person ? `s${p.person}` : `p${i + 1}`);
       if (!tipOf(tk)?.x) setTip(tk, 0);                       // Trinkgeld dieser Person geht mit (ausser mit Payrexx)
@@ -155,6 +161,14 @@ document.addEventListener("click", (e) => {
     case "done": closeSheet(); S.input = ""; S.table = null; history.replaceState({ view: "table" }, ""); S.view = "table"; render(); break;
     case "open-pay": openHistEntry(b.dataset.id); break;
     case "pay-kind": setPayment(b.dataset.v); break;
+    case "pay-more": openPayMore(); break;                         // F1: Eigenverbrauch, Gutschein
+    case "selfuse-open": closeSheet(); openSelfuse(); break;
+    case "selfuse-pick": selfusePick(+b.dataset.id); break;
+    case "selfuse-go": selfuseGo(); break;
+    case "voucher-open": closeSheet(); openVoucher(); break;
+    case "voucher-scan": voucherScan(); break;
+    case "voucher-check": voucherCheck(); break;
+    case "voucher-go": voucherGo(); break;
     case "payrexx-all": tapWhole(); break;                         // T13: Karte/TWINT mit NFC (Payrexx)
     case "payrexx-part": tapPerson(); break;
     case "payrexx-split": tapSplit(+b.dataset.v); break;
@@ -172,6 +186,7 @@ document.addEventListener("click", (e) => {
     case "theme": store.set("theme", b.dataset.v); applyTheme(); openSettingsMore(); break;
     case "wake": store.set("wake", b.dataset.v === "1"); applyWake(); openSettingsMore(); break;
     case "soldout-open": openSoldout(); break;
+    case "msg-ok": msgOk(+b.dataset.id); break;                    // F6: Mitteilung gelesen
     case "soldout-toggle": toggleSoldout(id); break;
     case "stock-edit": openStockEdit(id); break;
     case "stock-q": if (S.stockEdit) { S.stockEdit.v = Math.max(0, (+S.stockEdit.v || 0) + +b.dataset.d); buzz(8); refreshSoldout(); } break;
@@ -201,6 +216,8 @@ document.addEventListener("click", (e) => {
     case "app-reload": closeSheet(); location.reload(); break;    // Warenkorb, Ausgang, Verlauf bleiben im Gerät
     case "fully-bright": case "fully-screen-off": case "fully-cache": case "fully-restart": case "fully-reboot":
     case "fully-kiosk-off": case "fully-kiosk-on": case "fully-android": fullyAction(act, b.dataset.d); break;
+    // Persönliche Anmeldung (staff.js): Anmelde-Bildschirm «sl-…», Abmelden und Personal «st-…»
+    default: if (act.startsWith("sl-") || act.startsWith("st-")) staffAct(act, b);
   }
 });
 

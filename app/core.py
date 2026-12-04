@@ -657,7 +657,8 @@ class RequestGate:
             i18n.current.reset(token)
 
     async def _handle(self, scope, receive, send, path: str, request: Request) -> None:
-        if path.startswith("/api/admin/") and path not in ("/api/admin/login", "/api/admin/login/totp"):
+        if path.startswith("/api/admin/") and path not in ("/api/admin/login", "/api/admin/login/totp",
+                                                           "/api/admin/login/passkey", "/api/admin/login/passkey/options"):
             try:
                 await asyncio.to_thread(admin, request)      # Datenbank/scrypt: nicht im Event-Loop (blockiert sonst alles)
             except HTTPException as e:

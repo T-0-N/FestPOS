@@ -618,6 +618,7 @@ table inet festpos {
         ip saddr { $SSH_SET } tcp dport 22 ct state new limit rate 6/minute burst 6 packets accept   # SSH (SSH_FROM), Bremse (T23)
 $CLUSTER_RULES
         ip saddr $SRC_SET udp dport 123 accept # NTP
+        ip saddr $SRC_SET udp dport 5353 accept # mDNS: festpos.local (festpos-name, Passkeys der Verwaltung)
         udp sport 67 udp dport 68 accept                      # DHCP-Antworten («Update aus dem Internet»: WLAN/USB)
 $DHCP_RULE
     }

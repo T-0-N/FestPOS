@@ -18,6 +18,8 @@ ExecStart=/usr/local/sbin/festpos-rqlited
 Restart=always
 RestartSec=2
 LimitNOFILE=65536
+# Wird der Arbeitsspeicher knapp, beendet der Kernel zuerst anderes (Statusanzeige, Gästedienst) – die Datenbank zuletzt
+OOMScoreAdjust=-900
 
 [Install]
 WantedBy=multi-user.target

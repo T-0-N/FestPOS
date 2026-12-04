@@ -105,7 +105,7 @@ def _confirm(page, pw: str = "geheim", code: str | None = None) -> None:
     page.wait_for_selector(".confirm-dlg[open]")
     page.fill(".confirm-dlg [name=password]", pw)
     if code is not None:
-        page.fill(".confirm-dlg [name=code]", code)
+        page.fill(".confirm-dlg [name=totp]", code)
     page.click(".confirm-dlg .btn.pri")
 
 

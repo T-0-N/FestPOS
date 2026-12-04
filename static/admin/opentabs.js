@@ -15,7 +15,7 @@ RENDER.opentabs = async () => {
   const [d, st] = await Promise.all([guard(() => api("GET", "/tabs")), api("GET", "/settings").catch(() => null)]);
   if (!d || page !== "opentabs") return;
   TB = { list: d.tabs, idle: d.idle, mode: d.mode, word: wordOf(st),
-    phones: phonesOf(st) };
+    phones: phonesOf(st), staff: d.staff || [], staffOn: !!d.staff_on };
   const sum = d.tabs.reduce((s, x) => s + x.open, 0);
   const late = (x) => d.idle > 0 && x.last_at && Date.now() - Date.parse(x.last_at) > d.idle * 60000;
   $("#main").innerHTML = `<h2>${th("admin.nav.opentabs")}</h2>
@@ -57,9 +57,14 @@ document.addEventListener("click", (e) => {
   if (!tab) return;
   const head = `<h3>${esc(cap(TB.word.one))} ${esc(tab.table)} · ${chf(tab.open)}</h3>`;
   if (b.dataset.tabTransfer) {
-    dialog(`${head}<p class="hint">${th("admin.tabs.transfer_hint")}</p><div class="form"><label>${th("admin.tabs.phone")}
-      <select name="dev">${TB.phones.map((p) => `<option value="${esc(p.cert)}">${esc(p.name)}</option>`).join("")}</select></label></div>`,
-    (f) => guard(() => api("POST", `/tabs/${tab.id}/transfer`, { device_id: f.dev.value }), t("admin.tabs.transferred")));
+    // persönliche Anmeldung (app/staff.py): Tische gehören Personen – an eine Person übergeben, sonst an ein Handy
+    const people = TB.staffOn;                                // mit persönlicher Anmeldung nur an Personen
+    dialog(`${head}<p class="hint">${th(people ? "admin.tabs.transfer_hint_staff" : "admin.tabs.transfer_hint")}</p><div class="form">
+      <label>${th(people ? "admin.tabs.person" : "admin.tabs.phone")}<select name="dev">${people
+        ? TB.staff.map((p) => `<option value="${p.id}">${esc(p.label)} · ${esc(p.short)}</option>`).join("")
+        : TB.phones.map((p) => `<option value="${esc(p.cert)}">${esc(p.name)}</option>`).join("")}</select></label></div>`,
+    (f) => guard(() => api("POST", `/tabs/${tab.id}/transfer`, people ? { staff_id: +f.dev.value } : { device_id: f.dev.value }),
+      t("admin.tabs.transferred")));
   } else if (b.dataset.tabSettle) {
     dialog(`${head}<p class="hint">${th("admin.tabs.settle_hint", { amount: chf(tab.open) })}</p><div class="form"><label>${th("admin.tabs.payment")}
       <select name="pay">${PAY_OPTS.filter(([k]) => k !== "payrexx").map(([k]) => `<option value="${k}">${esc(payName(k))}</option>`).join("")}</select></label></div>`,

@@ -37,7 +37,7 @@ def test_every_page_and_tab_opens_without_errors(server, browser):  # noqa: F811
     page.press("#pw", "Enter")
     page.wait_for_selector(".side")
     pages = [b.get_attribute("data-page") for b in page.locator(".side button[data-page]").all()]
-    assert len(pages) == 11, pages                       # Admin sieht alle Seiten (T34: Kasse & App, Geräte & Netz)
+    assert len(pages) == 12, pages                       # Admin sieht alle Seiten (T34: Kasse & App, Geräte & Netz; F3 Auswertung)
     seen = []
     for pg in pages:
         page.click(f'.side button[data-page="{pg}"]')
@@ -50,7 +50,7 @@ def test_every_page_and_tab_opens_without_errors(server, browser):  # noqa: F811
             page.wait_for_selector(f'#main .tabs [data-tab="{tab}"][aria-selected="true"]')
             page.wait_for_timeout(150)
         seen.append((pg, tabs))
-    assert sum(len(tabs) for _, tabs in seen) == 15, seen    # T34: Produkte 4, Kasse & App 4, Geräte & Netz 5, Wartung 2
+    assert sum(len(tabs) for _, tabs in seen) == 16, seen    # T34: Produkte 5 (F7 Zeitpreise), Kasse & App 4, Geräte & Netz 5, Wartung 2
     # neu laden mit angemeldeter Sitzung (Start ohne Login-Formular) – ebenfalls ohne Fehler
     page.goto(base + "/admin.html#overview")
     page.wait_for_selector("#main h2")

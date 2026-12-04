@@ -25,7 +25,7 @@ function openPartPerson(n) {
   const no = p.person || n + 1, can = S.boot?.receipt && !S.tour && S.pay?.status === "sent";
   const rc = p.person ? (can ? `<button class="alt" data-act="receipt-split" data-n="${p.person}">${th(p.receipt ? "app.receipt.again" : "app.receipt.print")}</button>` : "")
     : partReceiptBtn(p, n) ? `<button class="alt" data-act="receipt-part" data-n="${n}">${th(p.receipt ? "app.receipt.again" : "app.receipt.print")}</button>` : "";
-  const why = p.receipt ? t("app.split.undo_receipt") : p.payrexx ? t("app.split.undo_payrexx") : "";
+  const why = p.payment === "voucher" ? t("app.voucher.no_undo", { code: p.voucher || "" }) : p.receipt ? t("app.split.undo_receipt") : p.payrexx ? t("app.split.undo_payrexx") : "";
   const undo = !why && !(S.pay?.tab && S.tabSettling) ? `<button class="alt danger" data-act="part-undo" data-n="${n}">${th("app.split.undo_person", { n: no })}</button>` : "";
   const what = [itemNames(p.items), kindOf(p) ? payLabel(kindOf(p)) : ""].filter(Boolean).join(" · ");
   openSheet(`<h2>${p.person || Object.keys(p.items || {}).length ? th("app.pay.person", { n: no }) : th("app.split.part_payment")} · ${chf(p.amount)}</h2>
@@ -106,22 +106,160 @@ function receiptPart(n) {
 const payModeCfg = () => (["optional", "required"].includes(S.boot?.payment_mode) ? S.boot.payment_mode : "off");
 const PAY_KINDS = [["cash", "ledger.pay.cash"], ["card", "ledger.pay.card"], ["twint", "ledger.pay.twint"]];
 const payLabel = (v) => (v === "other" ? t("ledger.pay.other") : v === "payrexx" ? t("ledger.pay.payrexx")
+  : v === "selfuse" ? t("ledger.pay.selfuse") : v === "voucher" ? t("ledger.pay.voucher")
   : t(PAY_KINDS.find(([x]) => x === v)?.[1] || "ledger.pay.none"));
+// F1: Eigenverbrauch und Gutscheine (Verwaltung › Kasse › Zusatzfunktionen) – hinter «Mehr …» in der Zahlart
+const extras = () => S.boot?.extras || {};
+const moreOn = () => !!(extras().selfuse || extras().vouchers);
 // Pflicht: «Nächste Bestellung» erst mit Zahlart (abgelehnte Bestellungen ausgenommen – da gibt es nichts zu kassieren)
 const payMissing = () => payModeCfg() === "required" && !!S.pay && !S.pay.payment && S.pay.status !== "rejected" && !S.tour
   && !(S.pay.tabMode && !S.pay.tab)                  // Tisch bleibt offen: bezahlt wird beim Abrechnen
   && !(partState().rest <= 0 && S.part.paid.length && S.part.paid.every((p) => p.payment));   // jede Person mit Zahlart
 function payRowHTML() {
   const h = S.pay, mode = payModeCfg();
-  if (!h || h.status === "rejected" || (mode === "off" && !tapOn())) return "";
+  if (!h || h.status === "rejected" || (mode === "off" && !tapOn() && !moreOn())) return "";
   // T13: Karte/TWINT mit NFC (Payrexx) – bezahlt: grün statt Knopf
   const qr = h.payment === "payrexx" ? `<span class="status ok qrdone">${th("app.payrexx.paid_row")}</span>`
     : tapBtn("payrexx-all", t("ledger.pay.payrexx"));
   return `<div class="payrow${mode === "required" && !h.payment ? " need" : ""}" id="payrow">
     <span>${th("app.payment.title")}${mode === "optional" ? ` <small>${th("app.payment.optional")}</small>` : ""}</span>
-    ${mode === "off" ? "" : `<div class="seg">${PAY_KINDS.map(([v, k]) => `<button data-act="pay-kind" data-v="${v}" aria-pressed="${h.payment === v}" ${h.payment === "payrexx" ? "disabled" : ""}>${th(k)}</button>`).join("")}</div>`}
+    ${mode === "off" && !moreOn() ? "" : `<div class="seg">${mode === "off" ? "" : PAY_KINDS.map(([v, k]) => `<button data-act="pay-kind" data-v="${v}" aria-pressed="${h.payment === v}" ${h.payment === "payrexx" ? "disabled" : ""}>${th(k)}</button>`).join("")}${moreOn()
+      ? `<button data-act="pay-more" aria-pressed="${h.payment === "selfuse" || h.payment === "voucher"}" ${h.payment === "payrexx" ? "disabled" : ""}>${
+        h.payment === "selfuse" || h.payment === "voucher" ? `${esc(payLabel(h.payment))} ✓` : th("app.extra.more")}</button>` : ""}</div>`}
     ${qr}
   </div>`;
+}
+function openPayMore() {
+  const h = S.pay;
+  if (!h || S.tour || h.payment === "payrexx") return;
+  if (h.status !== "sent") { toast(t("app.extra.wait_sent"), true); return; }
+  const x = extras();
+  openSheet(`<h2>${th("app.extra.title")}</h2><div class="actions">
+    ${x.vouchers ? `<button class="alt" data-act="voucher-open">${th("app.voucher.open")}<br><small class="muted">${th("app.voucher.open_sub")}</small></button>` : ""}
+    ${x.selfuse && !h.tab ? `<button class="alt" data-act="selfuse-open">${th("app.selfuse.open")}<br><small class="muted">${th("app.selfuse.open_sub")}</small></button>` : ""}
+    <button class="alt" data-act="close-sheet">${th("app.common.cancel")}</button></div>`);
+}
+// Eigenverbrauch: ganze Bestellung, nur mit Verbindung (Kontingent prüft der Server)
+const SELFUSE = { helpers: null, pick: null };
+async function openSelfuse() {
+  const h = S.pay;
+  if (!h) return;
+  SELFUSE.pick = null; SELFUSE.helpers = null;
+  if (extras().selfuse_quota) {
+    try {
+      const r = await api("/api/phone/helpers");
+      if (!r.ok) throw new Error(r.status);
+      SELFUSE.helpers = (await r.json()).helpers || [];
+    } catch { toast(t("app.selfuse.offline"), true); return; }
+  }
+  openSheet(selfuseHTML(), { outside: "warn" });
+}
+function selfuseHTML() {
+  const h = S.pay, list = SELFUSE.helpers;
+  const left = (x) => (x.left.length ? x.left.map((l) => t("app.selfuse.left", { cat: l.category, left: l.left, of: l.of })).join(", ") : t("app.selfuse.no_quota"));
+  return `<h2>${th("app.selfuse.title")}</h2><p class="muted">${th("app.selfuse.text")}</p>
+    <div class="row"><span class="nm">${th("app.selfuse.order", { no: String(h.order_id || "").padStart(4, "0") })}</span><span class="sum">${chf(h.total ?? 0)}</span></div>
+    ${list ? (list.length ? list.map((x) => `<div class="row"><span class="nm">${esc(x.name)}<small>${esc([x.group, left(x)].filter(Boolean).join(" · "))}</small></span>
+        <button class="chip" data-act="selfuse-pick" data-id="${x.id}" aria-pressed="${SELFUSE.pick === x.id}">${th("app.selfuse.pick")}</button></div>`).join("")
+        : `<p class="muted">${th("app.selfuse.none")}</p>`)
+      : `<label class="field">${th("app.selfuse.name")}<input id="selfusename" maxlength="60" placeholder="${th("app.selfuse.name_ph")}" autocomplete="off"></label>`}
+    <div class="actions"><button class="go" data-act="selfuse-go" ${list && !SELFUSE.pick ? "disabled" : ""}>${list && SELFUSE.pick
+      ? th("app.selfuse.go_for", { name: list.find((x) => x.id === SELFUSE.pick)?.name || "" }) : th("app.selfuse.go")}</button>
+      <button class="alt" data-act="close-sheet">${th("app.common.cancel")}</button></div>`;
+}
+function selfusePick(id) {
+  SELFUSE.pick = id; buzz(8);
+  const sh = document.querySelector(".sheet"); if (sh) sh.innerHTML = selfuseHTML();
+}
+async function selfuseGo() {
+  const h = S.pay;
+  if (!h) return;
+  const body = { client_uuid: h.id, helper_id: SELFUSE.pick || null, name: $("#selfusename")?.value.trim() || "" };
+  let r;
+  try { r = await api("/api/orders/selfuse", { method: "POST", body: JSON.stringify(body) }); } catch { toast(t("app.selfuse.offline"), true); return; }
+  let j = null; try { j = await r.json(); } catch { /* egal */ }
+  if (!r.ok) { toast(typeof j?.detail === "string" ? j.detail : t("app.net.error_status", { status: r.status }), true); return; }
+  payq = payq.filter((x) => x.id !== h.id); store.set("payq", payq);     // eine vorher getippte Zahlart nicht nachreichen
+  updateHist(h.id, { payment: "selfuse" });
+  closeSheet(); buzz(15);
+  toast(t("app.selfuse.done"));
+  const row = $("#payrow"); if (row) row.outerHTML = payRowHTML();
+}
+// Gutschein (F1): QR scannen oder Code tippen -> Vorschau -> einlösen. Eingelöst ist er eine Teilzahlung (wie bei
+// «Teilen/Einzeln»), die der Server angelegt hat: der Rest wird normal bezahlt.
+const VCH = { code: "", info: null };
+function openVoucher() {
+  VCH.code = ""; VCH.info = null;
+  openSheet(voucherHTML(), { outside: "warn" });
+}
+function voucherHTML() {
+  const i = VCH.info, v = i?.voucher;
+  const what = v ? (v.kind === "value" ? t("app.voucher.value", { amount: chf(v.value_cents), left: chf(v.left_cents) })
+    : t("app.voucher.product", { name: v.product || "?" })) : "";
+  return `<h2>${th("app.voucher.title")}</h2>
+    <div class="actions"><button class="alt" data-act="voucher-scan">${th("app.voucher.scan")}</button></div>
+    <label class="field">${th("app.voucher.code")}<input id="vchcode" value="${esc(VCH.code)}" maxlength="20" autocapitalize="characters"
+      autocomplete="off" spellcheck="false" placeholder="GS-XXXX-XXXX"></label>
+    ${v ? `<div class="row"><span class="nm">${esc(what)}${v.note ? `<small>${esc(v.note)}</small>` : ""}</span></div>
+      <div class="row"><span class="nm">${th("app.voucher.counts")}</span><span class="sum">${chf(i.cents)}</span></div>
+      <div class="row"><span class="nm">${th(v.kind === "value" ? "app.voucher.left_after" : "app.voucher.open_after")}</span>
+        <span class="sum">${chf(v.kind === "value" ? i.left_after : i.open_after)}</span></div>` : ""}
+    <div class="actions"><button class="go" data-act="${v ? "voucher-go" : "voucher-check"}">${v ? th("app.voucher.go", { amount: chf(i.cents) })
+      : th("app.voucher.check")}</button><button class="alt" data-act="close-sheet">${th("app.common.cancel")}</button></div>`;
+}
+async function voucherCall(path) {
+  const h = S.pay;
+  VCH.code = ($("#vchcode")?.value || VCH.code).trim();
+  if (!h || !VCH.code) return null;
+  let r;
+  try { r = await api(path, { method: "POST", body: JSON.stringify({ code: VCH.code, client_uuid: h.id }) }); }
+  catch { toast(t("app.selfuse.offline"), true); return null; }
+  let j = null; try { j = await r.json(); } catch { /* egal */ }
+  if (!r.ok) { toast(typeof j?.detail === "string" ? j.detail : t("app.net.error_status", { status: r.status }), true); return null; }
+  return j;
+}
+async function voucherCheck() {
+  const j = await voucherCall("/api/orders/voucher/check");
+  if (!j) return;
+  VCH.info = j;
+  const sh = document.querySelector(".sheet"); if (sh) sh.innerHTML = voucherHTML();
+}
+async function voucherGo() {
+  const sent = S.pay?.id;                          // die Bestellung, für die der Server einlöst
+  const j = await voucherCall("/api/orders/voucher");
+  if (!j) return;
+  // nur die eingelöste Bestellung, nie eine andere (die gerade offene, wenn sie aus dem Verlauf gefallen ist)
+  const h = history_.find((x) => x.id === sent) || (S.pay?.id === sent ? S.pay : null), items = {};
+  if (j.kind === "product") {                       // Produktgutschein: ein Stück dieser Position gilt als bezahlt
+    const it = h?.items?.find((x) => x.pid === j.product_id);
+    if (it) items[it.id] = 1;
+  }
+  const part = { amount: j.cents, items, payment: "voucher", key: j.key, voucher: j.code };
+  if (S.pay?.id !== sent) {                        // inzwischen eine andere Bestellung offen: bei der eingelösten buchen
+    // nicht mehr im Verlauf: nichts senden (eine leere Liste nähme ihre Teilzahlungen zurück); der Gutschein
+    // ist auf dem Server gebucht und bleibt
+    if (h) { updateHist(sent, { paid: [...(h.paid || []), part] }); if (!h.tabMode) queueParts(sent); }
+    toast(t("app.voucher.done", { amount: chf(j.cents) }));
+    return;
+  }
+  S.part.paid.push(part);
+  savePaid();
+  closeSheet(); buzz(15);
+  toast(t("app.voucher.done", { amount: chf(j.cents) }));
+  refreshPanel();
+  const row = $("#payrow"); if (row) row.outerHTML = payRowHTML();
+}
+// Scanner (Tisch-QR) für einen Gutschein: «festpos-gutschein:GS-…» oder nur der Code
+function voucherScan() {
+  closeSheet();
+  scanFor = (raw) => {
+    const m = /GS-?[A-Z0-9]{4}-?[A-Z0-9]{4}/i.exec(String(raw || ""));
+    if (!m) return false;
+    VCH.code = m[0].toUpperCase();
+    setTimeout(() => { openSheet(voucherHTML(), { outside: "warn" }); voucherCheck(); }, 80);
+    return true;
+  };
+  startScan();
 }
 function setPayment(v) {
   const h = S.pay;
@@ -284,7 +422,12 @@ async function flushParts() {
     for (const id of [...partq]) {
       if (outbox.some((o) => o.client_uuid === id)) continue;       // Bestellung noch unterwegs: danach
       const h = history_.find((x) => x.id === id);
-      const payments = (h?.paid || []).map((p, i) => ({ key: p.key, amount_cents: p.amount, payment: p.payment || null,
+      if (!h) {                                      // nicht mehr im Verlauf: nie eine leere Liste senden – sie
+        partq = partq.filter((x) => x !== id);       // nähme die Teilzahlungen dieser Bestellung zurück
+        store.set("partq", partq);
+        continue;
+      }
+      const payments = (h.paid || []).map((p, i) => ({ key: p.key, amount_cents: p.amount, payment: p.payment || null,
         tip_cents: tipsOf(h).find((x) => x.k === (p.tk || (p.person ? `s${p.person}` : `p${i + 1}`)))?.a || 0,
         person: p.person || (Object.keys(p.items || {}).length ? i + 1 : null),
         items: Object.keys(p.items || {}).length ? p.items : null })).filter((p) => p.key);

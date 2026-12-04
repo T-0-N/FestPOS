@@ -19,7 +19,7 @@ function renderOrder() {
   S.slide = 0;
   app.innerHTML = `<section class="view${nbOn() ? " nb-mode" : ""}">
     ${header(`${esc(W().title)} ${esc(S.table)}`, { back: true })}
-    <div class="ordhead">${nbBandHTML()}
+    <div class="ordhead">${nbBandHTML()}${depotRowHTML()}
     ${cs.length ? `<nav class="cats" aria-label="${th("app.order.categories")}"><div class="cat-row">
       ${cs.map((c) => `<button class="cat" style="--c:${c.color}" data-act="cat" data-id="${c.id}" aria-pressed="${c.id === S.cat}">${esc(c.name)}</button>`).join("")}
       ${uncategorized.length ? `<button class="cat" data-act="cat" data-id="none" aria-pressed="${S.cat === "none"}">${th("app.order.other_cat")}</button>` : ""}
@@ -69,7 +69,9 @@ function tileHTML(p) {
     <span class="nm">${esc(p.name)}</span>
     ${allowedOf(p).length === 1 && isLater(allowedOf(p)[0]) ? `<span class="whentag">⏱ ${esc(allowedOf(p)[0])}</span>` : ""}
     ${out ? `<span class="stocktag out">${th("app.stock.tag_soldout")}</span>` : stockLow(p) ? `<span class="stocktag">${th("app.stock.tag_left", { count: p.stock })}</span>` : ""}
-    <span class="pr">${chf(p.price_cents)}${configurable(p) ? `<i class="optico${needsOpts(p) || needsWhen(p) ? " req" : ""}" title="${th("app.order.opts_hint")}">${ICON.opts}</i>` : ""}</span>
+    ${S.boot?.menus?.includes(p.id) ? `<span class="menutag">${th("app.menu.tag")}</span>` : ""}${depotTagHTML(p)}
+    ${p.promo != null && p.base_price_cents !== p.price_cents ? `<span class="promotag">${esc(p.promo || t("app.order.promo"))}</span>` : ""}
+    <span class="pr">${p.promo != null && p.base_price_cents > p.price_cents ? `<s>${chf(p.base_price_cents)}</s> ` : ""}${chf(p.price_cents)}${configurable(p) ? `<i class="optico${needsOpts(p) || needsWhen(p) ? " req" : ""}" title="${th("app.order.opts_hint")}">${ICON.opts}</i>` : ""}</span>
     ${img ? `<img src="/media/${esc(p.image_id)}" alt="" loading="lazy" decoding="async">` : ""}
     <span class="q">${q}</span>
     <span class="minus" data-act="sub" data-id="${p.id}" role="button" aria-label="${th("app.order.one_less")}">${ICON.minus}</span>
@@ -231,7 +233,7 @@ function openCart() {
   const lines = cartLines(), probs = cartProblems();
   if (!lines.length) S.check = null;
   const bad = (l) => probs.find((x) => x.product_id === l.p.id);
-  const nb = nbOn();
+  const nb = nbOn(), neg = lines.length && cartTotal() < 0;   // F2: mehr Depot zurück als die Bestellung
   openSheet(`<h2>${nb ? th("app.nb.cart_title", { word: W().title, table: S.table }) : `${esc(W().title)} ${esc(S.table)}`}</h2>
     ${nb ? `<div class="nb-warn"><b>${th("app.nb.warn_title")}</b>${th("app.nb.warn_text")}</div>` : ""}
     ${checkBoxHTML(probs)}
@@ -245,9 +247,10 @@ function openCart() {
         <button data-act="cart-add" data-id="${l.p.id}" data-key="${esc(l.key)}" aria-label="${th("app.common.more")}">${ICON.plus}</button>
       </div>
       <span class="sum">${chf(l.q * l.p.price_cents)}</span></div>`).join("") : `<p class="empty">${th("app.cart.nothing")}</p>`}
+    ${depotCartHTML(lines)}${neg ? `<p class="err">${th("app.depot.too_much")}</p>` : ""}
     <div class="row" style="border:0"><span class="nm">${th("app.cart.total")}</span><span class="sum" style="font-size:30px">${chf(cartTotal())}</span></div>
     <div class="actions">
-      <button class="go" data-act="send" ${lines.length && !probs.length ? "" : "disabled"}>${th(probs.length ? "app.check.fix_first" : nb ? "app.nb.send" : "app.order.send")}</button>
+      <button class="go" data-act="send" ${lines.length && !probs.length && !neg ? "" : "disabled"}>${th(probs.length ? "app.check.fix_first" : nb ? "app.nb.send" : "app.order.send")}</button>
       <button class="alt" data-act="close-sheet">${th("app.cart.continue")}</button>
       ${lines.length ? `<div class="links2"><button class="link" data-act="cart-clear">${th("app.cart.clear")}</button>${cartNbLink()}</div>` : ""}
     </div>`);

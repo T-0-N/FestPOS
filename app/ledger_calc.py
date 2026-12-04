@@ -116,8 +116,13 @@ def summarize(rows: dict, test_ids: set[int] | None = None) -> dict:
     for ci in citems:
         lines_of[ci["cancellation_id"]].append(ci)
 
-    gross = sum(o["total_cents"] for o in orders)
-    storno = sum(c["amount_cents"] for c in cancels)
+    # F2: Depot ist kein Umsatz – Brutto und Storno ohne Depot-Zeilen, das Depot steht unter «depot»
+    from . import depot as depot_mod
+    depot = depot_mod.period(items, citems, rows.get("depot_ret") or [])
+    depot_items = sum(i["price_cents"] * i["qty"] for i in items if i.get("depot_id"))
+    depot_storno = sum(ci["amount_cents"] for ci in citems if ci.get("depot_id"))
+    gross = sum(o["total_cents"] for o in orders) - depot_items
+    storno = sum(c["amount_cents"] for c in cancels) - depot_storno
     by_payment: dict[str, int] = defaultdict(int)
     dev: dict[str, dict] = {}
     # offene Tische: Betrag des Tisches nach seinen Zahlungen aufteilen (pro Zahlart), dann auf seine Bestellungen
@@ -166,19 +171,25 @@ def summarize(rows: dict, test_ids: set[int] | None = None) -> dict:
 
     prod: dict[tuple, dict] = {}
     vat: dict[tuple, int] = defaultdict(int)
+    # Eigenverbrauch ohne MWST (Einstellung selfuse_vat, app/selfuse.py): diese Bestellungen zählen nicht zur MWST
+    no_vat = {o["id"] for o in orders if o.get("payment") == "selfuse"} if rows.get("selfuse_no_vat") else set()
     for i in items:
+        if i.get("depot_id"):
+            continue
         p = prod.setdefault((i["name"], i["price_cents"]), {"name": i["name"], "price": i["price_cents"], "qty": 0,
                                                             "storno_qty": 0, "amount": 0})
         p["qty"] += i["qty"]
         p["amount"] += i["price_cents"] * i["qty"]
-        if i.get("vat_bp") is not None:
+        if i.get("vat_bp") is not None and i["order_id"] not in no_vat:
             vat[(i.get("vat_code") or "normal", i["vat_bp"])] += i["price_cents"] * i["qty"]
     for ci in citems:
+        if ci.get("depot_id"):
+            continue
         p = prod.setdefault((ci["name"], ci["price_cents"]), {"name": ci["name"], "price": ci["price_cents"],
                                                               "qty": 0, "storno_qty": 0, "amount": 0})
         p["storno_qty"] += ci["qty"]
         p["amount"] -= ci["amount_cents"]
-        if ci.get("vat_bp") is not None:
+        if ci.get("vat_bp") is not None and ci.get("order_id") not in no_vat:
             vat[(ci.get("vat_code") or "normal", ci["vat_bp"])] -= ci["amount_cents"]
     corr = rows.get("corrections") or []                # T45: Korrekturen früherer Tage
     corr_goods = sum(c["goods_cents"] for c in corr if c["kind"] == "refund")
@@ -261,16 +272,19 @@ def summarize(rows: dict, test_ids: set[int] | None = None) -> dict:
                                          if lb.check_digest(c.get("digest"), lb.correction_body(c)) == "bad"]},
         "receipts": receipt_info,
         "price_diff": price_diff,
+        **({"depot": depot} if depot else {}),
     }
 
 
 def cash_check(net: int, *, float_cents: int | None, counted: int | None, card: int | None, twint: int | None,
-               other: int | None, payrexx: int = 0, tip: int = 0, tip_out: int | None = None) -> tuple[int, int | None]:
+               other: int | None, payrexx: int = 0, tip: int = 0, tip_out: int | None = None,
+               no_cash: int = 0, depot: int = 0) -> tuple[int, int | None]:
     """Bargeld laut Kasse = Wechselgeld + Umsatz + Trinkgeld − Karte − TWINT − Andere − Payrexx (T13, genau bekannt)
     − Trinkgeld ausbezahlt. Karte, TWINT und Payrexx enthalten ihr Trinkgeld (wie auf deren Abrechnung), darum zählt
     hier das ganze Trinkgeld. Differenz = gezählt − erwartet."""
+    # no_cash: Eigenverbrauch und Gutscheine (genau bekannt) – kein Geld in der Kasse
     expected = ((float_cents or 0) + net + (tip or 0) - (card or 0) - (twint or 0) - (other or 0) - (payrexx or 0)
-                - (tip_out or 0))
+                - (tip_out or 0) - (no_cash or 0) + (depot or 0))   # F2: Depot-Saldo (ausgegeben − zurück)
     return expected, (None if counted is None else counted - expected)
 
 

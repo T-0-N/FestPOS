@@ -63,7 +63,9 @@ CREATE TABLE IF NOT EXISTS products (
     stock         INTEGER CHECK (stock IS NULL OR stock >= 0),   -- Restmenge (NULL = ohne Bestand), zählt beim Bestellen
                                                              -- herunter; 0 = ausverkauft. Der CHECK verhindert
                                                              -- Überverkauf (Bestellung wird als Ganzes abgelehnt)
-    stock_warn    INTEGER                                    -- Statusanzeige warnt ab dieser Restmenge (NULL = nie)
+    stock_warn    INTEGER,                                   -- Statusanzeige warnt ab dieser Restmenge (NULL = nie)
+    depot_id      INTEGER,                                   -- Depot-Art (app/depot.py, F2), NULL = ohne Depot
+    menu          TEXT                                       -- Menü aus Bestandteilen (app/menus.py), JSON; NULL = kein Menü
 );
 
 -- Tischplan (app/plan.py): area_id = Bereich, px/py/pw/ph = Lage und Grösse im Plan (Plan ist 1000 breit,
@@ -179,7 +181,9 @@ CREATE TABLE IF NOT EXISTS order_items (
     cat_sort      INTEGER NOT NULL DEFAULT 0,
     delivery      TEXT,                                      -- Lieferzeitpunkt, NULL = sofort
     vat_code      TEXT,                                      -- MWST zum Bestellzeitpunkt (NULL = nicht MWST-pflichtig)
-    vat_bp        INTEGER                                    -- Satz in Hundertstel-Prozent, 810 = 8,1 %
+    vat_bp        INTEGER,                                   -- Satz in Hundertstel-Prozent, 810 = 8,1 %
+    depot_id      INTEGER,                                   -- Depot-Zeile (app/depot.py, F2): ohne Produkt, Bon, MWST
+    menu_line     INTEGER                                    -- Bestandteil des Menüs in dieser Zeile (app/menus.py), Preis 0
 );
 
 -- Druck-Warteschlange. Der Bon wird erst beim Drucken aus order/order_items gerendert,
@@ -484,4 +488,143 @@ CREATE TABLE IF NOT EXISTS tips (                             -- Trinkgeld an de
     amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
     device       TEXT,
     updated_at   TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS passkeys (                         -- Passkeys der Verwaltung (app/passkey.py, S5)
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL,
+    cred_id     TEXT    NOT NULL UNIQUE,                  -- Kennung (base64url)
+    public_key  TEXT    NOT NULL,                         -- öffentlicher Schlüssel, DER (base64)
+    alg         INTEGER NOT NULL,                         -- -7 ES256 | -8 EdDSA | -257 RS256
+    sign_count  INTEGER NOT NULL DEFAULT 0,
+    name        TEXT,
+    created_at  TEXT    NOT NULL,
+    last_used   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+CREATE TABLE IF NOT EXISTS passkey_used (                     -- benutzte Challenges (einmalig, app/passkey.py)
+    token       TEXT    PRIMARY KEY,                      -- SHA-256 des Challenge-Tokens
+    expires     REAL    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (                         -- Mitteilungen an die Handhelds (app/messages.py, F6)
+    id          INTEGER PRIMARY KEY,
+    text        TEXT    NOT NULL,
+    target      TEXT,                                     -- NULL = alle Handhelds, sonst Geräte-ID
+    by_user     TEXT,
+    created_at  TEXT    NOT NULL,
+    expires_at  TEXT    NOT NULL,
+    ended_at    TEXT                                      -- zurückgezogen
+);
+
+CREATE TABLE IF NOT EXISTS message_seen (                     -- wer eine Mitteilung gelesen hat («OK»)
+    message_id  INTEGER NOT NULL,
+    device_id   TEXT    NOT NULL,
+    device      TEXT,
+    at          TEXT    NOT NULL,
+    PRIMARY KEY (message_id, device_id)
+);
+
+CREATE TABLE IF NOT EXISTS kds_done (                         -- Küchen-/Bar-Monitor: Bestellung an Station fertig (app/kds.py, F5)
+    order_id    INTEGER NOT NULL,
+    station_id  INTEGER NOT NULL,
+    done_at     TEXT    NOT NULL,
+    by_who      TEXT,
+    PRIMARY KEY (order_id, station_id),
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS price_rules (                      -- Zeitpreise/Happy Hour (app/pricing.py, F7)
+    id          INTEGER PRIMARY KEY,
+    name        TEXT,
+    product_id  INTEGER,                                  -- Produkt ODER Kategorie
+    category_id INTEGER,
+    days        TEXT    NOT NULL DEFAULT '1234567',       -- 1=Mo … 7=So
+    start       TEXT    NOT NULL,                         -- HH:MM
+    end         TEXT    NOT NULL,                         -- HH:MM (kleiner als start = über Mitternacht)
+    kind        TEXT    NOT NULL,                         -- price (Rappen) | percent (Rabatt)
+    value       INTEGER NOT NULL,
+    active      INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS helpers (                          -- Helfer für den Eigenverbrauch (app/selfuse.py, F1)
+    id      INTEGER PRIMARY KEY,
+    name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    grp     TEXT,
+    quota   TEXT,                                         -- JSON {Kategorie-ID: Stück pro Festtag}, leer = ohne
+    active  INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS selfuse_uses (                     -- Bestellung als Eigenverbrauch gebucht (F1)
+    order_id   INTEGER PRIMARY KEY,
+    helper_id  INTEGER,
+    name       TEXT,
+    created_at TEXT    NOT NULL,
+    by_who     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS vouchers (                         -- Gutscheine (app/vouchers.py, F1)
+    id          INTEGER PRIMARY KEY,
+    code        TEXT    NOT NULL UNIQUE,                  -- GS-XXXX-XXXX (auch im QR)
+    kind        TEXT    NOT NULL,                         -- value (Wert, Rest bleibt) | product (ein Stück, einmal)
+    value_cents INTEGER NOT NULL DEFAULT 0,
+    left_cents  INTEGER NOT NULL DEFAULT 0 CHECK (left_cents >= 0),
+    product_id  INTEGER,
+    used        INTEGER NOT NULL DEFAULT 0,
+    note        TEXT,
+    valid_until TEXT,                                     -- JJJJ-MM-TT, leer = unbegrenzt
+    created_at  TEXT    NOT NULL,
+    voided_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS voucher_uses (                     -- eingelöste Gutscheine (F1)
+    id          INTEGER PRIMARY KEY,
+    voucher_id  INTEGER NOT NULL,
+    order_id    INTEGER NOT NULL,
+    item_id     INTEGER,                                  -- Produktgutschein: diese Position
+    cents       INTEGER NOT NULL,
+    pay_key     TEXT    NOT NULL,                         -- Teilzahlung (order_payments.key)
+    created_at  TEXT    NOT NULL,
+    by_who      TEXT,
+    undone_at   TEXT                                      -- ganze Bestellung storniert: Gutschein wieder gültig
+);
+
+-- F2: Depot (app/depot.py)
+CREATE TABLE IF NOT EXISTS depot_kinds (                      -- Depot-Arten (app/depot.py, F2): Becher, Teller …
+    id      INTEGER PRIMARY KEY,
+    name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    cents   INTEGER NOT NULL CHECK (cents > 0),
+    sort    INTEGER NOT NULL DEFAULT 0,
+    active  INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS depot_returns (                    -- Depot zurück, bar ausbezahlt (F2)
+    id          INTEGER PRIMARY KEY,
+    key         TEXT    NOT NULL UNIQUE,                  -- vom Handy «<Schlüssel>:<Art>»: nochmals senden = gleich
+    depot_id    INTEGER,
+    name        TEXT    NOT NULL,                         -- Art zum Zeitpunkt
+    qty         INTEGER NOT NULL CHECK (qty > 0),
+    cents       INTEGER NOT NULL,                         -- negativ: aus der Kasse
+    test        INTEGER NOT NULL DEFAULT 0,
+    by_device   TEXT,
+    created_at  TEXT    NOT NULL,
+    closing_id  INTEGER
+);
+
+-- Persönliche Anmeldung am Handheld (app/staff.py): Name, Kürzel, Rolle, PIN (nur Hash). Wer bestellt bzw. kassiert
+-- hat, steht in orders.staff_id und tab_payments.staff_id/staff (Spalten aus store.MIGRATIONS).
+CREATE TABLE IF NOT EXISTS staff (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL,                             -- Vorname (steht auf dem Bon)
+    short       TEXT    NOT NULL UNIQUE COLLATE NOCASE,       -- Kürzel, 2–6 Zeichen, eindeutig
+    role        TEXT    NOT NULL DEFAULT 'service',           -- service | storno | lead
+    pin_hash    TEXT,                                         -- NULL = PIN bei der nächsten Anmeldung neu setzen
+    pin_len     INTEGER,                                      -- Länge dieser PIN (die Einstellung gilt für neue PINs)
+    state       TEXT    NOT NULL DEFAULT 'active',            -- active | pending («Neu hier?») | blocked
+    gen         INTEGER NOT NULL DEFAULT 1,                   -- erhöht = Anmeldungen dieser Person ungültig
+    fails       INTEGER NOT NULL DEFAULT 0,                   -- Fehlversuche seit der letzten Anmeldung
+    wait_until  REAL    NOT NULL DEFAULT 0,                   -- nach 5 Fehlversuchen kurz warten
+    created_at  TEXT    NOT NULL,
+    created_by  TEXT,
+    last_login  TEXT,
+    last_device TEXT
 );

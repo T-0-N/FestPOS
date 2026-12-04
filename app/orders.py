@@ -87,13 +87,18 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
                  payment: str | None = None, device_cert: str | None = None, tab_owner: str | None = None,
                  no_print: bool = False, open_tab: bool = True, prices: dict[int, int] | None = None,
                  expect_total: int | None = None, extra: list[Stmt] | None = None,
-                 client_total: int | None = None, client_at: str | None = None) -> OrderResult:
+                 client_total: int | None = None, client_at: str | None = None,
+                 tab_owner_name: str | None = None, staff_id: int | None = None,
+                 tab_chain: list[tuple[int, str, str]] | None = None,
+                 depot: bool = False, depot_back: dict[int, int] | None = None) -> OrderResult:
     """lines: Positionen. Gleiches Produkt mit unterschiedlichen Optionen = eigene Positionen
     (z.B. 2x Kaffee + 1x Kaffee "2 Zucker"). Identische Positionen werden zusammengezählt.
     test: Übungsbestellung aus dem Testmodus der App – zählt nirgends mit; Bons nur mit print_test
     (Einstellung «Testbestellungen drucken»), dann gross als TEST gekennzeichnet.
     payment: Zahlart, falls an der Kasse schon gewählt, bevor die Bestellung beim Server ankam.
-    tab_owner: Gerät (app/tabs.py) – mit «Tisch offen lassen» kommt die Bestellung auf den offenen Tisch.
+    tab_owner: Gerät bzw. Person (app/tabs.py) – mit «Tisch offen lassen» kommt die Bestellung auf den offenen Tisch.
+    tab_owner_name/staff_id: persönliche Anmeldung (app/staff.py) – Name des Tisch-Eigentümers, wer bestellt hat.
+    tab_chain: Personen als Tisch-Eigentümer in Reihenfolge, geprüft beim Schreiben (tabs.order_stmts).
     no_print: «Nachbuchen ohne Bon» – war schon geliefert: keine Bons, sonst wie jede Bestellung (Umsatz, MWST,
     Restmenge, offener Tisch).
     open_tab=False: nie auf einen offenen Tisch – schon bezahlt (QR-Bestellung, T38).
@@ -104,6 +109,8 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     client_total: Total, das das Handy beim Kassieren zeigte. Weicht es ab (Preis geändert, während die Bestellung
     offline wartete), gilt der Preis des Servers – die Abweichung steht im Protokoll und im Tagesabschluss.
     client_at: Zeit am Handy beim Kassieren (ISO, nur zur Information; gebucht wird mit der Zeit des Servers).
+    depot: Depot der Produkte als eigene Zeilen dazu (F2, app/depot.py – nur an der Kasse, nicht bei QR-Bestellungen);
+    depot_back: {Depot-Art: Stück} zurückgegeben und mit dieser Bestellung verrechnet (das Total bleibt ≥ 0).
     Gleiche client_uuid mit anderem Inhalt (request_hash): abgelehnt, nie still die alte Bestellung."""
     table_label = (table_label or "").strip()
     client_uuid = (client_uuid or "").strip()
@@ -122,7 +129,8 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     if any(q > 999 for q in qty_by_key.values()):
         raise OrderError(t("err.order.qty"))
 
-    req_hash = request_hash(table_label, qty_by_key, test=test, no_print=no_print)
+    depot_back = {int(k): int(v) for k, v in (depot_back or {}).items() if int(v)}
+    req_hash = request_hash(table_label, qty_by_key, test=test, no_print=no_print, depot_back=depot_back)
     existing = _existing(store, client_uuid, req_hash)
     if existing:
         return existing
@@ -137,9 +145,23 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     missing = pids - set(products)
     if missing:
         raise OrderError(t("err.order.unknown_products", ids=", ".join(str(x) for x in sorted(missing))))
+    from . import menus as menus_mod                   # Menüs aus Bestandteilen: Bestandteile mitladen und mitzählen
+    menus = {pid: m for pid in pids if (m := menus_mod.load(products[pid].get("menu")))} \
+        if menus_mod.enabled(store) else {}
+    extra_ids = set().union(*(menus_mod.pids_of(m) for m in menus.values())) - set(products) if menus else set()
+    if extra_ids:
+        products.update({p["id"]: p for p in store.query(
+            f"SELECT p.*, c.name AS category, c.sort AS cat_sort, c.vat_code AS cat_vat_code FROM products p "
+            f"LEFT JOIN categories c ON c.id = p.category_id WHERE p.id IN ({','.join('?' * len(extra_ids))})",
+            tuple(extra_ids))})
     need: dict[int, int] = {}
     for k, qty in qty_by_key.items():
         need[k[0]] = need.get(k[0], 0) + qty
+    depot_need = dict(need)                            # Depot nur für direkt bestellte Produkte (auch Menü-Produkte)
+    for k, qty in qty_by_key.items():
+        if k[0] in menus:
+            for cp, n in menus_mod.component_need(menus[k[0]], k[1], qty, products).items():
+                need[cp] = need.get(cp, 0) + n
     short = stock.problems(products, need)             # ausverkauft / nicht mehr genug (auch im Testmodus): alle melden
     if short:
         raise OrderError(stock.message(short), short)
@@ -156,13 +178,15 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
         raise OrderError(t("err.order.qty"))
     # MWST zum Bestellzeitpunkt mitspeichern (ändert sich ein Satz, bleiben alte Bestellungen richtig)
     rates = lb.vat_rates_on(store) if lb.vat_enabled(store) else {}
+    from . import pricing                              # F7: Zeitpreise/Happy Hour – Preis zur Zeit des Servers
+    rules_now = [] if prices else pricing.active_now(store)
     items = []
     for (pid, opts, note, when), qty in merged.items():
         p = products[pid]
         vat_code = (p.get("vat_code") or p.get("cat_vat_code") or "normal") if rates else None
-        price = prices.get(pid, p["price_cents"]) if prices else p["price_cents"]
+        price = prices.get(pid, p["price_cents"]) if prices else pricing.price_of(p, rules_now)[0]
         items.append(dict(delivery=when, delivery_rank=times.index(when) if when else 0, product_id=pid, name=p["name"], price_cents=price, qty=qty,
-                          printer_id=p["printer_id"] if p["printer_id"] in printer_ids else fallback,
+                          printer_id=None if pid in menus else p["printer_id"] if p["printer_id"] in printer_ids else fallback,
                           single_ticket=bool(p["single_ticket"]), sort=p["sort"],
                           options=", ".join(opts) or None, opt_list=list(opts), note=note or None,
                           category=p["category"], cat_sort=p["cat_sort"] if p["cat_sort"] is not None else 9999,
@@ -170,16 +194,33 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     # nach Lieferzeit, Kategorie, Produkt; gleiches Produkt mit verschiedenen Optionen in Warenkorb-Reihenfolge
     items.sort(key=lambda i: (i["delivery_rank"], i["cat_sort"], (i["category"] or "").lower(), i["sort"],
                               i["name"].lower()))
+    goods = list(items)
+    if depot or depot_back:                            # F2: Depot-Zeilen nach den Produkten (ohne Bon, ohne MWST)
+        from . import depot as depot_mod
+        try:
+            items += depot_mod.order_lines(store, products, depot_need, depot_back)
+        except ValueError as e:
+            raise OrderError(str(e)) from None
     for n, it in enumerate(items, start=1):
         it["line_no"] = n
     total = sum(i["price_cents"] * i["qty"] for i in items)
+    if total < 0:                                      # mehr Depot zurück als die Bestellung: auszahlen
+        raise OrderError(t("err.depot.too_much"))
+    comps = [c for it in goods if it["product_id"] in menus     # Bestandteile der Menüs: Preis 0, Bon an ihre Station
+             for c in menus_mod.component_items(it, menus[it["product_id"]], products, printer_ids, fallback)]
+    gaps = [(it["name"], g) for it in goods if it["product_id"] in menus
+            for g in menus_mod.missing(menus[it["product_id"]], it["opt_list"], products)]
+    for n, it in enumerate(comps, start=len(items) + 1):
+        it["line_no"] = n
+    items += comps
     if expect_total is not None and total != expect_total:
         raise OrderError(t("err.order.total_changed"), code="price")
-    jobs, warnings = plan_jobs(items, printer_ids)
+    jobs, warnings = plan_jobs([i for i in goods if i["product_id"] not in menus] + comps, printer_ids)
     if (test and not print_test) or no_print:          # Übung ohne Druck, nachgebucht ohne Bon
         jobs, warnings = [], []
-    opt_problems = option_problems(products, items)     # gemeldet, nicht abgelehnt (Offline-Puffer)
+    opt_problems = option_problems(products, goods)     # gemeldet, nicht abgelehnt (Offline-Puffer)
     warnings += [p["text"] for p in opt_problems]
+    warnings += [t("err.menu.part_missing", menu=m, part=g) for m, g in gaps]      # nie still: Bestandteil fehlt
     ts = now_iso()
     if payment not in lb.PAYMENTS:
         payment = None
@@ -190,25 +231,26 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
 
     from . import tabs                                 # offener Tisch: anlegen, falls es keinen gibt (gleicher Batch)
     tab = tabs.order_stmts(store, table_label=table_label, test=test, owner=tab_owner,
-                           owner_name=lb.device_label(device_cert, device), ts=ts) if open_tab else None
+                           owner_name=tab_owner_name or lb.device_label(device_cert, device), ts=ts,
+                           chain=tab_chain) if open_tab else None
     stmts = tab[0] if tab else []
     at_order = len(stmts)                              # Index der Bestellung im Batch (doppelt gesendet: siehe unten)
     stmts += [("INSERT INTO orders(client_uuid, table_label, device, device_cert, total_cents, created_at, test, payment, "
-               "digest, tab_id, no_print, client_total, client_at, request_hash) "
-               "VALUES (?,?,?,?,?,?,?,?,?,(SELECT id FROM tabs WHERE open_key=?),?,?,?,?) RETURNING id",
+               "digest, tab_id, no_print, client_total, client_at, request_hash, staff_id) "
+               "VALUES (?,?,?,?,?,?,?,?,?,(SELECT id FROM tabs WHERE open_key=?),?,?,?,?,?) RETURNING id",
                (client_uuid, table_label, device, device_cert, total, ts, int(bool(test)), payment, digest,
                 tab[1] if tab else None, int(bool(no_print)), client_total, (client_at or None) and client_at[:32],
-                req_hash))]
+                req_hash, staff_id))]
     if client_total is not None and client_total != total:  # Preis inzwischen geändert: kassiert wurde anders
         stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "price_diff",
                                    uuid=client_uuid, table=table_label, booked=total, at_phone=client_total,
                                    test=bool(test)))
     stmts += [(f"INSERT INTO order_items(order_id, product_id, name, price_cents, qty, printer_id, single_ticket, sort, "
-               f"line_no, options, note, category, cat_sort, delivery, vat_code, vat_bp) "
-               f"VALUES ({_OID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               f"line_no, options, note, category, cat_sort, delivery, vat_code, vat_bp, depot_id, menu_line) "
+               f"VALUES ({_OID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (client_uuid, i["product_id"], i["name"], i["price_cents"], i["qty"], i["printer_id"],
                 int(i["single_ticket"]), i["sort"], i["line_no"], i["options"], i["note"], i["category"],
-                i["cat_sort"], i["delivery"], i["vat_code"], i["vat_bp"])) for i in items]
+                i["cat_sort"], i["delivery"], i["vat_code"], i["vat_bp"], i.get("depot_id"), i.get("menu_of"))) for i in items]
     # Restmenge herunterzählen (nicht bei Übungen). Reicht sie inzwischen nicht mehr (anderes Handy war schneller),
     # schlägt der CHECK (stock >= 0) fehl und die ganze Bestellung wird nicht angelegt – keine Bons.
     counted = [] if test else [pid for pid in need if products[pid].get("stock") is not None]
@@ -229,6 +271,10 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
         stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "order_options",
                                    uuid=client_uuid, table=table_label, problems=[p["text"] for p in opt_problems],
                                    test=bool(test)))
+    if gaps:                                           # Menü ohne einen Bestandteil: im Protokoll für die Festleitung
+        stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "menu_missing",
+                                   uuid=client_uuid, table=table_label, missing=[f"{m}: {g}" for m, g in gaps],
+                                   test=bool(test)))
     stmts += list(extra or [])
     try:
         res = store.batch(stmts, transaction=True)
@@ -239,7 +285,7 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
                 return dup
         if counted and "CHECK constraint failed" in str(e):  # Restmenge reicht nicht mehr: aktuellen Stand melden
             fresh = {r["id"]: {**products[r["id"]], **r} for r in store.query(
-                f"SELECT id, soldout, stock FROM products WHERE id IN ({marks})", tuple(pids))}
+                f"SELECT id, soldout, stock FROM products WHERE id IN ({','.join('?' * len(need))})", tuple(need))}   # mit Menü-Bestandteilen
             short = stock.problems(fresh, need) or [{"product_id": p, "name": products[p]["name"], "left": 0}
                                                     for p in counted]
             raise OrderError(stock.message(short), short) from None
@@ -323,14 +369,17 @@ def default_printer(store: Store, printer_ids: set[int] | None = None, enabled_i
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
-def request_hash(table_label: str, qty_by_key: dict, *, test: bool, no_print: bool) -> str:
+def request_hash(table_label: str, qty_by_key: dict, *, test: bool, no_print: bool,
+                 depot_back: dict[int, int] | None = None) -> str:
     """Prüfwert des Inhalts einer Bestellung, wie das Handy sie geschickt hat (Tisch, Positionen, Übung, ohne Bon) –
     nicht die Zahlart: die reicht das Handy unterwegs nach."""
     lines = sorted([pid, list(opts), note, when, qty] for (pid, opts, note, when), qty in qty_by_key.items())
     # Tisch wie _check_table (SQLite COLLATE NOCASE): nur A–Z ohne Unterschied, «Straße» bleibt nicht «strasse»
     table = table_label.translate(_ASCII_LOWER)
-    body = json.dumps({"t": table, "l": lines, "x": int(bool(test)), "n": int(bool(no_print))},
-                      ensure_ascii=False, separators=(",", ":"))
+    raw: dict = {"t": table, "l": lines, "x": int(bool(test)), "n": int(bool(no_print))}
+    if depot_back:                                     # F2: verrechnetes Depot gehört zum Inhalt
+        raw["d"] = sorted([k, v] for k, v in depot_back.items())
+    body = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(body.encode()).hexdigest()[:32]
 
 

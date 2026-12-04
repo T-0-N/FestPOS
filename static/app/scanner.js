@@ -82,7 +82,10 @@ async function startScan() {
     if (!scan || scan.stop) return;
     try {
       const raw = await detect();
-      if (raw) {
+      if (raw && scanFor) {                           // F1: Gutschein statt Tisch
+        if (scanFor(raw)) { buzz(60); scanFor = null; stopScan(); history.back(); return; }
+        $(".msg", el).textContent = t("app.voucher.not_voucher");
+      } else if (raw) {
         const code = parseTableCode(raw);
         if (code) { buzz(60); stopScan(); history.back(); setTimeout(() => setTable(code), 50); return; }
         $(".msg", el).textContent = t("app.scan.not_table", { word: W().one });
@@ -92,7 +95,9 @@ async function startScan() {
   };
   loop();
 }
+let scanFor = null;                                   // gesetzt: der Scanner sucht etwas anderes (Gutschein, F1)
 function stopScan() {
+  scanFor = null;
   if (!scan) return;
   scan.stop = true;
   scan.stream?.getTracks().forEach((x) => x.stop());

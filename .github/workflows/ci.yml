@@ -1,10 +1,18 @@
-# FestPOS – bei jeder Änderung: Lint und alle Tests (auch mit echtem rqlite-Cluster).
+# FestPOS – Lint und alle Tests (auch mit echtem rqlite-Cluster): bei jedem Pull Request und auf main.
+# Entscheid: Minuten sparen (im privaten Repo kosten sie) – Branches ohne Pull Request laufen nicht (vorher lokal
+# tools/check.sh), Entwürfe erst bei «Ready for review», ein neuer Push bricht den alten Lauf desselben PR ab.
 name: Prüfung
 on:
   push:
-    branches: ["**"]                  # Tags prüft der Release-Workflow (release.yml ruft diesen auf)
+    branches: [main]                  # Tags prüft der Release-Workflow (release.yml ruft diesen auf)
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:                  # von Hand: Actions › Prüfung › Run workflow
   workflow_call:
+
+concurrency:
+  group: pruefung-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Actions sind auf Commit-Nummern festgelegt (Review 2026-11, D4): ein verschobenes Tag «v4» bringt so keinen fremden
 # Code in den Bau. Erneuern: git ls-remote https://github.com/<action> 'refs/tags/v4' 'refs/tags/v4^{}'
@@ -13,8 +21,9 @@ permissions:
 
 jobs:
   pruefen:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30                 # Tests ~10 min; das Installieren (Chromium) dauert manchmal über 10 min
+    timeout-minutes: 60                 # Tests ~30 min (viele Browsertests); Chromium installieren manchmal über 10 min
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
@@ -48,7 +57,7 @@ jobs:
           echo "::error title=Ende des Protokolls::$(tail -n 40 check.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
       - name: Protokoll aufbewahren
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: check-log
           path: check.log

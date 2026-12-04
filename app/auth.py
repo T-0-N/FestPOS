@@ -78,6 +78,11 @@ POST /api/admin/me/totp/confirm base
 POST /api/admin/me/totp/later base
 POST /api/admin/me/totp/off base
 POST /api/admin/me/totp/codes base
+GET /api/admin/me/passkeys base
+POST /api/admin/me/passkeys/options base
+POST /api/admin/me/passkeys base
+DELETE /api/admin/me/passkeys/{id} base
+POST /api/admin/me/confirm/passkey/options base
 GET /api/admin/stats base
 GET /api/admin/lamp base
 GET /api/admin/netinfo base
@@ -89,7 +94,33 @@ GET /api/admin/fully base
 GET /api/admin/uplink base
 GET /api/status base
 GET /status-einfach base
+GET /api/kds base
+GET /api/kds/stations base
+POST /api/kds/done jobs
+POST /api/kds/undo jobs
 GET /api/admin/orders orders
+GET /api/admin/price-rules catalog
+GET /api/admin/helpers catalog
+GET /api/admin/vouchers catalog
+POST /api/admin/vouchers catalog
+POST /api/admin/vouchers/{id}/void catalog
+POST /api/admin/vouchers/print catalog
+GET /api/admin/depot catalog
+POST /api/admin/depot catalog
+PUT /api/admin/depot/{id} catalog
+DELETE /api/admin/depot/{id} catalog
+PUT /api/admin/products/{id}/depot catalog
+GET /api/admin/menus catalog
+PUT /api/admin/products/{id}/menu catalog
+POST /api/admin/helpers catalog
+PUT /api/admin/helpers/{id} catalog
+DELETE /api/admin/helpers/{id} catalog
+POST /api/admin/price-rules catalog
+PUT /api/admin/price-rules/{id} catalog
+DELETE /api/admin/price-rules/{id} catalog
+GET /api/admin/messages devices orders_edit
+POST /api/admin/messages devices orders_edit
+POST /api/admin/messages/{id}/end devices orders_edit
 GET /api/admin/orders/{id} orders
 GET /api/admin/export/orders.csv closing
 GET /api/admin/jobs jobs
@@ -101,6 +132,11 @@ PUT /api/admin/orders/{id}/payment orders_edit
 POST /api/admin/payrexx/payments/{id}/cancel orders_edit
 POST /api/admin/payrexx/payments/{id}/late/{action} orders_edit
 GET /api/admin/tabs tabs
+GET /api/admin/staff devices tabs
+POST /api/admin/staff devices
+PUT /api/admin/staff/{id} devices
+DELETE /api/admin/staff/{id} devices
+DELETE /api/admin/staff devices
 GET /api/admin/tabs/{id} tabs
 POST /api/admin/tabs/{id}/settle tabs
 POST /api/admin/tabs/{id}/transfer tabs
@@ -111,6 +147,12 @@ POST /api/admin/closings closing
 GET /api/admin/closings/{id}/pdf closing
 GET /api/admin/closings/{id}/csv closing
 GET /api/admin/closings/{id}/verify closing
+POST /api/admin/closings/{id}/paper closing
+POST /api/admin/closings/{id}/bon closing
+GET /api/admin/accounting closing
+GET /api/admin/accounting/journal closing
+GET /api/admin/analysis closing
+GET /api/admin/analysis/suggest.csv closing
 GET /api/admin/audit audit
 GET /api/admin/security audit
 POST /api/admin/security/seen audit
@@ -192,6 +234,7 @@ POST /api/admin/uplink/check devices
 """
 # Kritische Aktionen (T-0-N/FestPOS#9): nur mit frischer Bestätigung (Passwort und ggf. Code, 5 Minuten, twofa.py).
 _CRITICAL = """
+DELETE /api/admin/me/passkeys/{id}
 POST /api/admin/update/upload
 POST /api/admin/update/start
 POST /api/admin/update/rollback

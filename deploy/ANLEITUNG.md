@@ -5,7 +5,7 @@ Start mit **einem Raspberry Pi**. Später lässt sich das System ohne Neuinstall
 
 ## Schnellstart
 
-**Was es braucht:** Raspberry Pi 5 (4 GB genügen) mit Netzteil und SD-Karte (32 GB, «High Endurance»), Bondrucker
+**Was es braucht:** Raspberry Pi 5 (2 GB genügen ohne Bildschirm am Pi; mit Bildschirm am Pi 4 GB oder mehr) mit Netzteil und SD-Karte (32 GB, «High Endurance»), Bondrucker
 Epson TM-T20III mit Netzwerkanschluss (einer pro Station), einen Switch und einen WLAN-Access-Point für das
 Festnetz `192.168.55.x` (siehe «Netz»), Android-Handhelds (z.B. Samsung XCover 7) mit **Fully Kiosk Browser**
 (von fully-kiosk.com; für die Fernverwaltung die PLUS-Lizenz pro Gerät) und einen PC oder Laptop für die Verwaltung.
@@ -150,8 +150,12 @@ des Pi prüfen; Protokoll am Pi mit `journalctl -u festpos-druckernetz`.
 ## 1. Pi einrichten
 
 **Normalfall: fertiges FestPOS-Image (T12, ohne Internet am Pi).**
-1. Von der GitHub-Seite des Projekts unter **Releases** die Datei `festpos-<VERSION>.img.xz` herunterladen (dazu
-   `.sha256` zum Vergleichen).
+1. Von der GitHub-Seite des Projekts unter **Releases** die Datei `festpos-<VERSION>.img.xz` herunterladen, dazu
+   `SHA256SUMS` und `SHA256SUMS.sig` in denselben Ordner. **Prüfen** (empfohlen): Python muss installiert sein,
+   `ssh-keygen` ist unter Windows 10/11 schon dabei. Das Skript `tools/image_pruefen.py` steht im Quellcode desselben
+   Release («Source code (zip)» auf derselben Seite, entpackt = Projektordner). Im Projektordner
+   `python3 tools/image_pruefen.py <Ordner>/festpos-<VERSION>.img.xz` – «OK» heisst: Die Prüfsummen sind mit dem Update-Schlüssel des Projekts signiert und das Image hat genau diese
+   Prüfsumme. Bei «FALSCH» das Image nicht verwenden.
 2. **Raspberry Pi Imager:** Gerät wählen (Raspberry Pi 5), Betriebssystem › ganz unten **«Eigenes Image verwenden»** ›
    die `.img.xz` wählen, SD-Karte (32 GB empfohlen, mindestens 16 GB, «High Endurance»). Mit der Liste
    `https://github.com/T-0-N/FestPOS/releases/latest/download/festpos-os-list.json` erscheint die neuste Version im
@@ -617,6 +621,44 @@ oder entfernen. Angezeigt wird nur «Eigene PIN gesetzt», «Gemeinsame PIN» od
 ist gesperrt, auch wenn die gemeinsame PIN aus ist; es bekommt nur den Prüfwert seiner eigenen PIN. Zeitsperre und
 «sperren, wenn der Bildschirm aus war» gelten für alle. Jede Änderung steht im Protokoll (ohne PIN).
 
+**Persönliche Anmeldung (optional, statt PIN fürs Gerät):** Verwaltung › Kasse & App › Bestell-App › PIN-Sperre ›
+**Persönliche Anmeldung**. Dann meldet sich jede Person am Handheld mit ihrem Namen und einer eigenen PIN an; die PIN
+fürs Gerät gilt nicht mehr, die Zeitsperre und «sperren, wenn der Bildschirm aus war» schon. Einstellbar: wie lange
+eine Anmeldung gilt (Standard 12 Stunden ab der Anmeldung, also auch über Mitternacht), PIN-Länge 4 oder 6 Ziffern (gilt für neue PINs; wer schon eine PIN hat, meldet sich weiter damit an) und
+ob der Tagesabschluss alle abmeldet (Standard ja). Ausschalten: Häkchen wieder entfernen – das erfasste Personal bleibt
+gespeichert. Das geht erst, wenn kein Tisch mehr offen ist, der einer Person gehört (zuerst abrechnen oder in der
+Verwaltung › Offene Tische übergeben); sonst könnte ihn kein Handheld mehr abrechnen. Die Seite **Verwaltung › Personal** steht nur im Menü, solange die persönliche Anmeldung eingeschaltet ist.
+- **Personal erfassen – direkt am Handheld:** Wer neu ist, tippt auf dem Anmelde-Bildschirm **Neu hier?**, trägt
+  Vornamen und ein **Kürzel** (2–6 Zeichen, eindeutig, z.B. die Initialen) ein und wählt zweimal die PIN. Danach gibt
+  die **Festleitung** frei: sofort am selben Gerät («Festleitung gibt jetzt frei» › eigener Name › eigene PIN), an
+  ihrem Handheld (oben auf den Namen › **Personal**) oder in der Verwaltung › **Personal**. Unbeantwortete Anfragen
+  verfallen nach 24 Stunden. Die angemeldete Festleitung kann unter **Personal › Person hinzufügen** auch selbst
+  erfassen: Name, Kürzel, Rolle, dann tippt die neue Person ihre PIN zweimal.
+- **Rollen:** Bedienung, Bedienung + Storno, Festleitung. Die Rolle der Person gilt, nicht mehr die des Geräts (nur
+  «Nur Statusanzeige» bleibt am Gerät). Am Handheld vergibt die Festleitung höchstens «Bedienung + Storno»; die Rolle
+  Festleitung vergibt nur ein Admin in der Verwaltung.
+- **Anmelden:** Namen antippen (zuoberst, wer zuletzt an diesem Gerät war; bei vielen Personen das Kürzel
+  eintippen) und die PIN eingeben. Die PIN prüft der Server. Nach 5 falschen PINs 30 Sekunden warten, nach 10 ist die
+  Person gesperrt (Festleitung oder Verwaltung gibt frei). **Ohne Verbindung** kommt nur wieder hinein, wer innerhalb
+  der eingestellten Dauer schon an diesem Gerät angemeldet war – eine neue Anmeldung braucht den Server.
+- **PIN vergessen:** Festleitung (Personal › Person › PIN zurücksetzen) oder Verwaltung; die Person wählt bei der
+  nächsten Anmeldung eine neue PIN.
+- **Abmelden:** oben auf den Namen › **Abmelden**. Wer noch offene Tische hat, behält sie (abrechnen später an einem
+  beliebigen Gerät) oder übergibt sie an eine andere Person. Der Warenkorb bleibt bei der Person.
+- **Was gehört der Person:** Bestellungen (auch solche, die ohne Verbindung warten und später gesendet werden),
+  offene Tische, Zahlungen an offenen Tischen, Rechte. Gehört ein offener Tisch ausnahmsweise einem Gerät (z.B. weil
+  die Person beim Bestellen eben gesperrt wurde), darf ihn abrechnen und übergeben, wer an genau diesem Gerät
+  angemeldet ist. Auf dem Bon steht der **Vorname**; haben zwei Personen denselben
+  Vornamen, Vorname und Kürzel («Anna (AM)»). Der **Tagesabschluss** zeigt **Abrechnung pro Person**: wie viel jemand
+  bar abgeben muss, was über Karte/TWINT/Andere lief und das Trinkgeld getrennt.
+- **Löschen:** Verwaltung › Personal › Person › Löschen, oder **Alles Personal löschen** (z.B. am Ende der Saison).
+  Bestellungen, Abschlüsse und Quittungen behalten die Namen (sie sind mit Prüfsumme gesichert). Wem noch ein offener
+  Tisch gehört, lässt sich erst nach dem Übergeben löschen.
+- **Sicherheit:** Die PIN liegt nur als Hash auf dem Pi (zusätzlich mit dem Schlüssel des Clusters verknüpft). Ein
+  Handheld bekommt nie die PINs der anderen; für das Anmelden ohne Verbindung behält es nur einen langsamen Prüfwert
+  der Personen, die auf ihm angemeldet waren, bis die Anmeldung abläuft. Anmelden, Abmelden, Freigeben, Sperren und
+  Zurücksetzen stehen im Protokoll (ohne PIN).
+
 **Testmodus zum Üben (optional):** Verwaltung › Kasse & App › Bestell-App › Testmodus: einschalten und eine **Test-PIN**
 festlegen. Mit **Test-PIN verlangen** (Standard) braucht es die PIN; ohne Häkchen startet jede Bedienung den
 Testmodus selbst (mit kurzer Rückfrage) – dann zählen aber auch Bestellungen, die jemand aus Versehen im Testmodus
@@ -858,6 +900,16 @@ der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden
 - **Ohne Bestand** (Normalfall): es wird nicht gezählt, die Felder „Noch da“ und „Warnen ab“ sind grau. **Mit Restmenge**: z.B. „Noch da 40“, „Warnen ab 10“ – jede
   Bestellung zählt herunter, bei 0 ist das Produkt ausverkauft. Ab der Warnschwelle steht „noch 8“ auf der Kachel und
   die Statusanzeige wird orange („Bratwurst: noch 8“), ausverkaufte Produkte ebenso („Bratwurst ausverkauft“).
+  **Nachschub:** Die Übersicht der Verwaltung nennt unter «Zu erledigen» alle knappen und ausverkauften Produkte, und
+  Handhelds mit der Rolle Festleitung melden einmal mit Vibration «Nachschub: Bratwurst – nur noch 8» (nach dem
+  Auffüllen über die Schwelle meldet es beim nächsten Mal wieder).
+- **Zeitpreise / Happy Hour** – Verwaltung › Produkte › Reiter **Zeitpreise** (Recht «Produkte»): «+ Zeitpreis» mit
+  Name (z.B. «Happy Hour»), Produkt oder Kategorie, Tagen, Von–Bis und festem Preis oder Rabatt in %. Während eine
+  Regel gilt, zeigen die Handhelds den Namen auf der Kachel und den alten Preis durchgestrichen; der Pi bucht den
+  Zeitpreis (auch bei der QR-Bestellung). Massgebend ist die Uhr des Pi; die Handhelds übernehmen Beginn und Ende innert
+  Sekunden. Wer genau an der Grenze kassiert, bekommt den Preis des Pi – die Abweichung steht wie bei jeder
+  Preisänderung im Abschluss («Preis beim Kassieren anders als gebucht»). Eine Regel fürs Produkt geht vor einer für
+  seine Kategorie; gelten mehrere, die günstigste. «Bis» vor «Von» = über Mitternacht, Von = Bis = ganzer Tag.
 - Reicht die Restmenge für eine Bestellung nicht (zwei Handhelds gleichzeitig), wird die ganze Bestellung abgelehnt –
   nichts wird halb gedruckt. Die Meldung nennt alle betroffenen Produkte auf einmal.
 - **Vor dem Kassieren auf den Server warten** – Verwaltung › Kasse & App › Kasse (Admin):
@@ -1213,6 +1265,15 @@ von selbst.
   (Übersicht › Uhrzeit prüfen).
 - **Handy verloren:** ein anderer Admin öffnet Benutzer › Bearbeiten und setzt den zweiten Faktor zurück; die Person
   richtet ihn bei der nächsten Anmeldung neu ein. Gibt es keinen anderen Admin: mit dem Notfall-Login.
+- **Passkeys** statt Code (Benutzermenü › Zweiter Faktor › **Passkeys**): Mit eingeschaltetem zweiten Faktor lassen
+  sich Passkeys eintragen (Fingerabdruck, Gesicht oder PIN des Geräts, Sicherheitsschlüssel; mit Passwort und Code
+  aus der App, Löschen mit Bestätigung). Danach
+  geht die Anmeldung mit «Mit Passkey anmelden» und das Bestätigen mit Passwort und «Mit Passkey bestätigen». Ein
+  Passkey funktioniert nur auf der echten FestPOS-Seite (kein Phishing). Die Browser erlauben Passkeys nur unter einem
+  Namen: die Verwaltung über **https://festpos.local:8443** öffnen (der Pi mit der Adresse für Handhelds und PC gibt
+  den Namen im Festnetz bekannt; Windows 10/11, macOS, Android und iOS finden ihn). Unter der IP-Adresse fehlen die
+  Knöpfe. Code und Wiederherstellungs-Codes gelten weiter; zweiten Faktor ausschalten oder zurücksetzen löscht die
+  Passkeys.
 - Der **Notfall-Login** hat keinen zweiten Faktor – er geht nur im FestPOS-Netz oder am Pi selbst.
 - Mit zweitem Faktor geht die Anmeldung im Browser-Dialog (Basic Auth, z.B. curl) nur noch zum **Lesen**.
 
@@ -1350,14 +1411,20 @@ gleicht das beim Tagesabschluss mit dem gezählten Bargeld und den Abrechnungen 
 1. Oben stehen alle Bestellungen seit dem letzten Abschluss: Anzahl und Nummern, bestellt, Storno, Umsatz nach
    Storno, nach Zahlart, pro Gerät und Bedienung („XCover101 (Anna)“ – für die Abrechnung mit dem Personal),
    MWST (falls eingeschaltet) und die **Prüfung** (Prüfsummen, Lücken in der
-   Nummernfolge – Lücken entstehen z.B. durch gelöschte Übungsbestellungen).
+   Nummernfolge – Lücken entstehen z.B. durch gelöschte Übungsbestellungen). Darunter, orange, die
+   **Auffälligkeiten** – Hinweise zum Nachschauen, kein Vorwurf: Stornos mehr als 20 Minuten nach der Bestellung,
+   viele Stornos an einem Gerät (ab 3 und mehr als 10 % seines Umsatzes), «Nachgebucht ohne Bon», Zahlart
+   nachträglich geändert (z.B. bar → Karte), Stornos in der Verwaltung und Übungsbestellungen während des Betriebs
+   (zählen nirgends mit). Jeweils mit Anzahl, Betrag und Bestellnummern; sie stehen auch im PDF.
 2. **Kassensturz:** Wechselgeld zu Beginn und gezähltes Bargeld eintragen. Karte und TWINT sind mit den an der
    Kasse erfassten Beträgen vorausgefüllt (mit Trinkgeld, so wie es auf deren Abrechnung steht) – mit den
    Abrechnungen von SumUp und TWINT vergleichen und korrigieren. Mit Trinkgeld zusätzlich **„Trinkgeld ausbezahlt
    (bar)“**: was am Abend bar aus der Kasse ans Personal geht (auch das Trinkgeld, das per Karte/TWINT/Payrexx kam).
    FestPOS rechnet **Bargeld laut Kasse = Wechselgeld + Umsatz + Trinkgeld − Karte − TWINT − Andere − Payrexx −
-   Trinkgeld ausbezahlt** und die **Differenz**. Eine Differenz in der Bemerkung erklären.
-3. **Tagesabschluss erstellen.** Danach sind diese Bestellungen und Stornos abgeschlossen (nicht mehr änderbar).
+   Trinkgeld ausbezahlt − Eigenverbrauch − Gutscheine + Depot-Saldo** (die letzten drei nur, wenn eingeschaltet) und die
+   **Differenz**. Eine Differenz in der Bemerkung erklären.
+3. **Tagesabschluss erstellen.** Ist ein Drucker da, ist «Danach Abschluss-Bon mit Kontrollcode drucken»
+   angekreuzt (Drucker wählbar). Danach sind diese Bestellungen und Stornos abgeschlossen (nicht mehr änderbar).
    Der Abschluss bekommt eine Nummer und eine Prüfsumme, die mit dem vorherigen Abschluss verkettet ist. Die
    Prüfsumme ist mit dem Schlüssel aus `CLUSTER_SECRET` gesichert (`h2:…`): Auch wer die Datenbank ersetzt (z.B. eine
    veränderte Sicherung einspielt), kann einen Abschluss nicht unbemerkt neu rechnen.
@@ -1367,6 +1434,21 @@ gleicht das beim Tagesabschluss mit dem gezählten Bargeld und den Abrechnungen 
 - **Prüfen** neben einem Abschluss rechnet seine Prüfsumme neu und prüft die Kette: „unverändert“ oder eine Warnung.
   Orange: „ältere Prüfsumme ohne Schlüssel“ (Abschlüsse aus früheren Versionen – stimmen, sichern aber
   weniger) oder „mit früherem Schlüssel“ (`CLUSTER_SECRET` wurde geändert – nicht falsch, aber hier nicht prüfbar).
+- **Kontrollcode auf Papier:** Jeder Abschluss hat einen Kontrollcode (16 Zeichen, z.B. `K7QD-2MXA-P4TC-9RHE`; Spalte
+  «Kontrollcode», unten im PDF und gross auf dem **Abschluss-Bon**, Knopf «Bon»). Den Bon (oder das ausgedruckte PDF)
+  mit den Zählprotokollen aufbewahren. **Mit Papier prüfen** fragt nach dem Code: stimmt er und ist die Kette ganz,
+  sind dieser und alle früheren Abschlüsse unverändert. Das hält auch gegenüber jemandem, der den Schlüssel der Kette
+  hat (Admin, Sicherung) und alles neu rechnen könnte – das Papier lässt sich nicht nachträglich ändern. Gross- und
+  Kleinschreibung, Leerzeichen und 0/O sind beim Abtippen egal; jede Prüfung steht im Protokoll.
+- **Buchhaltung** (Karte unter der Liste, ab Festleitung): **Buchungen herunterladen** für die Abschlüsse von … bis …
+  als Buchungsjournal – **Banana** (Text mit Tabulator: Date, Doc, Description, AccountDebit, AccountCredit, Amount,
+  VatCode) oder **CSV mit Semikolon** (Datum, Beleg, Text, Soll, Haben, Betrag, MWST-Code; z.B. für ClubDesk oder
+  Excel). Pro Abschluss ein Beleg «FP-Nummer»: Umsatz nach MWST-Satz (Codes V81/V26/V38) an Ertrag, Zahlungen nach
+  Zahlart (nicht erfasst = Kasse), Trinkgeld an das Konto fürs Personal, bar ausbezahltes Trinkgeld, Kassendifferenz –
+  alles über ein Durchlaufkonto, das pro Abschluss auf null aufgeht. Die Kontonummern stellt der Admin unter
+  «Konten» ein (Standard: Kasse 1000, Karte 1091, TWINT 1092, Andere 1099, Payrexx 1093, Durchlauf 1098, Ertrag
+  3200/3210/3220, Trinkgeld 2060, Kassendifferenz 3809). **Vor dem ersten echten Import** mit einer Kopie der
+  Buchhaltung ausprobieren und die Spalten im Import-Dialog zuordnen.
 - Übungsbestellungen zählen nie mit. Abschlüsse bleiben auch bei „Alle Bestellungen löschen“ erhalten und sind in
   der Sicherung. „Alle Bestellungen löschen“ löscht auch Trinkgeld und Payrexx-Zahlungen der gelöschten Bestellungen
   (die Nummern beginnen danach neu; alles steht im Abschluss).
@@ -1483,6 +1565,14 @@ Zertifikate (zugeklappt, Zustand im Titel). Die Netzwerkgeräte stehen unter Net
 (Modell, System, Version, Laufzeit, Temperatur, Speicher, RAM, Dienste, Uhrzeit, RTC-Batterie, Sicherung), **Bildschirm
 am Pi** und **Pi … neu starten / herunterfahren** nur diesen Pi; «‹ Alle Pi» führt zurück.
 
+**Arbeitsspeicher:** Bei «RAM frei» steht zusätzlich der tiefste Wert seit dem Start der App («am wenigsten frei: …»,
+alle 10 Sekunden gemessen). Am vollsten Festtag nach dem Tagesabschluss nachschauen: Bleiben 600–700 MB oder mehr frei,
+reicht der Pi. Ein Pi mit 2 GB genügt ohne Bildschirm; ist ein Bildschirm gewählt oder angeschlossen und hat der Pi
+weniger als 4 GB, warnen Übersicht, Pi-Seite und «Bildschirm am Pi» (die Statusanzeige mit Chromium braucht viel
+Speicher – besser auf einem anderen Gerät öffnen). Als Reserve hat jeder Pi Swap im Arbeitsspeicher (zram, komprimiert,
+nie auf der SD-Karte); wird es trotzdem knapp, beendet der Kernel zuerst Statusanzeige und Gästedienst, die Datenbank und
+die Kasse zuletzt.
+
 - **System neu starten / herunterfahren** (mit 3 Pi: **Alle Pi …**): alle Pi gehen gemeinsam nach
   30 Sekunden – gemeinsam, damit keiner allein ohne Mehrheit übrig bleibt. Einen einzelnen Pi (z.B. nur Pi B) neu
   starten: Pi antippen › **Pi B neu starten**; die anderen arbeiten weiter.
@@ -1511,6 +1601,96 @@ am Pi** und **Pi … neu starten / herunterfahren** nur diesen Pi; «‹ Alle Pi
   einschalten: Strom kurz ziehen und wieder einstecken. Bestellungen und Bons bleiben gespeichert.
 - Ausgeführt wird das vom Root-Helfer `festpos-display` (die App selbst hat keine Root-Rechte). Ein Auftrag,
   der älter als 10 Minuten ist (z.B. weil ein Pi gerade aus war), wird verworfen.
+
+## Zusatzfunktionen: Eigenverbrauch, Gutscheine, Depot, Menüs
+
+Alle vier sind freiwillig und standardmässig aus – Verwaltung › Kasse & App › Kasse › **Zusatzfunktionen** (nur Admin).
+Eigenverbrauch und Gutscheine erscheinen an der Kasse der Handhelds unter **«Mehr …»** in der Zahlart (auch wenn die
+Zahlart sonst nicht erfasst wird).
+
+**Eigenverbrauch der Helfer**
+- An der Kasse: «Mehr …» › **Eigenverbrauch (Helfer)** › Name (freiwillig) › «Als Eigenverbrauch buchen». Bons und
+  Restmenge wie immer, kein Geld in die Kasse. Nur für die ganze Bestellung, nicht auf einem offenen Tisch, nur mit
+  Verbindung zum Pi.
+- **Mit Kontingent** (Schalter «nur mit Helferliste und Kontingent»): Verwaltung › **Helfer, Gutscheine & Depot** – Helfer mit
+  Name, Gruppe und Stück pro Kategorie und Festtag (ab 6 Uhr; leer = ohne Grenze). An der Kasse wird der Helfer
+  gewählt; reicht das Kontingent nicht, lehnt der Pi ab («bitte anders bezahlen»).
+- **MWST:** «mit MWST (wie verkauft)» oder «ohne MWST» – mit dem Kassier klären. Ohne zählt der Eigenverbrauch im
+  Abschluss nicht zur MWST.
+- **Tagesabschluss:** Zeile «Eigenverbrauch» pro Name, Zahlart «Eigenverbrauch»; das erwartete Bargeld rechnet ihn nicht
+  mit. Export: auf das Konto «Eigenverbrauch» (Standard 5820).
+
+**Gutscheine (Sponsoren, Helfer, Preise)**
+- Verwaltung › **Helfer, Gutscheine & Depot** › Gutscheine: **Wertgutschein** (z.B. CHF 20.–; ein Rest bleibt gültig) oder
+  **Produktgutschein** (ein Stück, z.B. «1× Bier 5dl», einmal gültig), Anzahl, «gültig bis» (freiwillig) und Notiz
+  (z.B. Sponsor). Gewünschte anhaken › Drucker wählen › **Gewählte drucken**: pro Gutschein ein Bon mit QR und Code
+  `GS-XXXX-XXXX`. Ein offener Gutschein ist so gut wie Bargeld – gedruckte Bons sicher aufbewahren; verlorene
+  **ungültig machen**.
+- An der Kasse, wenn die Bestellung angekommen ist: «Mehr …» › **Gutschein** › «QR scannen» oder Code eintippen ›
+  «Prüfen» zeigt, was angerechnet wird › **einlösen**. Der Gutschein zählt als Teilzahlung, der Rest wird wie immer
+  bezahlt (auch Teilen/Einzeln). Ein Produktgutschein geht nur, wenn das Produkt in der Bestellung ist, und zählt
+  dessen Preis (inkl. Zeitpreis).
+- Nur mit Verbindung zum Pi; nicht für offene Tische, Eigenverbrauch und schon mit Karte/TWINT bezahlte Bestellungen.
+  Zwei Handhelds zugleich lösen nie mehr ein, als auf dem Gutschein ist.
+- Zurück: Ein eingelöster Gutschein lässt sich am Handheld nicht zurücknehmen; storniert die Verwaltung die **ganze**
+  Bestellung, gilt der Gutschein wieder (Wert zurück bzw. Produkt wieder offen).
+- **MWST:** Der Umsatz zählt beim Einlösen wie verkauft (mit der MWST der Produkte); der Gutschein ist nur die Zahlart.
+- **Tagesabschluss:** Zahlart «Gutschein», nicht im erwarteten Bargeld. Export: auf das Konto «Gutscheine»
+  (Standard 2030) – dort steht beim Verkauf bzw. Sponsoring die Gegenbuchung.
+
+**Depot (Becher, Geschirr)**
+- Verwaltung › **Helfer, Gutscheine & Depot** › Depot: Depot-Arten mit Betrag (z.B. Becher 2.00, Teller 5.00), darunter
+  pro Produkt die Depot-Art wählen.
+- An der Kasse: Die Kachel zeigt «+ 2.00 Depot»; im Warenkorb kommt pro Art eine Zeile «Depot Becher» dazu (ohne MWST).
+  Das Depot ist im Total, kommt aber auf keinen Bon – Küche und Bar sehen es nicht.
+- **↩ Depot zurück** (unter den Kategorien): Anzahl pro Art, dann
+  - **auszahlen** (grüner Knopf): Bargeld geht sofort aus der Kasse – braucht die Verbindung zum Pi, eine Bestellung
+    ist nicht nötig;
+  - **mit dieser Bestellung verrechnen**: erscheint als Zeile «Depot zurück (Becher)» mit Minusbetrag im Warenkorb
+    der nächsten Bestellung. Mehr zurück als die Bestellung kostet geht nicht – dann auszahlen.
+- Storno einer Bestellung nimmt ihr Depot mit zurück (die Depot-Zeile lässt sich auch einzeln stornieren).
+- **Tagesabschluss:** Depot ausgegeben, zurück (verrechnet und ausbezahlt) und **Saldo** – kein Umsatz, keine MWST.
+  Das erwartete Bargeld rechnet den Saldo mit (es ist Geld der Gäste). Export: auf das Konto «Depot» (Standard 2040).
+- QR-Bestellungen am Tisch (Gäste zahlen online) haben kein Depot.
+
+**Menüs aus Bestandteilen**
+- Erst wenn eingeschaltet, erscheint unter Produkte der Reiter **Menüs**. Das Menü ist ein gewöhnliches Produkt mit
+  Preis (z.B. «Menü Wurst & Getränk», 11.00) – **Menü einrichten**: Produkt wählen, feste Bestandteile (Bratwurst,
+  Anzahl) und Auswahlgruppen (Name «Getränk», mehrere Produkte zur Wahl).
+- An der Kasse: Kachel mit «Menü»; die Auswahl ist eine Pflicht-Option wie jede andere.
+- **Bons:** jeder Bestandteil an seinen Drucker, mit «(Menü …)»; das Menü selbst kommt auf keinen Bon. Weitere Optionen
+  des Menü-Produkts (z.B. «ohne Senf») stehen auf den Bons der festen Bestandteile. Küchen-Monitor wie gewohnt.
+- **Umsatz und MWST** auf dem Menü (Satz des Menü-Produkts); die Bestandteile erscheinen im Abschluss mit 0.00 (Menge
+  für die Saison-Auswertung). **Restmenge** zählt bei den Bestandteilen.
+- **Storno** des Menüs nimmt seine Bestandteile mit (Storno-Bons an deren Stationen).
+- Depot: beim Menü-Produkt selbst einstellen. Ausgeschaltet sind Menü-Produkte wieder gewöhnliche Produkte.
+
+## Küchen- und Bar-Monitor
+
+Ein Bildschirm pro Station (Küche, Bar …) zeigt die offenen Bestellungen dieser Station – **zusätzlich** zu den Bons;
+fällt der Bildschirm aus, läuft alles mit Papier weiter. Öffnen: Verwaltung › Geräte & Netz › Drucker › **Monitor**
+neben dem Drucker, oder direkt `https://192.168.55.10/kds.html?station=<Nummer>` (die Station lässt sich oben
+wechseln). Sehen und «Fertig» antippen dürfen: ein Tablet oder Handheld mit Gerätezertifikat (z.B. «Tablet Küche», Rolle
+«Nur Statusanzeige» ist dafür gut), der Bildschirm am Pi oder die angemeldete Verwaltung mit dem Recht
+«Druckaufträge».
+- Pro Bestellung eine Karte: Nummer, Tisch, Alter (oben grün, ab 10 Minuten orange, ab 20 Minuten rot), Positionen
+  dieser Station mit Optionen, Bemerkung und Lieferzeit, wer bestellt hat. Stornierte Positionen verschwinden.
+- **Fertig** nimmt die Karte weg; unten «Zuletzt fertig» – antippen macht sie wieder offen (aus Versehen getippt).
+- **Abholanzeige** (Knopf oben, oder `&ansicht=abholen`): grosse Nummern der Bestellungen, die in den letzten
+  15 Minuten fertig wurden – für Gäste an der Selbstbedienung (die Nummer steht auf dem Bon).
+- Farben folgen dem Gerät; `&farbe=hell` oder `&farbe=dunkel` übersteuert. Übungsbestellungen erscheinen nur, wenn
+  sie gedruckt werden («TEST»). Gezeigt werden die letzten 12 Stunden.
+
+## Mitteilungen an die Handhelds
+
+Verwaltung › **Übersicht** › **Mitteilung an die Handhelds** (ab Festleitung; eigene Rollen mit «Handhelds & Fully»
+oder «Bestellungen ändern»): kurzer Text (höchstens 200 Zeichen, z.B. «Raclette ist aus», «Tisch 12 reklamiert»), an
+**alle Handhelds** oder an eines, gültig 15 Minuten bis 4 Stunden (Standard 60 Minuten).
+- Die Handhelds zeigen sie innert 10 Sekunden als Fenster mit «OK, gelesen» und vibrieren – nicht mitten im
+  Kassieren, dann gleich danach. Jedes Handheld zeigt eine Mitteilung einmal.
+- Eine Mitteilung an alle steht zusätzlich orange auf der **Statusanzeige**, solange sie gilt.
+- Die Liste darunter zeigt pro Mitteilung, wer «OK» getippt hat («gelesen: XCover101 (Anna) …»); **Zurückziehen**
+  beendet sie sofort. Senden und Zurückziehen stehen im Protokoll.
 
 ## Statusanzeige (Bildschirm am Pi)
 
@@ -2484,6 +2664,14 @@ druckenden zuletzt).
 1. Verwaltung › **Tagesabschluss** mit Kassensturz erstellen, **PDF** und **CSV** herunterladen und mit den
    Abrechnungen von SumUp und TWINT aufbewahren (siehe „Kassenbuch“)
 2. Verwaltung › Bestellungen › **Alle Bestellungen (CSV)** herunterladen
+   - Verwaltung › **Auswertung** (ab Festleitung): die Saison aus den Tagesabschlüssen – Festtage, Umsatz (mit
+     Vorjahr), Bestellungen pro Stunde, Renner und Ladenhüter, und pro Produkt die Menge, die Menge pro Festtag, das
+     Vorjahr und ein **Einkaufsvorschlag** (Menge pro Festtag × Festtage nächstes Jahr × (1 + Reserve), Festtage und
+     Reserve einstellbar; als CSV). Ein Festtag ist das Datum, an dem ein Abschluss endet. Ausverkaufte Produkte waren
+     vielleicht stärker gefragt, als die Zahlen zeigen. Die Abschlüsse bleiben auch nach «Alle Bestellungen löschen»
+     und «Saison abschliessen» – die Auswertung geht also auch Jahre zurück (Stunden erst ab dieser Version bzw.
+     solange die Bestellungen da sind).
+   - Tagesabschluss › **Buchhaltung**: Buchungen für die Vereinsbuchhaltung (siehe «Kassenbuch»)
 3. Verwaltung › Wartung › Sicherung › **Sicherung herunterladen** (mit eigenem Passwort, zusätzlich zu den
    Sicherungen auf dem USB-Stick)
 4. Verwaltung › Wartung › Sicherung › **Alle Bestellungen löschen** – geht erst, wenn alle Bestellungen in einem

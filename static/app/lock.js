@@ -47,24 +47,28 @@ async function renewCert() {
 // ---------- PIN-Sperre (optional, in der Verwaltung eingestellt)
 // Die PIN wird lokal gegen einen gesalzenen Hash geprüft – funktioniert also auch ohne Verbindung.
 // Sie schützt vor Fremdbedienung; die eigentliche Absicherung ist das Gerätezertifikat.
+// Persönliche Anmeldung (staff.js) ersetzt die PIN fürs Gerät: gleiche Sperre, gleiche Zeitsperre, eigener Bildschirm
 const pinCfg = () => S.boot?.pin || { enabled: false };
+const lockOn = () => staffOn() || !!pinCfg().enabled;
 function touchActivity() { if (!S.locked) store.set("lastActive", Date.now()); }
-function pinNeededAtStart() { return !!pinCfg().enabled && !store.get("unlocked", false); }
+function pinNeededAtStart() { return staffOn() ? !staffValid() || !store.get("unlocked", false) : !!pinCfg().enabled && !store.get("unlocked", false); }
 function lock() {
-  if (!pinCfg().enabled || S.locked) return;
+  if (!lockOn() || S.locked) return;
   S.locked = true; store.set("locked", true); store.set("unlocked", false);
+  if (staffOn()) staffLockStart();
   closeOverlays(); showLock();
 }
 function checkLock() {
   const pin = pinCfg();
-  if (!pin.enabled) { if (S.locked) { S.locked = false; store.set("locked", false); hideLock(); } return; }
-  if (!store.get("unlocked", false)) return lock();
+  if (!lockOn()) { if (S.locked) { S.locked = false; store.set("locked", false); hideLock(); } return; }
+  if (!store.get("unlocked", false) || (staffOn() && !staffValid())) return lock();
   const idle = (pin.idle_minutes || 0) * 60000;
   if (idle && Date.now() - store.get("lastActive", Date.now()) > idle) lock();
 }
 // PIN als Punkte: ● getippt, ○ fehlt noch – so passt auch eine 8-stellige PIN auf 360 px und der Text bleibt einzeilig
 const pinDots = (n, len) => "●".repeat(n) + (len > n ? `<i>${"○".repeat(len - n)}</i>` : "");
 function showLock() {
+  if (staffOn()) return showStaffLock();
   let el = $("#lock");
   if (!el) { el = document.createElement("div"); el.id = "lock"; el.className = "lock"; document.body.appendChild(el); }
   el.innerHTML = `<section class="view table-view">
@@ -114,11 +118,15 @@ function applyTestLook() {
 // Statusanzeige/Verwaltung, admin = in der Verwaltung ganz ausgeschaltet
 function setTest(on, how = "app") {
   if (S.tour) endTour();
-  if (!on) { store.del("cart.test"); store.del("cartTable.test"); }      // Übungsreste nicht aufheben
+  if (!on) {                                                           // Übungsreste nicht aufheben (auch pro Person)
+    ["cart.test", "cartTable.test", "depot.test"].forEach((k) => store.del(k));   // auch verrechnetes Übungsdepot
+    if (S.test) { store.del(cartKey("cart")); store.del(cartKey("cartTable")); store.del(cartKey("depot")); }
+  }
   if (S.test !== !!on) reportTest(!!on, how);
   S.test = !!on;
   store.set("test", S.test);
   S.cart = loadCart();
+  S.depotBack = store.get(cartKey("depot"), null);
   S.table = null; S.input = ""; S.pay = null;
   applyTestLook();
   S.view = "table";

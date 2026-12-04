@@ -35,9 +35,11 @@ FESTPOS_SCRIPTS=(
   "festpos-os-update festpos-os-update 0755"
   "festpos-krypt festpos-krypt 0755"
   "festpos-netz festpos-netz 0755"
+  "festpos-name festpos-name 0755"
 )
 UDEV_RULE=$R/etc/udev/rules.d/99-festpos-usb.rules     # USB-Stick mit Update -> festpos-usb@.service
 UDEV_HANDY=$R/etc/udev/rules.d/99-festpos-handy-usb.rules   # Handy per USB -> festpos-handy-usb@.service (T2)
+SWAP_CONF=$R/etc/rpi/swap.conf.d/80-festpos.conf        # Swap nur als zram (rpi-swap), nie auf der SD-Karte
 
 festpos_version() {             # festpos_version VERZEICHNIS -> Versionsnummer (Datei VERSION, früher in main.py)
   if [ -f "$1/VERSION" ]; then tr -d '[:space:]' < "$1/VERSION"; return; fi
@@ -92,6 +94,7 @@ festpos_system_files() {        # alle Dateien, die festpos_install_system schre
   echo "$R/etc/tmpfiles.d/festpos.conf"
   echo "$UDEV_RULE"
   echo "$UDEV_HANDY"
+  echo "$SWAP_CONF"
   echo "$R/etc/sudoers.d/festpos"                      # gab es bis 2026.10.10-5 (sudo für die Uhrzeit)
   echo "$RQ_BIN/rqlited"                               # rqlite: mitgesichert, damit «Zurück» auch rqlite zurücknimmt
   echo "$RQ_BIN/rqlite"
@@ -145,6 +148,8 @@ festpos_install_system() {      # festpos_install_system QUELLE -> Skripte, Dien
   install -m 0644 "$src/deploy/festpos-tmpfiles.conf" "$R/etc/tmpfiles.d/festpos.conf"
   install -m 0644 "$src/deploy/festpos-usb.rules" "$UDEV_RULE"
   install -m 0644 "$src/deploy/festpos-handy-usb.rules" "$UDEV_HANDY"
+  install -d "${SWAP_CONF%/*}"
+  install -m 0644 "$src/deploy/festpos-swap.conf" "$SWAP_CONF"     # wirkt ab dem nächsten Neustart
   # Die App braucht kein sudo mehr (Uhrzeit über festpos-settime.path, REV-050)
   rm -f "$R/etc/sudoers.d/festpos"
   if [ -z "$R" ]; then
@@ -177,6 +182,10 @@ festpos_install_system() {      # festpos_install_system QUELLE -> Skripte, Dien
     # Drucker im eigenen VLAN (Verwaltung › Drucker): bei jedem Start und nach jeder Änderung einrichten
     systemctl enable festpos-druckernetz.service >/dev/null 2>&1 || true
     systemctl enable --now festpos-druckernetz.path >/dev/null 2>&1 || true
+    # festpos.local im Festnetz (mDNS, für Passkeys der Verwaltung): auf dem Pi mit der Adresse für Handhelds und PC
+    systemctl enable avahi-daemon.service >/dev/null 2>&1 || true
+    systemctl enable festpos-name.service >/dev/null 2>&1 || true
+    systemctl restart festpos-name.service >/dev/null 2>&1 || true
     udevadm control --reload-rules 2>/dev/null || true
     # Benutzer des Tunnels (festpos-tunnel.service, Review 2026-11 S4): schon beim Update, nicht erst beim nächsten
     # Start – sonst startete der Tunnel bis dahin nicht mehr. Die Firewall-Regel dazu kommt mit festpos-node.

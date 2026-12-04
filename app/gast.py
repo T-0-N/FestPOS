@@ -136,8 +136,10 @@ def menu(table: str, sig: str) -> dict:
     cfg = config()
     cats = rt.store.query("SELECT id, name, color, sort FROM categories ORDER BY sort, name")
     prods = []
-    for p in rt.store.query("SELECT id, name, price_cents, category_id, image_id, sort, options, soldout, stock "
-                            "FROM products WHERE active=1 ORDER BY sort, name"):
+    from . import pricing                                    # F7: Zeitpreise wie an der Kasse
+    for p in pricing.apply_to_products(rt.store, rt.store.query(
+            "SELECT id, name, price_cents, category_id, image_id, sort, options, soldout, stock "
+            "FROM products WHERE active=1 ORDER BY sort, name")):
         opts = options_mod.loads(p["options"])
         prods.append({"id": p["id"], "name": p["name"], "price": p["price_cents"], "category_id": p["category_id"],
                       "image": f"/media/{p['image_id']}" if p["image_id"] else None,
@@ -180,9 +182,10 @@ def _validate_lines(lines: list[LineIn]) -> tuple[list[dict], int]:
     """Nur aktive, verfügbare Produkte; Optionen nur aus der Liste, Pflichtgruppen gewählt. -> (Positionen, Rappen)."""
     pids = {x.product_id for x in lines}
     marks = ",".join("?" * len(pids))
-    prods = {p["id"]: p for p in rt.store.query(
-        f"SELECT id, name, price_cents, options, soldout, stock FROM products WHERE active=1 AND id IN ({marks})",
-        tuple(pids))}
+    from . import pricing                                    # F7: Zeitpreise wie an der Kasse
+    prods = {p["id"]: p for p in pricing.apply_to_products(rt.store, rt.store.query(
+        f"SELECT id, name, price_cents, category_id, options, soldout, stock FROM products WHERE active=1 AND id IN ({marks})",
+        tuple(pids)))}
     out, total, need = [], 0, {}
     for x in lines:
         p = prods.get(x.product_id)

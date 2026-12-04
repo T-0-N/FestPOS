@@ -51,11 +51,30 @@ function secCard(sec) {
           ${esc(secText(e.action, e.details || {}))}</td></tr>`).join("")}</tbody></table></div>
     <p class="hint">${th("admin.sec.hint")}</p></div>`;
 }
+// F6: Mitteilung an die Handhelds (ab Festleitung) – Fenster mit «OK» auf den Handhelds, an alle auch Statusanzeige
+const msgOk = () => can(["devices", "orders_edit"]);
+function msgCard(m) {
+  if (!m) return "";
+  const act = m.messages.filter((x) => x.active), old = m.messages.filter((x) => !x.active).slice(0, 5);
+  const line = (x) => `<li class="${x.active ? "" : "muted"}"><b>${esc(x.text)}</b>
+    <span class="hint">${esc(x.target_name ? t("admin.msg.to_one", { name: x.target_name }) : t("admin.msg.to_all"))} · ${esc(fmtTime(x.created_at))}
+      · ${esc(x.seen.length ? t("admin.msg.seen", { list: x.seen.join(", ") }) : t("admin.msg.seen_none"))}</span>
+    ${x.active ? `<button type="button" class="btn sm" data-msg-end="${x.id}">${th("admin.msg.end")}</button>` : ""}</li>`;
+  return `<form class="card" id="msgform"><h3>${th("admin.msg.title")}</h3>
+    <div class="form"><label class="grow">${th("admin.msg.text")}<input name="text" maxlength="200" required placeholder="${th("admin.msg.example")}"></label>
+      <label>${th("admin.msg.target")}<select name="target"><option value="">${th("admin.msg.all")}</option>
+        ${m.phones.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
+      <label>${th("admin.msg.minutes")}<select name="minutes">${[15, 30, 60, 120, 240].map((n) => `<option value="${n}" ${n === 60 ? "selected" : ""}>${th("admin.msg.min_n", { count: n })}</option>`).join("")}</select></label>
+      <button class="btn pri">${th("admin.msg.send")}</button></div>
+    <p class="hint">${th("admin.msg.hint")}</p>
+    ${act.length || old.length ? `<ul class="msg-list">${[...act, ...old].map(line).join("")}</ul>` : ""}</form>`;
+}
 RENDER.overview = async () => {
-  const [stats, printers, sys, system, sec] = await Promise.all([
+  const [stats, printers, sys, system, sec, msgs] = await Promise.all([
     guard(() => api("GET", "/stats")), guard(() => api("GET", "/printers")),
     can("admin") ? api("GET", "/system/certs").catch(() => null) : null, api("GET", "/system").catch(() => null),
     can("audit") ? api("GET", "/security").catch(() => null) : null,
+    msgOk() ? api("GET", "/messages").catch(() => null) : null,
   ]);
   setSystem(system);
   if (!stats) return;
@@ -65,6 +84,9 @@ RENDER.overview = async () => {
   const show = (pg) => ` – <a href="#${pg}" data-page="${pg}">${th("admin.common.show")}</a>`;
   const todo = [
     stats.certs_expiring ? ["warn", "", th("admin.overview.certs_expiring", { count: stats.certs_expiring }) + show("devices/list")] : null,
+    can(["catalog", "stock"]) && stats.stock_low?.length ? ["warn", "stock-low", th("admin.overview.stock_low", {
+      list: stats.stock_low.map((p) => (p.soldout ? t("admin.overview.stock_out", { name: p.name }) : t("admin.overview.stock_left", { name: p.name, count: p.stock }))).join(", ") })
+      + show("products/products")] : null,
     stats.test_devices?.length ? ["warn", "", th("admin.overview.test_devices", { count: stats.test_devices.length }) + show("devices/list")] : null,
     can("admin") && stats.restore ? [stats.restore.bad ? "bad" : stats.restore.open ? "warn" : "ok", "restore-open",
       `${stats.restore.open ? th("admin.overview.restore_open", { count: stats.restore.open }) : `${th("admin.overview.restore_ok")} ✓`} – <a href="#maint/backup" data-page="maint/backup">${th("admin.overview.restore_link")}</a>`] : null,
@@ -78,6 +100,8 @@ RENDER.overview = async () => {
       pis: system.nodes.filter(osOld).map((n) => piName(n.id)).join(", ") }) + show("maint/update")] : null,
     (system?.nodes || []).some(hardenOpen) ? ["warn", "harden-open", th("admin.harden.overview", {
       pis: system.nodes.filter(hardenOpen).map((n) => piName(n.id)).join(", "), count: system.nodes.filter(hardenOpen).length }) + show("devices/pi")] : null,
+    (system?.nodes || []).some((n) => n.screen_ram_low) ? ["warn", "screen-ram", th("admin.display.ram_overview", {
+      pis: system.nodes.filter((n) => n.screen_ram_low).map((n) => piName(n.id)).join(", ") }) + show("devices/pi")] : null,
     can("admin") && (system?.nodes || []).some(kryptPending) ? ["bad", "krypt-open", th("admin.krypt.overview_open", {
       pis: system.nodes.filter(kryptPending).map((n) => piName(n.id)).join(", ") }) + show("devices/pi")] : null,
     can("admin") && (system?.nodes || []).some(kryptOff) ? ["warn", "krypt-off", th("admin.krypt.overview_off", {
@@ -98,6 +122,7 @@ RENDER.overview = async () => {
     ${secCard(can("audit") ? sec : null)}
     ${todo.length ? `<div class="card todo"><h3>${th("admin.overview.todo")}</h3><ul class="chk">
       ${todo.map(([cls, extra, html]) => `<li class="${cls} ${extra}"><span class="todo-t">${html}</span></li>`).join("")}</ul></div>` : ""}
+    ${msgCard(msgs)}
     <div class="card"><h3>${th("admin.nav.printers")}</h3>
       ${printers?.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>${th("admin.printers.printer")}</th><th>${th("admin.printers.address")}</th><th class="num">${th("admin.printers.waiting")}</th><th class="num">${th("admin.printers.problems")}</th><th>${th("admin.printers.state")}</th></tr></thead><tbody>
         ${printers.map((p) => {
@@ -108,6 +133,22 @@ RENDER.overview = async () => {
         }).join("")}</tbody></table></div>` : `<p class="hint">${th("admin.overview.no_printer")} <a href="#devices/printers" data-page="devices/printers">${th("admin.overview.add_printer")}</a></p>`}
     </div>
 `;
+  $("#msgform")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector(".btn.pri");
+    btn.disabled = true;
+    const ok = await guard(() => api("POST", "/messages", { text: f.text.value.trim(), target: f.target.value, minutes: Number(f.minutes.value) }),
+      t("admin.msg.sent"));
+    btn.disabled = false;
+    if (ok) RENDER.overview();
+  });
+  $("#msgform")?.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-msg-end]");
+    if (!b) return;
+    b.disabled = true;
+    if (await guard(() => api("POST", `/messages/${b.dataset.msgEnd}/end`, {}))) RENDER.overview();
+    else b.disabled = false;
+  });
   $("#sec-seen")?.addEventListener("click", async (e) => {
     e.target.disabled = true;
     if (await guard(() => api("POST", `/security/seen?upto=${e.target.dataset.upto}`))) RENDER.overview();

@@ -41,7 +41,7 @@ def notes(tag: str) -> str:
 | `festpos.zip` + `festpos.zip.sig` | Update für laufende Pi (Verwaltung › Wartung › Update, USB-Stick oder «Aus dem Internet») |
 | `festpos-tap.apk` | Begleit-App für Karte/TWINT mit NFC über Payrexx (nur mit Payrexx, ungetestet) |
 | `FestPOS-Kurzanleitung.pdf` | Kurzanleitung für Bedienung und Festleitung |
-| `SHA256SUMS` | Prüfsummen aller Dateien |
+| `SHA256SUMS` + `SHA256SUMS.sig` | Prüfsummen aller Dateien, signiert mit dem Update-Schlüssel des Projekts |
 | `festpos.zip.cdx.json`, `festpos-<VERSION>.img.xz.cdx.json` | Paketliste (SBOM, CycloneDX): Python-Pakete, rqlite, beim Image alle Debian-Pakete |
 
 Die Pi nehmen nur ein `festpos.zip` an, das mit dem Update-Schlüssel des Projekts signiert ist (`festpos.zip.sig`).
@@ -54,6 +54,13 @@ Herkunftsnachweis. Prüfen mit der GitHub-Kommandozeile (`gh`):
 ```
 gh attestation verify festpos.zip -R T-0-N/FestPOS
 gh attestation verify festpos-<VERSION>.img.xz -R T-0-N/FestPOS
+```
+
+Ohne GitHub-Konto: `SHA256SUMS` und `SHA256SUMS.sig` neben das Image legen und mit dem Projekt prüfen (braucht Python
+und `ssh-keygen`, unter Windows 10/11 dabei):
+
+```
+python3 tools/image_pruefen.py festpos-<VERSION>.img.xz
 ```""")
     return "\n".join(out).strip() + "\n"
 

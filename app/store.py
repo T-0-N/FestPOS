@@ -197,12 +197,138 @@ MIGRATIONS = [
     # T46: spät bestätigt zu einer bar abgeschlossenen Bestellung – die Verwaltung entscheidet (zurück oder nachbuchen)
     "ALTER TABLE payrexx_payments ADD COLUMN late TEXT",
     "ALTER TABLE users ADD COLUMN totp TEXT",                 # zweiter Faktor (twofa.py, T-0-N/FestPOS#9)
+    # S5: Passkeys der Verwaltung (app/passkey.py) – ältere Datenbanken: Tabelle anlegen
+    """CREATE TABLE IF NOT EXISTS passkeys (                         -- Passkeys der Verwaltung (app/passkey.py, S5)
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL,
+    cred_id     TEXT    NOT NULL UNIQUE,                  -- Kennung (base64url)
+    public_key  TEXT    NOT NULL,                         -- öffentlicher Schlüssel, DER (base64)
+    alg         INTEGER NOT NULL,                         -- -7 ES256 | -8 EdDSA | -257 RS256
+    sign_count  INTEGER NOT NULL DEFAULT 0,
+    name        TEXT,
+    created_at  TEXT    NOT NULL,
+    last_used   TEXT
+)""",
+    "CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id)",
+    """CREATE TABLE IF NOT EXISTS passkey_used (                     -- benutzte Challenges (einmalig, app/passkey.py)
+    token       TEXT    PRIMARY KEY,                      -- SHA-256 des Challenge-Tokens
+    expires     REAL    NOT NULL
+)""",
+    # F1: Eigenverbrauch der Helfer (app/selfuse.py)
+    """CREATE TABLE IF NOT EXISTS helpers (                          -- Helfer für den Eigenverbrauch (app/selfuse.py, F1)
+    id      INTEGER PRIMARY KEY,
+    name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    grp     TEXT,
+    quota   TEXT,                                         -- JSON {Kategorie-ID: Stück pro Festtag}, leer = ohne
+    active  INTEGER NOT NULL DEFAULT 1
+)""",
+    """CREATE TABLE IF NOT EXISTS selfuse_uses (                     -- Bestellung als Eigenverbrauch gebucht (F1)
+    order_id   INTEGER PRIMARY KEY,
+    helper_id  INTEGER,
+    name       TEXT,
+    created_at TEXT    NOT NULL,
+    by_who     TEXT
+)""",
+    # F1: Gutscheine (app/vouchers.py)
+    """CREATE TABLE IF NOT EXISTS vouchers (                         -- Gutscheine (app/vouchers.py, F1)
+    id          INTEGER PRIMARY KEY,
+    code        TEXT    NOT NULL UNIQUE,                  -- GS-XXXX-XXXX (auch im QR)
+    kind        TEXT    NOT NULL,                         -- value (Wert, Rest bleibt) | product (ein Stück, einmal)
+    value_cents INTEGER NOT NULL DEFAULT 0,
+    left_cents  INTEGER NOT NULL DEFAULT 0 CHECK (left_cents >= 0),
+    product_id  INTEGER,
+    used        INTEGER NOT NULL DEFAULT 0,
+    note        TEXT,
+    valid_until TEXT,                                     -- JJJJ-MM-TT, leer = unbegrenzt
+    created_at  TEXT    NOT NULL,
+    voided_at   TEXT
+)""",
+    """CREATE TABLE IF NOT EXISTS voucher_uses (                     -- eingelöste Gutscheine (F1)
+    id          INTEGER PRIMARY KEY,
+    voucher_id  INTEGER NOT NULL,
+    order_id    INTEGER NOT NULL,
+    item_id     INTEGER,                                  -- Produktgutschein: diese Position
+    cents       INTEGER NOT NULL,
+    pay_key     TEXT    NOT NULL,                         -- Teilzahlung (order_payments.key)
+    created_at  TEXT    NOT NULL,
+    by_who      TEXT,
+    undone_at   TEXT                                      -- ganze Bestellung storniert: Gutschein wieder gültig
+)""",
+    # F2: Depot (app/depot.py)
+    "ALTER TABLE products ADD COLUMN depot_id INTEGER",
+    "ALTER TABLE order_items ADD COLUMN depot_id INTEGER",
+    # Menüs aus Bestandteilen (app/menus.py)
+    "ALTER TABLE products ADD COLUMN menu TEXT",
+    "ALTER TABLE order_items ADD COLUMN menu_line INTEGER",
+    """CREATE TABLE IF NOT EXISTS depot_kinds (                      -- Depot-Arten (app/depot.py, F2): Becher, Teller …
+    id      INTEGER PRIMARY KEY,
+    name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    cents   INTEGER NOT NULL CHECK (cents > 0),
+    sort    INTEGER NOT NULL DEFAULT 0,
+    active  INTEGER NOT NULL DEFAULT 1
+)""",
+    """CREATE TABLE IF NOT EXISTS depot_returns (                    -- Depot zurück, bar ausbezahlt (F2)
+    id          INTEGER PRIMARY KEY,
+    key         TEXT    NOT NULL UNIQUE,                  -- vom Handy «<Schlüssel>:<Art>»: nochmals senden = gleich
+    depot_id    INTEGER,
+    name        TEXT    NOT NULL,                         -- Art zum Zeitpunkt
+    qty         INTEGER NOT NULL CHECK (qty > 0),
+    cents       INTEGER NOT NULL,                         -- negativ: aus der Kasse
+    test        INTEGER NOT NULL DEFAULT 0,
+    by_device   TEXT,
+    created_at  TEXT    NOT NULL,
+    closing_id  INTEGER
+)""",
+    # F7: Zeitpreise / Happy Hour (app/pricing.py)
+    """CREATE TABLE IF NOT EXISTS price_rules (                      -- Zeitpreise/Happy Hour (app/pricing.py, F7)
+    id          INTEGER PRIMARY KEY,
+    name        TEXT,
+    product_id  INTEGER,                                  -- Produkt ODER Kategorie
+    category_id INTEGER,
+    days        TEXT    NOT NULL DEFAULT '1234567',       -- 1=Mo … 7=So
+    start       TEXT    NOT NULL,                         -- HH:MM
+    end         TEXT    NOT NULL,                         -- HH:MM (kleiner als start = über Mitternacht)
+    kind        TEXT    NOT NULL,                         -- price (Rappen) | percent (Rabatt)
+    value       INTEGER NOT NULL,
+    active      INTEGER NOT NULL DEFAULT 1
+)""",
+    # F5: Küchen- und Bar-Monitor (app/kds.py)
+    """CREATE TABLE IF NOT EXISTS kds_done (                         -- Küchen-/Bar-Monitor: Bestellung an Station fertig (app/kds.py, F5)
+    order_id    INTEGER NOT NULL,
+    station_id  INTEGER NOT NULL,
+    done_at     TEXT    NOT NULL,
+    by_who      TEXT,
+    PRIMARY KEY (order_id, station_id),
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+)""",
+    # F6: Mitteilungen an die Handhelds (app/messages.py)
+    """CREATE TABLE IF NOT EXISTS messages (                         -- Mitteilungen an die Handhelds (app/messages.py, F6)
+    id          INTEGER PRIMARY KEY,
+    text        TEXT    NOT NULL,
+    target      TEXT,                                     -- NULL = alle Handhelds, sonst Geräte-ID
+    by_user     TEXT,
+    created_at  TEXT    NOT NULL,
+    expires_at  TEXT    NOT NULL,
+    ended_at    TEXT                                      -- zurückgezogen
+)""",
+    """CREATE TABLE IF NOT EXISTS message_seen (                     -- wer eine Mitteilung gelesen hat («OK»)
+    message_id  INTEGER NOT NULL,
+    device_id   TEXT    NOT NULL,
+    device      TEXT,
+    at          TEXT    NOT NULL,
+    PRIMARY KEY (message_id, device_id)
+)""",
     "UPDATE payrexx_payments SET closing_id=(SELECT o.closing_id FROM orders o WHERE o.id=payrexx_payments.order_id) "
     "WHERE closing_id IS NULL AND status='confirmed' AND EXISTS (SELECT 1 FROM orders o WHERE "
     "o.id=payrexx_payments.order_id AND o.closing_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM corrections c "
     "WHERE c.key = 'late:' || payrexx_payments.id) "
     # läuft bei jedem Start: spät bestätigte (T46: offen/entschieden, zu viel bezahlt) waren in keinem Abschluss
     "AND late IS NULL AND COALESCE(error, '') <> 'overpaid'",
+    # Persönliche Anmeldung (app/staff.py; die Tabelle staff legt schema.sql an): wer bestellt bzw. kassiert hat
+    "ALTER TABLE orders ADD COLUMN staff_id INTEGER",
+    "ALTER TABLE tab_payments ADD COLUMN staff_id INTEGER",
+    "ALTER TABLE tab_payments ADD COLUMN staff TEXT",
+    "ALTER TABLE staff ADD COLUMN pin_len INTEGER",
 ]
 
 Params = Sequence[Any]

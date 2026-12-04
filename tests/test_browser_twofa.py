@@ -50,7 +50,9 @@ def test_setup_login_and_confirm(server, browser, width):  # noqa: F811
     name = f"Ada{width}"
     assert c.post("/api/admin/users", auth=AUTH, json={"name": name, "role": "admin", "password": PW}).status_code == 200
     ctx, page, errs = _open(browser, base, width)
-    page.fill("#user", name)
+    page.wait_for_selector("#user")
+    assert page.evaluate("document.activeElement.id") == "user"           # gleich den Benutzer tippen
+    page.keyboard.type(name)
     page.fill("#pw", PW)
     page.press("#pw", "Enter")
     # Pflicht für Admin: Einrichten kommt von selbst, «Später» dreimal
@@ -81,8 +83,12 @@ def test_setup_login_and_confirm(server, browser, width):  # noqa: F811
     page.press("#pw", "Enter")
     page.wait_for_selector("#code")
     assert name in page.inner_text("#login")
+    # Passwort-Manager (Bitwarden …): Feld als Einmal-Code erkennbar, Benutzer im selben Formular
+    assert page.evaluate("[document.activeElement.id, code.name, code.autocomplete, "
+                         "document.querySelector('#login input[autocomplete=username]').value]") == ["code", "totp", "one-time-code", name]
     _fits(page, width)
     page.click("#use-recovery")
+    assert page.get_attribute("#code", "name") == "recovery" and page.get_attribute("#code", "autocomplete") == "off"
     page.fill("#code", "AAAA-AAAA")
     page.press("#code", "Enter")
     page.wait_for_selector("#login .err")
@@ -102,7 +108,7 @@ def test_setup_login_and_confirm(server, browser, width):  # noqa: F811
     page.wait_for_selector(".confirm-dlg[open]")
     _fits(page, width)
     page.fill(".confirm-dlg [name=password]", PW)
-    page.fill(".confirm-dlg [name=code]", codes[1])
+    page.fill(".confirm-dlg [name=totp]", codes[1])
     page.click(".confirm-dlg .btn.pri")
     _until(page, "!document.querySelector('.confirm-dlg')")
     page.wait_for_selector(f"tr[data-uid] >> text=Ben{width}")
@@ -125,7 +131,7 @@ def test_emergency_confirm_without_code_and_cancel(server, browser):  # noqa: F8
     page.fill("#idle-min", "45")
     page.click("#idle-form .btn.pri")
     page.wait_for_selector(".confirm-dlg[open]")
-    assert page.locator(".confirm-dlg [name=code]").count() == 0
+    assert page.locator(".confirm-dlg [name=totp]").count() == 0
     page.click(".confirm-dlg [data-x]")                                  # Abbrechen: nichts geändert
     page.wait_for_selector(".toast.bad")
     assert "Nicht bestätigt" in page.inner_text(".toast")

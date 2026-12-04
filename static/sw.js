@@ -6,8 +6,8 @@ const VERSION = "festpos-__FESTPOS_VERSION__";   // setzt der Server aus der Dat
 const SHELL = [
   "/", "/index.html", "/app.css", "/common.js", "/i18n.js", "/app.js", "/manifest.webmanifest",
   // die übrigen Skripte der App (index.html, gleiche Reihenfolge) – fehlt eines, startet die App offline nicht
-  "/app/device.js", "/app/net.js", "/app/view.js", "/app/plan.js", "/app/tabs.js", "/app/order.js", "/app/send.js", "/app/pay.js",
-  "/app/payment.js", "/app/payrexx.js", "/app/storno.js", "/app/lock.js", "/app/settings.js", "/app/tour.js", "/app/sheets.js",
+  "/app/device.js", "/app/net.js", "/app/view.js", "/app/plan.js", "/app/tabs.js", "/app/order.js", "/app/depot.js", "/app/send.js", "/app/pay.js",
+  "/app/payment.js", "/app/payrexx.js", "/app/storno.js", "/app/lock.js", "/app/staff.js", "/app/settings.js", "/app/tour.js", "/app/sheets.js",
   "/app/scanner.js", "/app/input.js", "/app/start.js",
   "/fonts/barlow-condensed-latin-500-normal.woff2",
   "/fonts/barlow-condensed-latin-600-normal.woff2",

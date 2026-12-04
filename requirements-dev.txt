@@ -1,6 +1,6 @@
 # Nur für Tests und CI (nicht auf dem Pi): feste Versionen
 pytest==9.2.0
-httpx2==2.16.2
-ruff==0.16.8
-mypy==2.3.1               # Typprüfung der Kassen-Module (pyproject.toml, tools/check.sh)
-playwright==1.63.0        # Browser-Rauchtest (tests/test_browser.py); Chromium: python -m playwright install chromium
+httpx2==2.17.0
+ruff==0.17.6
+mypy==2.4.1               # Typprüfung der Kassen-Module (pyproject.toml, tools/check.sh)
+playwright==1.65.2        # Browser-Rauchtest (tests/test_browser.py); Chromium: python -m playwright install chromium

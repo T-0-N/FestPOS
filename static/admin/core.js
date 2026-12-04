@@ -91,6 +91,9 @@ export async function api(method, path, body, { raw = false, again = false } = {
   }
   return data;
 }
+// Karte, deren Daten nicht geladen werden konnten (Netz, Server): Fehler zeigen statt «ausgeschaltet» oder «leer»
+export const loadErrorCard = (titleKey, tab = "") => `<div class="card"${tab ? ` data-in="${tab}"` : ""}><h3>${th(titleKey)}</h3>
+  <p class="err">${th("admin.common.load_failed")}</p><button type="button" class="btn" data-reload>${th("admin.common.reload")}</button></div>`;
 export async function guard(fn, okMsg) {
   try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
   catch (e) { if (!(e instanceof ApiError && e.message === t("admin.login.not_logged_in"))) toast(e.message, true); return undefined; }

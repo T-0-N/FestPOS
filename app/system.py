@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from . import backup, fully, fully_apk, i18n, printer_net, update as update_mod
 from .core import APP_VERSION, Config, Throttle, admin, cluster_info, db, log, require_cluster_secret, rt
-from .display import _display_cfg, _display_nodes, _display_sync, _display_update
+from .display import _display_cfg, _display_nodes, _display_sync, _display_update, screen_in_use
 
 router = APIRouter()
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
@@ -41,6 +41,10 @@ NOTICE_AFTER = 180  # nach dem Zeitpunkt noch so lange melden (Neustart dauert);
 NOTICE_KEY = "power_notice"
 STARTED = time.time()                                 # Start dieses Servers: später gestartet = Auftrag erledigt
 _phone_tasks: dict[str, asyncio.Task] = {}
+# Bildschirm am Pi (Statusanzeige mit Chromium) braucht Arbeitsspeicher: unter dieser Grösse warnt die Verwaltung.
+# Ein Pi mit 4 GB meldet etwas weniger (Grafikspeicher, Kernel) – darum 3.5 GiB.
+SCREEN_RAM_MIN = int(3.5 * 1024 ** 3)
+_ram_low: dict = {}  # tiefster freier Arbeitsspeicher seit dem Start der App: {"free": Bytes, "at": Zeit}
 PEER_MAX_AGE = 30   # Antwort eines anderen Pi so lange als «live» verwenden (er wird alle 10 s gefragt, T9)
 # Was in die Datenbank kommt (node_info.<pi>), wenn es sich ändert. Temperatur, freier Speicher und Laufzeit ändern
 # ständig: die gibt es nur live (dieser Pi selbst, die anderen über /api/internal/node). Jeder Schreibzugriff geht
@@ -165,6 +169,11 @@ def local_info() -> dict:
             mem[k] = int(v.split()[0]) * 1024
     if mem.get("MemTotal"):
         info["ram_total"], info["ram_free"] = mem["MemTotal"], mem.get("MemAvailable")
+    free = mem.get("MemAvailable")
+    if free is not None and (not _ram_low or free < _ram_low["free"]):    # alle 10 s gemessen (Monitor), nur im RAM
+        _ram_low.update(free=free, at=int(time.time()))
+    if _ram_low:
+        info["ram_low"], info["ram_low_at"] = _ram_low["free"], _ram_low["at"]
     data = os.environ.get("FESTPOS_DATA", "/var/lib/festpos")
     try:
         du = shutil.disk_usage(data if os.path.isdir(data) else "/")
@@ -258,6 +267,17 @@ def _info_of(n: str, now: float) -> tuple[dict, int | None]:
     return data, int(now - last) if last else None
 
 
+def ram_small(info: dict) -> bool:
+    """Weniger als 4 GB Arbeitsspeicher (unbekannt: nein)."""
+    total = info.get("ram_total")
+    return isinstance(total, int) and 0 < total < SCREEN_RAM_MIN
+
+
+def screen_ram_low(node: str, info: dict) -> bool:
+    """Bildschirm an einem Pi mit weniger als 4 GB: die Statusanzeige (Chromium) braucht viel Arbeitsspeicher."""
+    return ram_small(info) and screen_in_use(node)
+
+
 def nodes(info: dict | None = None) -> list[dict]:
     """Alle Pi mit Rolle, Erreichbarkeit und Infos (live bzw. zuletzt gemeldet)."""
     info = cluster_info() if info is None else info
@@ -269,7 +289,8 @@ def nodes(info: dict | None = None) -> list[dict]:
         st = raw.get(n) or {}
         here = n == Config.node
         out.append({"id": n, "here": here, "leader": bool(st.get("leader")) if raw else rt.spooler.is_leader if here else False,
-                    "reachable": bool(st.get("reachable")) if raw else True, "info": data, "info_age": age})
+                    "reachable": bool(st.get("reachable")) if raw else True, "info": data, "info_age": age,
+                    "screen_ram_low": screen_ram_low(n, data)})
     return out
 
 

@@ -13,6 +13,7 @@ from . import auth, backup as backup_mod, device_ids, fully, i18n, ledger, monit
 from . import ledger_base as lb
 from .core import admin, admin_cert_ok, current_user, db, forget_cert_only, rt
 from .i18n import t
+from .store import StoreError
 
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
 
@@ -42,6 +43,10 @@ class SettingsIn(BaseModel):
     pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
     pin_idle_minutes: int | None = Field(default=None, ge=0, le=720)   # 0 = keine Zeitsperre
     pin_on_screen_off: bool | None = None     # sperren, sobald der Bildschirm aus war
+    staff_login: bool | None = None           # persönliche Anmeldung (Name + eigene PIN) statt PIN fürs Gerät (staff.py)
+    staff_hours: int | None = Field(default=None, ge=1, le=24)       # Anmeldung gilt so viele Stunden
+    staff_pin_len: int | None = Field(default=None, ge=4, le=6)      # 4 oder 6 Ziffern
+    staff_logout_closing: bool | None = None  # beim Tagesabschluss alle abmelden
     cert_days: int | None = Field(default=None, ge=7, le=3650)        # Gültigkeit neuer Gerätezertifikate
     cert_warn_days: int | None = Field(default=None, ge=1, le=1095)   # Warnung so viele Tage vor Ablauf
     cert_renew_days: int | None = Field(default=None, ge=0, le=1095)  # automatisch erneuern so viele Tage vor Ablauf (0 = aus, T3)
@@ -52,6 +57,12 @@ class SettingsIn(BaseModel):
     options_outside: str | None = Field(default=None, pattern=r"^(close|warn|ignore)$")   # neben die Optionsauswahl getippt
     payment_mode: str | None = Field(default=None, pattern=r"^(off|optional|required)$")  # Zahlart an der Kasse
     tips_enabled: bool | None = None          # Trinkgeld an der Kasse erfassen (app/tips.py)
+    selfuse_enabled: bool | None = None       # Eigenverbrauch der Helfer an der Kasse (app/selfuse.py)
+    selfuse_quota: bool | None = None         # … nur mit Helferliste und Kontingent
+    selfuse_vat: bool | None = None               # … mit MWST (Standard) oder ohne
+    vouchers_enabled: bool | None = None      # Gutscheine einlösen (app/vouchers.py)
+    depot_enabled: bool | None = None         # Depot auf Becher/Geschirr (app/depot.py)
+    menus_enabled: bool | None = None         # Menüs aus Bestandteilen (app/menus.py)
     tab_mode: str | None = Field(default=None, pattern=r"^(now|open)$")             # sofort abrechnen | Tisch offen lassen
     tab_who: str | None = Field(default=None, pattern=r"^(own|own_lead|any)$")      # wer einen offenen Tisch abrechnet
     tab_idle: int | None = Field(default=None, ge=0, le=600)    # Hinweis «lange nichts bestellt» nach Minuten (0 = nie)
@@ -81,6 +92,7 @@ class SettingsIn(BaseModel):
 
 HIDDEN_SETTINGS = {"pin_hash", "pin_salt", "pin_len", "require_pairing", "test_pin_hash", "test_pin_salt", "test_pin_len",
                    "printer_state", "closing_head", "emergency_gen",    # intern (Druckerstand, Kassenbuch, Abmelden)
+                   "staff_epoch",         # persönliche Anmeldung: Stand (Tagesabschluss meldet alle ab)
                    "cert_renew_state",    # Zertifikate automatisch erneuern (T3): steht in der Geräteliste
                    "mac_change_state",    # MAC-Wechsel (T4): steht in der Geräteliste
                    "fully_password",      # Fully-Passwort: nur setzen, nie zurückgeben
@@ -178,6 +190,14 @@ async def put_settings(s: SettingsIn, request: Request):
         days = values.get("cert_days") or int(await db(rt.store.setting, "cert_days", "3650") or 3650)
         if values["cert_renew_days"] >= days:
             raise HTTPException(422, t("err.settings.renew_too_long"))
+    if values.get("staff_pin_len") not in (None, 4, 6):
+        raise HTTPException(422, t("err.staff.pin_len_choice"))
+    staff_off = values.get("staff_login") is False      # persönliche Anmeldung aus: nur ohne offene Tische von Personen
+    if staff_off:
+        from . import staff
+        n = await db(staff.open_staff_tabs, rt.store)
+        if n:
+            raise HTTPException(409, t("err.staff.off_has_tabs", count=n))
     pin = values.pop("pin", None)
     if pin:                                   # PIN nur als gesalzener Hash speichern
         values["pin_salt"], values["pin_hash"] = _pin_hash(pin)
@@ -200,7 +220,16 @@ async def put_settings(s: SettingsIn, request: Request):
     shown = {secret.get(k, k): ("***" if k in secret else (v if len(str(v)) <= 200 else f"{str(v)[:200]}…"))
              for k, v in values.items() if k not in ("pin_len", "test_pin_len", "pin_salt", "test_pin_salt")}
     stmts.append(lb.audit_stmt(ledger.actor_of(request), "settings", **shown))
-    await db(rt.store.batch, stmts)
+    if staff_off:                                       # … auch geprüft im Schreibbefehl (Tisch inzwischen eröffnet)
+        from . import staff
+        stmts.insert(0, staff.off_guard_stmt(ledger.actor_of(request)))
+    try:
+        await db(rt.store.batch, stmts)
+    except StoreError as e:
+        from . import staff
+        if staff.CHANGED not in str(e):
+            raise
+        raise HTTPException(409, t("err.staff.off_has_tabs", count=await db(staff.open_staff_tabs, rt.store))) from None
     await db(i18n.forget_default)
     from . import twofa
     twofa.forget()                                      # Pflicht für den zweiten Faktor gilt sofort

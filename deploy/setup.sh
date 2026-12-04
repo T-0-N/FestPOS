@@ -81,8 +81,9 @@ festpos_install_system "$SRC"
 step "SD-Karte schonen"
 install -d /etc/systemd/journald.conf.d
 printf "[Journal]\nStorage=volatile\nRuntimeMaxUse=64M\n" > /etc/systemd/journald.conf.d/festpos.conf
+# Kein Swap auf der Karte: dphys-swapfile (ältere Systeme) aus; rpi-swap nur noch als zram (festpos-swap.conf, kommt
+# mit festpos_install_system) – komprimiert im Arbeitsspeicher, Reserve für einen Pi mit 2 GB
 systemctl disable --now dphys-swapfile 2>/dev/null || true
-systemctl disable --now rpi-swap 2>/dev/null || true
 systemctl enable tmp.mount 2>/dev/null || true
 # noatime auf der Root-Partition
 sed -i -E '/\s\/\s+ext4\s/ { /noatime/! s/(ext4\s+)([^ \t]+)/\1\2,noatime/ }' /etc/fstab

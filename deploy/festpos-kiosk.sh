@@ -178,6 +178,8 @@ ExecStartPre=-/usr/bin/nohup /bin/sh -c 'trap "" HUP; for i in \$\$(seq 120); do
 ExecStart=/usr/local/bin/festpos-kiosk-start $URL
 Restart=always
 RestartSec=5
+# Arbeitsspeicher knapp (Pi mit 2 GB): zuerst die Anzeige beenden, nie Datenbank oder Kasse
+OOMScoreAdjust=800
 
 [Install]
 WantedBy=multi-user.target

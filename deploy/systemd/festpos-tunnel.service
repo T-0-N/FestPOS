@@ -32,6 +32,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 InaccessiblePaths=-/var/lib/festpos -/var/lib/festpos-krypt -/run/festpos-krypt -/run/festpos-geheim -/etc/festpos -/etc/festpos-gast -/run/festpos-gast -/boot -/root
 MemoryMax=256M
+OOMScoreAdjust=500
 
 [Install]
 WantedBy=multi-user.target

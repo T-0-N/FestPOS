@@ -37,7 +37,7 @@ def test_kasse_cards_status_and_one_save_bar(server, browser):  # noqa: F811
     ctx, page, errs = _admin(browser, base)
     page.wait_for_selector("#kpage .k-card")
     titles = [" ".join(x.split()) for x in page.locator("#kpage .k-card > summary h3").all_inner_texts()]
-    assert titles == ["Abrechnen", "Zahlarten & Trinkgeld", "MWST", "Karte/TWINT (Payrexx)", "QR-Bestellung am Tisch",
+    assert titles == ["Abrechnen", "Zahlarten & Trinkgeld", "Zusatzfunktionen", "MWST", "Karte/TWINT (Payrexx)", "QR-Bestellung am Tisch",
                       "Webseite & Rechtliches"]
     assert page.inner_text("#kst-tab") == "Sofort kassieren" and page.inner_text("#kst-pay") == "Nur bar · ohne Trinkgeld"
     assert page.inner_text("#kst-vat") == "aus" and page.inner_text("#kst-gast") == "geschlossen"
@@ -99,7 +99,7 @@ def test_new_menu_tabs_and_no_old_addresses(server, browser):  # noqa: F811
     base, _ = server
     ctx, page, errs = _admin(browser, base, hash_="overview")
     pages = [b.get_attribute("data-page") for b in page.locator(".side button[data-page]").all()]
-    assert pages == ["overview", "orders", "jobs", "closing", "audit", "products", "tables", "pos", "devices", "users", "maint"]
+    assert pages == ["overview", "orders", "jobs", "closing", "analysis", "audit", "products", "tables", "pos", "devices", "users", "maint"]
     assert page.inner_text('.side [data-page="pos"]') == "Kasse & App"
     assert page.inner_text('.side [data-page="devices"]') == "Geräte & Netz"
     page.click('.side [data-page="pos"]')
