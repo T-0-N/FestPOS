@@ -86,6 +86,7 @@ def _admin(br, base, w=1300, h=900):
     page.fill("#pw", "geheim")
     page.press("#pw", "Enter")
     page.wait_for_selector(".side")
+    page.wait_for_selector("#main .cols")           # Übersicht fertig: erst dann klicken (unter Last sonst ins Leere)
     return ctx, page, errs
 
 

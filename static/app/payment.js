@@ -411,13 +411,16 @@ const payKey = () => randKey("p");
 function queueParts(id) {
   partq = [...partq.filter((x) => x !== id), id];
   store.set("partq", partq);
+  if (partFlushing) partAgain.add(id);
   flushParts();
 }
 let partFlushing = false, partTimer = null;
+const partAgain = new Set();       // während des Sendens weiter kassiert: nicht aus partq nehmen, gleich nochmals senden
 async function flushParts() {
   if (partFlushing || !partq.length) return;
   partFlushing = true;
   clearTimeout(partTimer);
+  let failed = false;
   try {
     for (const id of [...partq]) {
       if (outbox.some((o) => o.client_uuid === id)) continue;       // Bestellung noch unterwegs: danach
@@ -427,25 +430,28 @@ async function flushParts() {
         store.set("partq", partq);
         continue;
       }
+      partAgain.delete(id);
       const payments = (h.paid || []).map((p, i) => ({ key: p.key, amount_cents: p.amount, payment: p.payment || null,
         tip_cents: tipsOf(h).find((x) => x.k === (p.tk || (p.person ? `s${p.person}` : `p${i + 1}`)))?.a || 0,
         person: p.person || (Object.keys(p.items || {}).length ? i + 1 : null),
         items: Object.keys(p.items || {}).length ? p.items : null })).filter((p) => p.key);
       let r;
       try { r = await api("/api/orders/payments", { method: "POST", body: JSON.stringify({ client_uuid: id, payments }) }); }
-      catch { break; }
-      if (r.status >= 500 || [403, 408, 429].includes(r.status)) break;   // Ausfall, Zertifikat: später nochmals
+      catch { failed = true; break; }
+      if (r.status >= 500 || [403, 408, 429].includes(r.status)) { failed = true; break; }   // Ausfall: später nochmals
       if (!r.ok) {                                   // abgeschlossen, unbekannt oder zu viel: nicht endlos wiederholen
         let msg = t("app.net.error_status", { status: r.status });
         try { const j = await r.json(); if (typeof j.detail === "string") msg = j.detail; } catch { /* egal */ }
         toast(t("app.split.not_saved", { msg }), true);
       }
+      if (partAgain.has(id)) continue;               // gesendet war der alte Stand: die neue Zahlung muss noch hin
       partq = partq.filter((x) => x !== id);
       store.set("partq", partq);
     }
   } finally {
     partFlushing = false;
-    if (partq.length) partTimer = setTimeout(flushParts, 5000);
+    const soon = !failed && partq.some((x) => partAgain.has(x));
+    if (partq.length) partTimer = setTimeout(flushParts, soon ? 0 : 5000);
   }
 }
 function queueTip(id, cents) {

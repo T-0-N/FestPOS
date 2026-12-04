@@ -109,11 +109,13 @@ def test_app_imports_shows_and_seen(client, tmp_path, monkeypatch):
     from app import core, sicherheit
     f = tmp_path / "ereignisse.json"
     monkeypatch.setattr(sicherheit, "FILE", f)
-    assert sicherheit.import_new() == 0                                              # noch keine Datei
+    imp = sicherheit.import_new                   # nur der Test trägt ein: der Takt im Hintergrund (_loop) wartet
+    monkeypatch.setattr(sicherheit, "import_new", lambda: 0)
+    assert imp() == 0                                              # noch keine Datei
     _file(f, "r1", [{"seq": 1, "at": 1, "kind": "ssh", "user": "pi", "ip": "192.168.55.201"},
                     {"seq": 2, "at": 2, "kind": "boot_changed", "files": ["config.txt"], "count": 1},
                     {"seq": 3, "at": 3, "kind": "unbekannt"}])
-    assert sicherheit.import_new() == 2 and sicherheit.import_new() == 0             # nur einmal
+    assert imp() == 2 and imp() == 0             # nur einmal
     s = client.get("/api/admin/security", auth=AUTH).json()
     assert s["count"] == 2 and [e["action"] for e in s["events"]] == ["sec_boot_changed", "sec_ssh"]
     assert s["events"][1]["details"]["ip"] == "192.168.55.201" and s["events"][1]["details"]["node"] == core.Config.node
@@ -122,11 +124,11 @@ def test_app_imports_shows_and_seen(client, tmp_path, monkeypatch):
     assert client.get("/api/admin/security", auth=AUTH).json()["count"] == 0         # Karte weg
     # etwas Neues: Karte wieder da
     _file(f, "r1", [{"seq": 4, "at": 4, "kind": "reboot"}])
-    sicherheit.import_new()
+    imp()
     assert client.get("/api/admin/security", auth=AUTH).json()["count"] == 1
     # Datei neu entstanden (Neuinstallation): zählt von vorne
     _file(f, "r2", [{"seq": 1, "at": 5, "kind": "update_foreign", "code": "unknown_key", "file": "festpos.zip"}])
-    assert sicherheit.import_new() == 1
+    assert imp() == 1
     # «Gesehen» zurück geht nicht (ein Pi mit älterem Stand)
     client.post("/api/admin/security/seen?upto=1", auth=AUTH)
     assert client.get("/api/admin/security", auth=AUTH).json()["count"] == 2

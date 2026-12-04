@@ -30,6 +30,8 @@ class Net:
         monkeypatch.setattr(dhcp, "HOSTS_DIR", self.dir)
         monkeypatch.setattr(dhcp, "_written", None)
         monkeypatch.setattr(devices, "_ids_cache", (0.0, {}))
+        self._tick = mac_change.tick                        # nur der Test taktet: der Monitor im Hintergrund wartet
+        monkeypatch.setattr(mac_change, "tick", lambda now=None: None)
         mac_change.reset()
         self.t0 = time.time()
         mac_change._since = self.t0 - 7200                  # dieser Pi läuft schon lange
@@ -50,7 +52,7 @@ class Net:
             self.arp[ip] = mac
 
     def tick(self, dt: float) -> None:
-        self.mc.tick(self.t0 + dt)
+        self._tick(self.t0 + dt)
 
     def phone(self, pid: str = "p000000000001") -> dict:
         return next(d for d in json.loads(self.core.rt.store.setting("monitor_devices")) if d.get("id") == pid)

@@ -51,8 +51,17 @@ def note(kind: str, **details) -> None:
 login_throttle.on_lock = lambda ip, name, how: note("lockout", ip=ip, name=name[:60], by=how)
 
 
+_import_lock = threading.Lock()
+
+
 def import_new() -> int:
-    """Neue Ereignisse aus der Datei und der App ins Protokoll -> Anzahl."""
+    """Neue Ereignisse aus der Datei und der App ins Protokoll -> Anzahl. Gleichzeitige Aufrufe nacheinander –
+    sonst lesen beide denselben Stand und tragen dieselben Ereignisse doppelt ein."""
+    with _import_lock:
+        return _import_new()
+
+
+def _import_new() -> int:
     store, who = rt.store, f"Pi {str(Config.node).upper()}"
     d = ereignisse.read(FILE)
     try:

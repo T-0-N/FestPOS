@@ -500,6 +500,33 @@ def test_split_each_person_with_payment_and_undo_any(server, browser):  # noqa: 
         c.put("/api/admin/settings", auth=AUTH, json={"payment_mode": "off"})
 
 
+def test_part_paid_while_sending_reaches_server(server, browser):  # noqa: F811
+    """weitere Personen kassiert, während die erste Teilzahlung noch zum Server unterwegs ist: auch ihre Zahlungen
+    kommen an (die Antwort auf die erste Sendung nahm die Bestellung sonst aus der Warteschlange)."""
+    base, c = server
+    c.put("/api/admin/settings", auth=AUTH, json={"payment_mode": "optional"})
+    try:
+        ctx, page, errs = _pay_view(browser, base)                     # 33.00
+        held = []
+        page.route("**/api/orders/payments", lambda r: r.continue_() if held else held.append(r))  # erste bleibt unterwegs
+        page.click('[data-act="mode"][data-m="split"]')
+        page.click('[data-act="split"][data-d="1"]')                    # 3 × 11.00
+        for kind in ("cash", "card", "twint"):
+            page.click('#payfoot [data-act="split-go"]')
+            page.click(f'#personkind [data-v="{kind}"]')
+            page.click('#payfoot [data-act="split-paid"]')
+        page.wait_for_selector("#splitdone")
+        assert len(held) == 1 and page.evaluate("partFlushing")
+        held[0].continue_()
+        _until(page, "!partq.length")
+        pays = c.get("/api/admin/closings/open", auth=AUTH).json()["summary"]["by_payment"]
+        assert pays.get("card", 0) >= 1100 and pays.get("twint", 0) >= 1100, pays
+        assert not errs, errs
+        ctx.close()
+    finally:
+        c.put("/api/admin/settings", auth=AUTH, json={"payment_mode": "off"})
+
+
 def test_delayed_part_sync_keeps_order_and_payments(server, browser):  # noqa: F811
     """Teilzahlung wartet auf den Server (Ausfall), danach kommen über 40 neue Bestellungen in den Verlauf:
     die wartende Bestellung bleibt im Verlauf, und beim Nachsenden bleibt ihre Teilzahlung beim Server gebucht

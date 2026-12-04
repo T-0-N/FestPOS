@@ -1,14 +1,34 @@
 #!/bin/bash
 # FestPOS – alle Prüfungen wie in der CI: Lint (ruff, shellcheck, JavaScript-Syntax), Sprachdateien und Tests (pytest).
 #
-#   tools/check.sh            alles
-#   tools/check.sh --schnell  ohne die langsamen Cluster-Tests mit echtem rqlite
+#   tools/check.sh                alles
+#   tools/check.sh --schnell      ohne die langsamen Cluster-Tests mit echtem rqlite
+#   tools/check.sh -j 16          Tests in 16 Prozessen (auch: FESTPOS_TEST_PROZESSE=16); -j 1 = nacheinander
+#
+# Die Tests laufen parallel (pytest-xdist): ohne Angabe 2 Prozesse pro Kern, höchstens 16 – viele Tests warten auf
+# Testserver, Browser oder Cluster, darum mehr Prozesse als Kerne. Mehr Kerne = schneller.
 #
 # Voraussetzungen: pip install --require-hashes -r requirements.txt && pip install -r requirements-dev.txt,
 # ausserdem die Programme shellcheck, node (JS-Syntax) und openssl; rqlited im PATH oder RQLITED=/pfad.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fehler=0
+schnell=0
+prozesse=${FESTPOS_TEST_PROZESSE:-}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --schnell) schnell=1 ;;
+    -j) prozesse=${2:-}; shift ;;
+    -j*) prozesse=${1#-j} ;;
+    *) echo "unbekannt: $1 (erlaubt: --schnell, -j N)"; exit 2 ;;
+  esac
+  shift
+done
+if [ -z "$prozesse" ]; then
+  kerne=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+  prozesse=$((kerne * 2)); [ "$prozesse" -gt 16 ] && prozesse=16
+fi
+case "$prozesse" in ''|*[!0-9]*) echo "-j braucht eine Zahl"; exit 2 ;; esac
 schritt() { echo; echo "==> $*"; }
 
 schritt "ruff"
@@ -64,11 +84,19 @@ if [ -f .oeffentlich/pruefen.py ]; then
   python3 .oeffentlich/pruefen.py || fehler=1
 fi
 
-schritt "pytest"
-if [ "${1:-}" = --schnell ]; then
-  python3 -m pytest -q -k "not cluster and not rqlited_wrapper and not rqlite" || fehler=1
+parallel=()
+if [ "$prozesse" -gt 1 ]; then
+  if python3 -c "import xdist" 2>/dev/null; then
+    parallel=(-n "$prozesse" --dist loadfile)      # eine Testdatei bleibt in einem Prozess (gemeinsame Testserver)
+  else
+    echo "pytest-xdist fehlt (pip install -r requirements-dev.txt) – Tests laufen nacheinander"
+  fi
+fi
+schritt "pytest${parallel:+ ($prozesse Prozesse)}"
+if [ "$schnell" = 1 ]; then
+  python3 -m pytest -q "${parallel[@]}" -k "not cluster and not rqlited_wrapper and not rqlite" || fehler=1
 else
-  python3 -m pytest -q || fehler=1
+  python3 -m pytest -q "${parallel[@]}" || fehler=1
 fi
 
 echo

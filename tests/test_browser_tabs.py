@@ -46,7 +46,11 @@ def _open_tabs(c) -> dict:
     return {t["table"]: t for t in c.get("/api/admin/tabs", auth=AUTH).json()["tabs"]}
 
 
-def _type_table(page, n: str):
+def _type_table(page, n: str, offen: bool = False):
+    """offen: der Tisch ist offen und die App soll nachfragen – zuerst warten, bis sie die offenen Tische vom Server
+    hat (Leiste), sonst tippt der Test unter Last schneller, als die Liste ankommt."""
+    if offen:
+        page.wait_for_selector(f'#tabstrip [data-t="{n}"]')
     for d in n:
         page.click(f'[data-act="digit"][data-d="{d}"]')
     page.click('[data-act="table-ok"]')
@@ -63,7 +67,7 @@ def test_table_stays_open_then_settle_whole(server, browser):  # noqa: F811
     page.click('[data-act="done"]')
     page.wait_for_selector('[data-act="digit"]')
     # nochmals Tisch 12: die App fragt (weiter bestellen / abrechnen)
-    _type_table(page, "12")
+    _type_table(page, "12", offen=True)
     page.wait_for_selector('.sheet [data-act="tab-order"]')
     assert page.locator('.sheet [data-act="tab-pay"]').count() == 1
     page.click('.sheet [data-act="tab-order"]')
@@ -94,7 +98,7 @@ def test_settle_per_person_and_rights(server, browser):  # noqa: F811
     _send(page, (0, 1))
     # anderes Handy ohne Recht (Einstellung «nur das eigene Handy»): bestellen ja, abrechnen nein
     ctx2, page2, errs2 = _phone(browser, base, cert="XCover 2", name="Luca")
-    _type_table(page2, "5")
+    _type_table(page2, "5", offen=True)
     page2.wait_for_selector('.sheet [data-act="tab-order"]')
     assert page2.locator('.sheet [data-act="tab-pay"]').count() == 0
     assert "Anna" in page2.inner_text(".sheet") or "XCover 1" in page2.inner_text(".sheet")
@@ -238,7 +242,7 @@ def test_storno_when_settling_open_table(server, browser):  # noqa: F811
     _send(page, (0, 0))                                  # 2× Bier
     page.click('[data-act="done"]')
     page.wait_for_selector('[data-act="digit"]')
-    _type_table(page, "41")
+    _type_table(page, "41", offen=True)
     page.click('.sheet [data-act="tab-order"]')
     page.wait_for_selector(".grid .tile")
     _send(page, (0, 1))                                  # 1× Bier, 1× Mineral

@@ -235,7 +235,6 @@ def test_version_comes_from_version_file(tmp_path, monkeypatch):
 def test_client_certificate_reaches_the_app(tmp_path):
     import asyncio
     import datetime as dt
-    import socket
 
     import uvicorn
     from cryptography import x509
@@ -278,9 +277,8 @@ def test_client_certificate_reaches_the_app(tmp_path):
         await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
         await send({"type": "http.response.body", "body": body})
 
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    from tests.conftest import free_port
+    port = free_port()
     server = uvicorn.Server(uvicorn.Config(asgi, host="127.0.0.1", port=port, lifespan="off", log_level="warning",
                                            ssl_certfile=str(tmp_path / "s.crt"), ssl_keyfile=str(tmp_path / "s.key"),
                                            ssl_ca_certs=str(dca_crt), ssl_cert_reqs=ssl.CERT_REQUIRED, http=CertAwareH11))

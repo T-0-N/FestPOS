@@ -157,7 +157,7 @@ def test_open_table_nachbuchen_from_einzeln_and_total_after_send(server, browser
     page.wait_for_timeout(700)
     page.click('[data-act="done"]')
     page.wait_for_selector('[data-act="digit"]')
-    _type_table(page, "15")                                              # offen: die App fragt zuerst
+    _type_table(page, "15", offen=True)                                  # offen: die App fragt zuerst
     page.wait_for_selector('.sheet [data-act="tab-order"]')
     page.click('.sheet [data-act="tab-order"]')
     page.wait_for_selector(".grid .tile")

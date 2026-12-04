@@ -1,5 +1,6 @@
 # Nur für Tests und CI (nicht auf dem Pi): feste Versionen
 pytest==9.2.0
+pytest-xdist==3.8.0       # Tests parallel (tools/check.sh -j)
 httpx2==2.17.0
 ruff==0.17.6
 mypy==2.4.1               # Typprüfung der Kassen-Module (pyproject.toml, tools/check.sh)

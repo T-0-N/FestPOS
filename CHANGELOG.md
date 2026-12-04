@@ -84,6 +84,9 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   sind auf dem neuesten Stand. An der Bedienung ändert sich nichts.
 
 ### Behoben
+- **Drucker-Netz:** Nach dem Speichern konnte für einige Sekunden noch die vorherige Einstellung gelten.
+- **Teilen pro Person:** Wurde die nächste Person kassiert, während die vorherige Zahlung noch zum Server unterwegs war, kam die neue Zahlung nie an – in der Abrechnung fehlte sie bei ihrer Zahlart (z.B. TWINT).
+- **Sicherung:** Nach «Ausgedruckt und aufbewahrt» fragte «Einspielen» doppelt nach und schickte die Sicherung zweimal; dabei konnte das eben eingetippte Passwort wieder verschwinden.
 - Verwaltung: Das Menü zeigt «Helfer, Gutscheine & Depot» und den Reiter «Menüs» gleich nach dem Einschalten
   (bisher erst nach dem Neuladen).
 - **«Zugangsdaten fehlen: GitHub-Token»** nach dem Einspielen einer Sicherung auch bei einem öffentlichen Repo. Das

@@ -4,6 +4,7 @@ Reihenfolge, sobald er wieder antwortet. Drucker, die nie geantwortet haben, wer
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -41,7 +42,8 @@ def test_silent_after_answer_waits_and_prints_in_order(store):
         await sp.start(); await wait_leader(sp)
         order(store, sp, "1", [(4, 1)])                             # Küche druckt und antwortet -> gemerkt
         await drain(store)
-        for _ in range(200):                                        # gemerkt wird kurz NACH «gedruckt» (drain)
+        end = time.monotonic() + 10                                 # gemerkt wird kurz NACH «gedruckt» (drain)
+        while time.monotonic() < end:
             if store.scalar("SELECT status_seen FROM printers WHERE id=2") == 1:
                 break
             await asyncio.sleep(0.01)
@@ -50,7 +52,8 @@ def test_silent_after_answer_waits_and_prints_in_order(store):
         kitchen.silent = True                                       # Papier leer, Werkseinstellung: schweigt
         order(store, sp, "2", [(4, 1)])
         order(store, sp, "3", [(4, 2)])
-        for _ in range(200):
+        end = time.monotonic() + 10                                 # Statusfrage wartet 1.5 s – unter Last länger
+        while time.monotonic() < end:
             job = store.query_one("SELECT status, error_code FROM print_jobs WHERE id=2")
             if job["status"] == "pending" and job["error_code"] == "no_status" and sp.is_down(2):
                 break                                               # «gestört» setzt der Spooler kurz nach dem Job

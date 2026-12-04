@@ -812,9 +812,10 @@ Vorlage: `deploy/preisliste-vorlage.csv`
 ```bash
 python3.13 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt     # dieselben Versionen wie auf dem Pi
-pip install -r requirements-dev.txt                  # pytest, httpx2, ruff, mypy
+pip install -r requirements-dev.txt                  # pytest (parallel mit pytest-xdist), httpx2, ruff, mypy
 tools/check.sh                           # ruff, mypy, shellcheck, Sprachdateien, JS-Syntax und -Module, pytest (wie die CI)
 tools/check.sh --schnell                 # ohne Cluster-/rqlite-Tests (die brauchen rqlited im PATH oder RQLITED=…)
+tools/check.sh -j 16                     # Tests in 16 Prozessen (ohne -j: 2 pro Kern, höchstens 16; -j 1 = nacheinander)
 python -m tests.fake_printer 9100        # simulierter Drucker, zeigt Bons als Text
 FESTPOS_DB=sqlite:///./dev.db FESTPOS_ADMIN_PASSWORD=entwicklung-lokal uvicorn app.main:app --reload
 ```

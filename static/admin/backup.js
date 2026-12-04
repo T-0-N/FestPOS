@@ -325,6 +325,10 @@ const autoCard = () => `<div class="card" id="bk-auto"><h3>${th("admin.backup.au
 
 // ------------------------------------------------------------------ Knöpfe
 function bind(el) {
+  // backupDraw zeichnet #bk nach jeder Aktion neu, das Element bleibt: Handler nur einmal anhängen – sonst löst ein
+  // Klick mehrere Anfragen aus (z.B. Einspielen doppelt, die zweite Antwort leert das eben getippte Passwort)
+  if (el.dataset.bound) return;
+  el.dataset.bound = "1";
   el.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-bk]");
     if (!b) return;

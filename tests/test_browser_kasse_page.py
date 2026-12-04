@@ -245,8 +245,14 @@ def test_reroute_open_bons_under_print_jobs(server, browser):  # noqa: F811
     page.select_option("#rr-from", str(printers[1]["id"]))
     page.wait_for_timeout(5600)                                              # eine Aktualisierung abwarten
     assert page.input_value("#rr-from") == str(printers[1]["id"]) and page.input_value("#rr-to") == str(printers[0]["id"])
+    card = page.query_selector("#jobs-rr")
     page.click("#rr-go")
     _until(page, "!!document.querySelector('.toast')?.textContent.includes('umgeleitet')")
+    for _ in range(100):                     # nach dem Umleiten zeichnet die Seite die Karte neu: erst dann wählen
+        if not card.evaluate("(e) => e.isConnected"):
+            break
+        page.wait_for_timeout(100)
+    page.wait_for_selector("#jobs-rr #rr-go")
     page.select_option("#rr-to", str(printers[1]["id"]))                     # gleicher Drucker: Hinweis
     page.click("#rr-go")
     _until(page, "!!document.querySelector('.toast.bad')")

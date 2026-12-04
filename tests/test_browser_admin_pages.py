@@ -141,6 +141,8 @@ def test_products_compact_rows_and_edit_dialog(server, browser):  # noqa: F811
     page.click('dialog[open] [data-dlg="save"]')
     page.wait_for_selector("dialog[open]", state="detached")
     assert next(p for p in c.get("/api/admin/products", auth=AUTH).json() if p["id"] == pid)["price_cents"] == 400
+    # erst schalten, wenn die Liste nach dem Speichern neu gezeichnet ist – sonst ersetzt sie die eben geschaltete Zeile
+    _until(page, f"document.querySelector('#ptable tr[data-id=\"{pid}\"] .p-price')?.textContent.includes('4.00')")
     page.uncheck(f'#ptable tr[data-id="{pid}"] [data-f="active"]')          # Betriebsschalter: sofort
     page.wait_for_selector(f'#ptable tr.inactive[data-id="{pid}"]')
     assert not next(p for p in c.get("/api/admin/products", auth=AUTH).json() if p["id"] == pid)["active"]

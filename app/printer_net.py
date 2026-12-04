@@ -16,6 +16,7 @@ import ipaddress
 import json
 import logging
 import os
+import threading
 import re
 import subprocess
 from pathlib import Path
@@ -92,6 +93,7 @@ def pi_addresses(net: str) -> list[str]:
 
 # -- Datei für festpos-druckernetz (root) -----------------------------------------------------------------------
 _written: str | None = None
+_sync_lock = threading.Lock()        # Speichern und Monitor gleichzeitig: nie den älteren Stand zuletzt schreiben
 
 
 def wanted(store=None) -> str:
@@ -101,6 +103,11 @@ def wanted(store=None) -> str:
 
 def sync() -> None:
     """Einstellung in die Datei für festpos-druckernetz schreiben, wenn sie sich geändert hat (Monitor, alle 10 s)."""
+    with _sync_lock:
+        _sync()
+
+
+def _sync() -> None:
     global _written
     if not DIR.is_dir():
         return                                                 # Rechner ohne FestPOS-Einrichtung (oder vor dem Update)

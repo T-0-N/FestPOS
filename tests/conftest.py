@@ -28,6 +28,7 @@ os.environ.setdefault("FESTPOS_ADMIN_PASSWORD_MIN", "6")
 # Uhrzeit (T2): nie RTC, chrony, Zeit-Stand oder USB-Ergebnisse des Testrechners lesen. Feste Testordner: RTC, beim
 # Start daraus gestellt (die Uhr gilt als sicher), Batteriespannung unbekannt (kein Protokolleintrag), chronyc fehlt.
 _ZEIT = Path(tempfile.mkdtemp(prefix="festpos-zeit-"))
+_ERBE = os.environ.get("FESTPOS_TEST_ORDNER", "")              # Ordner des Hauptprozesses (pytest -n)
 (_ZEIT / "rtc" / "device").mkdir(parents=True)
 (_ZEIT / "rtc" / "hctosys").write_text("1\n")
 for _k, _v in (("FESTPOS_RTC_DIR", _ZEIT / "rtc"), ("FESTPOS_CHRONYC", "/nonexistent/chronyc"),
@@ -45,7 +46,11 @@ for _k, _v in (("FESTPOS_RTC_DIR", _ZEIT / "rtc"), ("FESTPOS_CHRONYC", "/nonexis
                ("FESTPOS_KRYPT_STAND", _ZEIT / "krypt-stand.json"),          # Daten verschlüsselt (#3): nie /run
                ("FESTPOS_KRYPT_OFFEN", _ZEIT / "krypt-offen"),
                ("FESTPOS_GEHEIM_RUN", _ZEIT / "geheim-quelle")):
-    os.environ.setdefault(_k, str(_v))
+    # pytest -n: die Testprozesse erben die Umgebung des Hauptprozesses samt SEINEM Ordner – ersetzen, sonst teilen
+    # sich alle Prozesse z.B. das Saison-Archiv. Von aussen gesetzte Werte bleiben.
+    if _k not in os.environ or (_ERBE and os.environ[_k].startswith(_ERBE)):
+        os.environ[_k] = str(_v)
+os.environ["FESTPOS_TEST_ORDNER"] = str(_ZEIT)
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -70,9 +75,25 @@ def _reset_default_language():
 _used_ports: set[int] = set()
 
 
+_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")        # parallel (pytest -n): gw0, gw1, …
+_RANGE = 20000 + (int(_WORKER[2:]) % 25) * 500 if _WORKER[2:].isdigit() else 0
+_turn = [0]
+
+
 def free_port() -> int:
     """Freier Port, nie zweimal derselbe: Das System gibt einen eben geschlossenen Port gern wieder heraus (bei sechs
-    Ports für drei Knoten etwa jedes 700. Mal) – dann startet ein rqlited nicht und der Test wartet vergeblich."""
+    Ports für drei Knoten etwa jedes 700. Mal) – dann startet ein rqlited nicht und der Test wartet vergeblich.
+    Parallel (pytest -n) hat jeder Prozess eigene 500 Ports unterhalb derer, die das System selbst vergibt (ab
+    32768), der Reihe nach: zwei Prozesse bekommen nie denselben, und derselbe kommt erst nach 499 anderen wieder."""
+    for _ in range(500 if _RANGE else 0):
+        port = _RANGE + _turn[0] % 500
+        _turn[0] += 1
+        try:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", port))
+            return port
+        except OSError:
+            continue
     while True:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))

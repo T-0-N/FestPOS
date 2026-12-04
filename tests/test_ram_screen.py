@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 from tests.test_api import AUTH
@@ -21,6 +22,8 @@ def _meminfo(monkeypatch, total: int, free: int) -> None:
             return f"MemTotal: {total // 1024} kB\nMemFree: 1 kB\nMemAvailable: {free // 1024} kB\n"
         return real(path)
     monkeypatch.setattr(system, "_read", read)
+    # nie die zwischengespeicherte Meldung des Monitors (bis 30 s alt, evtl. noch mit dem Speicher des Testrechners)
+    monkeypatch.setattr(system, "live_info", lambda: (system.local_info(), time.time()))
 
 
 def test_lowest_free_ram_is_kept_in_memory(client, monkeypatch):

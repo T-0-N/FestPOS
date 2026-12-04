@@ -73,7 +73,9 @@ def test_card_until_seen_and_new_event_appears(server, browser):  # noqa: F811
     page.reload()
     page.wait_for_selector("#auditsec")
     page.check("#auditsec")
-    _until(page, "!document.querySelector('#auditlist').textContent.includes('Preisliste')")
+    # auf die neue Liste warten («lädt …» enthält auch keine Preisliste)
+    _until(page, "document.querySelector('#auditlist').textContent.includes('SSH-Anmeldung')"
+                 " && !document.querySelector('#auditlist').textContent.includes('Preisliste')")
     text = page.inner_text("#auditlist")
     assert "SSH-Anmeldung" in text and "Notfall-Login" in text and "Preis" not in text
     assert not errs, errs

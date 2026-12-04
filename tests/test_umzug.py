@@ -285,7 +285,8 @@ def test_start_switch_confirm_and_fallback(client, move, monkeypatch):
         store.execute(u.UPSERT, (u.NODE_KEY + n, json.dumps({"id": m["id"], "prepared": 1, "net": str(OLD),
                                                              "at": int(time.time())})))
     _printing_here(monkeypatch, u)
-    store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "at": int(time.time()) + 5})))
+    with u._lock:                       # wie die App: sonst schreibt ihr Thread für die Handhelds den alten Stand zurück
+        store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "at": int(time.time()) + 5})))
     u.tick()
     assert u.load()["phase"] == "switching"
     assert "10.20.0.30" in store.setting("monitor_hosts") and "10.20.0.101" in store.setting("monitor_devices")
@@ -294,8 +295,9 @@ def test_start_switch_confirm_and_fallback(client, move, monkeypatch):
     r = client.post("/api/admin/umzug/bestaetigen", auth=AUTH)
     assert r.status_code == 409 and "10.20.0.10" in r.json()["detail"]
     # kein Bestätigen: Pi stellen selbst zurück -> wieder im alten Netz, Datenbank zurückgerechnet
-    store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "at": int(time.time()) - 100,
-                                                "deadline": int(time.time()) - 1})))
+    with u._lock:
+        store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "at": int(time.time()) - 100,
+                                                    "deadline": int(time.time()) - 1})))
     u.tick()
     assert u.load()["phase"] == "back" and store.scalar("SELECT host FROM printers WHERE name='Küche'") == "192.168.55.51"
     assert "192.168.55.30" in store.setting("monitor_hosts")
@@ -348,11 +350,8 @@ def test_late_phone_result_never_undoes_back(client, move):
 
 # ------------------------------------------------------------------ Übergangszeit: zwei Zertifikate
 def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+    from tests.conftest import free_port
+    return free_port()
 
 
 def test_serve_uses_old_certificate_on_old_address(tmp_path):

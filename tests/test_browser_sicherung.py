@@ -72,6 +72,8 @@ def test_password_download_restore_and_checklist(server, browser, tmp_path):  # 
     dl.value.save_as(path)
     assert path.suffix == ".festpos" and path.read_bytes().startswith(b"FESTPOS-SICHERUNG\n")
     # Einspielen: Kopf wird gezeigt, fremdes Passwort -> Feld erscheint
+    sent = []                                                     # pro Klick genau eine Anfrage (Handler nur einmal)
+    page.on("request", lambda r: sent.append(r.url) if "/restore?confirm" in r.url else None)
     page.set_input_files('#bk-rsform input[type="file"]', str(path))
     page.wait_for_selector("#bk-rsinfo .filebox")
     assert "Pi A" in page.inner_text("#bk-rsinfo")
@@ -80,6 +82,7 @@ def test_password_download_restore_and_checklist(server, browser, tmp_path):  # 
     page.fill("#bk-rspw", PW)
     page.click("#bk-rsgo .btn.danger")
     page.wait_for_selector("#bk-check .chk li")
+    assert len(sent) == 2, sent
     text = page.inner_text("#bk-check")
     assert "Prüfliste nach dem Einspielen" in text and "Von Hand" in text and "Testmodus (Üben) auf den Handhelds: nicht erlaubt" in text
     _go(page, base, "#overview")

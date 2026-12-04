@@ -81,12 +81,17 @@ def test_each_pi_reports_its_services(client, monkeypatch):
     core.rt.monitor.services = list(svc)
     info = system.local_info()
     assert info["svc"] == {"rqlited": True, "nftables": False}
-    system._published.update(at=0.0, static=None)
-    system.publish()
-    stored = json.loads(core.rt.store.setting(f"node_info.{core.Config.node}"))
-    assert stored["svc"] == {"rqlited": True, "nftables": False}
     # Ein Durchgang des Monitors, der VOR dem Ersetzen von _services begann, kann danach die echten Dienste
     # zurückschreiben (in der CI keine) – dann nochmals melden; spätere Durchgänge sehen nur noch svc
+    for _ in range(50):
+        core.rt.monitor.services = list(svc)
+        system._published.update(at=0.0, static=None)
+        system.publish()
+        stored = json.loads(core.rt.store.setting(f"node_info.{core.Config.node}"))
+        if stored["svc"] == {"rqlited": True, "nftables": False}:
+            break
+        time.sleep(0.1)
+    assert stored["svc"] == {"rqlited": True, "nftables": False}
     for _ in range(50):
         pis = client.get("/api/status", auth=AUTH).json()["pis"]
         if "nftables" in pis[0]["info"]["svc"]:

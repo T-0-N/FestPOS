@@ -14,6 +14,12 @@ from tests.test_browser_p4 import AUTH, _start, _watch, browser  # noqa: E402,F4
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     proc, base, c = _start(tmp_path_factory.mktemp("uplink"))
+    # Drucker aus: Die Testdrucker sind nie erreichbar; dauert der Test unter Last länger, gelten sie als gestört und
+    # verdrängen den Hinweis zum Empfang oben in der Statusanzeige
+    for pr in c.get("/api/admin/printers", auth=AUTH).json():
+        r = c.put(f"/api/admin/printers/{pr['id']}", auth=AUTH,
+                  json={**{k: v for k, v in pr.items() if v is not None}, "enabled": False})
+        assert r.status_code == 200, r.text
     yield base, c
     proc.terminate()
     proc.wait(10)

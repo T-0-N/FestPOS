@@ -16,7 +16,9 @@ PW = "Saison-Archiv-2026"
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
-    proc, base, c = _start(tmp_path_factory.mktemp("saison"), target="tests.asgi_testphone:app")   # mit Produkten
+    tmp = tmp_path_factory.mktemp("saison")
+    proc, base, c = _start(tmp, extra_env={"FESTPOS_ARCHIV_DIR": str(tmp / "archiv")},   # eigener Archiv-Ordner
+                           target="tests.asgi_testphone:app")                            # mit Produkten
     pid = c.get("/api/bootstrap").json()["products"][0]["id"]
     r = c.post("/api/orders", json={"client_uuid": str(uuid.uuid4()), "table": "5", "device": "XCover 1",
                                     "lines": [{"product_id": pid, "qty": 2}]})
@@ -56,7 +58,8 @@ def test_archive_download_upload_and_close(server, browser, tmp_path):  # noqa: 
     page.fill('#season-create [name="pw"]', PW)
     page.fill('#season-create [name="pw2"]', PW)
     page.click("#season-create button")
-    page.wait_for_selector("#season-dl")
+    page.wait_for_selector("#season-dl, .toast.bad")                     # Fehler: gleich mit Meldung abbrechen
+    assert not page.locator(".toast.bad").count(), page.inner_text(".toast.bad")
     assert page.is_disabled("#season-close")                             # noch nicht bestätigt
     with page.expect_download() as dl:
         page.click("#season-dl")
