@@ -170,10 +170,11 @@ def test_csv_export_and_import_overwrite_stock(client, shop):
     client.put(f"/api/admin/products/{shop['Mineral']}/stock", auth=AUTH, json={"soldout": True})
     lines = client.get("/api/admin/export/products.csv", auth=AUTH).content.decode("utf-8-sig").splitlines()
     head = lines[0].split(";")
-    assert head[-3:] == ["bestand", "warnen_ab", "ausverkauft"]
-    rows = {ln.split(";")[0]: ln.split(";") for ln in lines[1:]}
-    assert rows["Bratwurst"][-3:] == ["37", "15", ""] and rows["Mineral"][-3:] == ["", "", "ja"]
-    assert rows["Bier 5dl"][-3:] == ["", "", ""]
+    i = head.index("bestand")                                    # dahinter: allergene, ab_alter (T56/T57)
+    assert head[i:i + 3] == ["bestand", "warnen_ab", "ausverkauft"]
+    rows = {ln.split(";")[0]: ln.split(";")[i:i + 3] for ln in lines[1:]}
+    assert rows["Bratwurst"] == ["37", "15", ""] and rows["Mineral"] == ["", "", "ja"]
+    assert rows["Bier 5dl"] == ["", "", ""]
     # die eigene Exportdatei wieder einlesen: nichts zu ändern
     assert _import(client, "\r\n".join(lines))["summary"]["update"] == 0
     # überschreiben: Restmenge, ohne Bestand, ausverkauft weg; neues Produkt mit Bestand

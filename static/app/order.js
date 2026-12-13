@@ -18,8 +18,8 @@ function renderOrder() {
   const slide = S.slide > 0 ? " slide-r" : S.slide < 0 ? " slide-l" : "";
   S.slide = 0;
   app.innerHTML = `<section class="view${nbOn() ? " nb-mode" : ""}">
-    ${header(`${esc(W().title)} ${esc(S.table)}`, { back: true })}
-    <div class="ordhead">${nbBandHTML()}${depotRowHTML()}
+    ${header(esc(tableTitle(S.table)), counterOn() && isPick(S.table) ? { named: true } : { back: true })}
+    <div class="ordhead">${nbBandHTML()}${counterSegHTML()}${depotRowHTML()}
     ${cs.length ? `<nav class="cats" aria-label="${th("app.order.categories")}"><div class="cat-row">
       ${cs.map((c) => `<button class="cat" style="--c:${c.color}" data-act="cat" data-id="${c.id}" aria-pressed="${c.id === S.cat}">${esc(c.name)}</button>`).join("")}
       ${uncategorized.length ? `<button class="cat" data-act="cat" data-id="none" aria-pressed="${S.cat === "none"}">${th("app.order.other_cat")}</button>` : ""}
@@ -29,6 +29,7 @@ function renderOrder() {
       ${list.length ? list.map(tileHTML).join("") :
         `<p class="empty">${S.boot ? th("app.order.empty_cat") : th("app.order.no_pricelist")}</p>`}
     </div>
+    ${eanOn() ? `<button class="eanbtn" data-act="ean-scan" aria-label="${th("app.ean.scan")}">${ICON.barcode}<small>EAN</small></button>` : ""}
     <div class="bar">
       <button class="cartbtn" data-act="cart" aria-label="${th("app.cart.show")}"><i class="carticon">${ICON.cart}</i><span class="ct"><small id="cnt"></small><b id="tot" class="num"></b></span></button>
       <button class="go" data-act="send" id="send">${th(nbOn() ? "app.nb.send_short" : "app.order.send")}</button>
@@ -61,17 +62,38 @@ function layoutCats() {
   nav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+// ---------- Produkt-Infos (T56 Allergene, T57 Altersgrenze): Angaben des Veranstalters, im Blatt beim langen Drücken
+const ALLG = { gluten: "common.allergen.gluten", crustaceans: "common.allergen.crustaceans", eggs: "common.allergen.eggs",
+  fish: "common.allergen.fish", peanuts: "common.allergen.peanuts", soy: "common.allergen.soy", milk: "common.allergen.milk",
+  nuts: "common.allergen.nuts", celery: "common.allergen.celery", mustard: "common.allergen.mustard",
+  sesame: "common.allergen.sesame", sulphites: "common.allergen.sulphites", lupin: "common.allergen.lupin",
+  molluscs: "common.allergen.molluscs" };
+const ageCheck = () => !!S.boot?.age_check;
+const hasInfo = (p) => !!p && (p.allergens != null || !!p.min_age);
+function ageBoxHTML(p) {                             // zuoberst, nur mit eingeschalteter Altersprüfung
+  return ageCheck() && p.min_age ? `<div class="agechk"><b>${th("app.info.age_title", { age: p.min_age })}</b>${th("app.info.age_text")}</div>` : "";
+}
+function infoHTML(p) {                               // unter den Optionen
+  if (!hasInfo(p)) return "";
+  const codes = p.allergens == null ? null : p.allergens.split(",").filter((c) => ALLG[c]);
+  return `<div class="pinfo">
+    ${codes ? `<div class="allg-h">${th("app.info.allergens")}</div>${codes.length
+      ? `<div class="allg">${codes.map((c) => `<b>${th(ALLG[c])}</b>`).join("")}</div>` : `<p class="allg-n">${th("app.info.none")}</p>`}` : ""}
+    ${p.min_age && !ageCheck() ? `<p class="allg-n"><b>${th("app.info.age_title", { age: p.min_age })}</b></p>` : ""}
+    <p class="allg-n">${th("app.info.note")}</p></div>`;
+}
+
 function tileHTML(p) {
   const q = qtyOf(p.id);
   const img = imgMode() !== "none" && p.image_id;
   const out = soldOut(p);
   return `<button class="tile${q ? " on" : ""}${img ? " has-img" : ""}${out ? " soldout" : ""}" style="--c:${p.color || catColor(p.category_id)}" data-act="add" data-id="${p.id}" data-st="${stockSig(p)}">
-    <span class="nm">${esc(p.name)}</span>
+    <span class="nm">${esc(p.name)}${hasInfo(p) ? ` <i class="infotag" title="${th("app.info.tile")}">i</i>` : ""}</span>
     ${allowedOf(p).length === 1 && isLater(allowedOf(p)[0]) ? `<span class="whentag">⏱ ${esc(allowedOf(p)[0])}</span>` : ""}
     ${out ? `<span class="stocktag out">${th("app.stock.tag_soldout")}</span>` : stockLow(p) ? `<span class="stocktag">${th("app.stock.tag_left", { count: p.stock })}</span>` : ""}
     ${S.boot?.menus?.includes(p.id) ? `<span class="menutag">${th("app.menu.tag")}</span>` : ""}${depotTagHTML(p)}
     ${p.promo != null && p.base_price_cents !== p.price_cents ? `<span class="promotag">${esc(p.promo || t("app.order.promo"))}</span>` : ""}
-    <span class="pr">${p.promo != null && p.base_price_cents > p.price_cents ? `<s>${chf(p.base_price_cents)}</s> ` : ""}${chf(p.price_cents)}${configurable(p) ? `<i class="optico${needsOpts(p) || needsWhen(p) ? " req" : ""}" title="${th("app.order.opts_hint")}">${ICON.opts}</i>` : ""}</span>
+    <span class="pr">${p.promo != null && p.base_price_cents > p.price_cents ? `<s>${chf(p.base_price_cents)}</s> ` : ""}${p.by_weight ? th("app.weight.tile", { price: chf(p.price_cents) }) : chf(p.price_cents)}${configurable(p) ? `<i class="optico${needsOpts(p) || needsWhen(p) ? " req" : ""}" title="${th("app.order.opts_hint")}">${ICON.opts}</i>` : ""}</span>
     ${img ? `<img src="/media/${esc(p.image_id)}" alt="" loading="lazy" decoding="async">` : ""}
     <span class="q">${q}</span>
     <span class="minus" data-act="sub" data-id="${p.id}" role="button" aria-label="${th("app.order.one_less")}">${ICON.minus}</span>
@@ -127,11 +149,73 @@ function switchCat(dir) {
   render();
 }
 
+// ---------- T68: Verkauf nach Gewicht – Gewicht von der Waage in Gramm eintippen, jede Wägung eine Position
+const W_QUICK = [100, 250, 500, 1000];
+function openWeight(pid) {
+  const p = productById(pid);
+  if (!p || stockRefused(p)) return;
+  S.wEdit = { pid, g: "", when: defaultWhenOf(p) };
+  openSheet(`<h2>${esc(p.name)}</h2>${ageBoxHTML(p)}<p class="kgp">${th("app.weight.per_kg", { cur: cur(), price: chf(p.price_cents) })}</p>
+    ${choiceOf(p) ? `<div class="optg when-g" id="wwhen"></div>` : ""}
+    <div class="kgv" aria-live="polite"><b id="wg" aria-label="${th("app.weight.grams")}"></b><span id="wp" class="num"></span></div>
+    <div class="kgq">${W_QUICK.map((g) => `<button class="alt" data-act="w-quick" data-g="${g}">${esc(weightText(g))}</button>`).join("")}</div>
+    <div class="pad small">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-act="w-digit" data-d="${n}">${n}</button>`).join("")}
+      <button class="k-fn" data-act="w-digit" data-d="C" aria-label="${th("app.table.clear")}">${ICON.clear}</button>
+      <button data-act="w-digit" data-d="0">0</button>
+      <button class="k-fn" data-act="w-digit" data-d="del" aria-label="${th("app.common.delete")}">${ICON.del}</button></div>
+    <div class="actions"><button class="go" data-act="w-ok" id="wok"></button>
+      <button class="alt" data-act="close-sheet">${th("app.common.cancel")}</button></div>
+    ${infoHTML(p)}`);                                   // Allergene und Alter wie im Optionsblatt (T56/T57)
+  refreshWeight();
+}
+function refreshWeight() {
+  const E = S.wEdit, p = E && productById(E.pid);
+  if (!p || !$("#wg")) return;
+  const g = +E.g || 0, noWhen = needsWhen(p) && !E.when;   // Lieferzeit Pflicht: erst nach der Wahl hinzufügen
+  $("#wg").textContent = g ? weightText(g) : "0 g";
+  $("#wp").textContent = chf(weightPrice(p.price_cents, g));
+  const w = $("#wwhen");
+  if (w) {
+    w.classList.toggle("todo", noWhen);
+    w.innerHTML = `<div class="optg-h">${th("app.opts.delivery")}${needsWhen(p) ? ` <em>${th("app.opts.required")}</em>` : ""}</div>
+      <div class="optg-c">${allowedOf(p).map((x) => `<button class="chip${isLater(x) ? " later" : ""}" data-act="w-when" data-v="${esc(x)}" aria-pressed="${E.when === x}">${esc(x)}</button>`).join("")}</div>`;
+  }
+  const ok = $("#wok");
+  ok.disabled = !g || noWhen;
+  ok.textContent = noWhen && g ? t("app.opts.please_choose", { list: t("app.opts.delivery") }) : g ? t("app.weight.add", { price: chf(weightPrice(p.price_cents, g)) }) : t("app.weight.enter");
+}
+function weightKey(d) {
+  const E = S.wEdit;
+  if (!E) return;
+  if (d === "C") E.g = "";
+  else if (d === "del") E.g = E.g.slice(0, -1);
+  else if ((E.g + d).length <= 6 && +(E.g + d) <= 100000) E.g = String(+(E.g + d) || "");
+  buzz(8);
+  refreshWeight();
+}
+function weightSet(g) { if (S.wEdit) { S.wEdit.g = String(g); buzz(8); refreshWeight(); } }
+function weightWhen(v) { if (S.wEdit) { S.wEdit.when = v; buzz(8); refreshWeight(); } }
+function weightOk() {
+  const E = S.wEdit, g = +E?.g || 0;
+  if (!E || !g || (needsWhen(productById(E.pid)) && !E.when)) return;
+  const when = isLater(E.when) ? E.when : null;
+  const key = lineKey(E.pid, [], "", when, g);
+  const l = S.cart[key] || { pid: E.pid, q: 0, opts: [], note: "", when, g };
+  l.q = Math.min(999, l.q + 1);
+  S.cart[key] = l;
+  S.wEdit = null;
+  saveCart();
+  closeSheet();
+  updateTile(E.pid);
+  updateBar();
+  buzz(15);
+}
+
 // ---------- Optionen wählen (Pflicht-Optionen, Vorgaben, Freitext)
 // fromKey: bestehende Position anpassen – z.B. "1 von 3 Kaffee mit 2 Zucker"
 function openOpts(pid, fromKey = null) {
   const p = productById(pid);
-  if (!p || !configurable(p)) return;
+  if (!p || !(configurable(p) || hasInfo(p))) return;   // nur Infos: dasselbe Blatt mit Menge
   if (!fromKey && stockRefused(p)) return;
   const o = optsOf(p);
   const from = fromKey ? S.cart[fromKey] : null;
@@ -162,6 +246,7 @@ function optSheetHTML() {
   const E = S.optEdit, p = productById(E.pid), o = optsOf(p);
   const missing = optMissing();
   return `<h2>${esc(p.name)}</h2>
+    ${ageBoxHTML(p)}
     ${choiceOf(p) ? `<div class="optg when-g${needsWhen(p) && !E.when ? " todo" : ""}">
       <div class="optg-h">${th("app.opts.delivery")}${needsWhen(p) ? ` <em>${th("app.opts.required")}</em>` : ""}</div>
       <div class="optg-c">${allowedOf(p).map((w) => `<button class="chip${isLater(w) ? " later" : ""}" data-act="opt-when" data-v="${esc(w)}" aria-pressed="${E.when === w}">${esc(w)}</button>`).join("")}</div>
@@ -175,6 +260,7 @@ function optSheetHTML() {
       <button data-act="opt-q" data-d="-1" aria-label="${th("app.common.less")}" ${E.q <= 1 ? "disabled" : ""}>${ICON.minus}</button>
       <output>${E.q}</output>
       <button data-act="opt-q" data-d="1" aria-label="${th("app.common.more")}" ${E.q >= E.max ? "disabled" : ""}>${ICON.plus}</button></div>
+    ${infoHTML(p)}
     <div class="actions">
       <button class="go" data-act="opt-ok" ${missing.length ? "disabled" : ""}>${missing.length ? th("app.opts.please_choose", { list: missing.join(", ") })
         : th(E.fromKey ? "app.opts.apply" : "app.opts.add", { price: chf(E.q * p.price_cents) })}</button>
@@ -183,7 +269,7 @@ function optSheetHTML() {
 }
 // Bemerkungsfeld: Taste unten rechts auf der Tastatur ("Fertig") schliesst die Tastatur
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && ["optnote", "devname", "stornonote"].includes(e.target.id)) { e.preventDefault(); e.target.blur(); }
+  if (e.key === "Enter" && ["optnote", "devname", "stornonote", "invname"].includes(e.target.id)) { e.preventDefault(); e.target.blur(); }
 });
 function refreshOpts() {
   const sh = document.querySelector(".sheet");
@@ -234,7 +320,7 @@ function openCart() {
   if (!lines.length) S.check = null;
   const bad = (l) => probs.find((x) => x.product_id === l.p.id);
   const nb = nbOn(), neg = lines.length && cartTotal() < 0;   // F2: mehr Depot zurück als die Bestellung
-  openSheet(`<h2>${nb ? th("app.nb.cart_title", { word: W().title, table: S.table }) : `${esc(W().title)} ${esc(S.table)}`}</h2>
+  openSheet(`<h2>${nb ? th("app.nb.cart_title", { word: W().title, table: tableName(S.table) }) : esc(tableTitle(S.table))}</h2>
     ${nb ? `<div class="nb-warn"><b>${th("app.nb.warn_title")}</b>${th("app.nb.warn_text")}</div>` : ""}
     ${checkBoxHTML(probs)}
     ${lines.length ? lines.map((l) => `<div class="row${bad(l) ? " rowbad" : ""}">

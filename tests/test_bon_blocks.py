@@ -70,7 +70,8 @@ def test_templates_and_clean():
         for name in bd.TEMPLATES[kind]:
             blocks = bd.clean(kind, bd.template_blocks(kind, name))
             assert bd.clean(kind, blocks) == blocks                          # Vorlagen sind gültig
-            assert blocks[0]["type"] == "top"
+            if "top" in bd.SCHEMA[kind]:                                     # Gutschein (T89): ohne TEST/NACHDRUCK
+                assert blocks[0]["type"] == "top"
     rec = bd.clean("receipt", [{"type": "check"}, {"type": "header", "text": "a\nb\nc\nd\ne\nf\ng"}, {"type": "top"}])
     assert [b["type"] for b in rec][0] == "top" and rec[-1]["type"] == "check"
     assert all(b["on"] for b in rec if bd.SCHEMA["receipt"][b["type"]]["req"])

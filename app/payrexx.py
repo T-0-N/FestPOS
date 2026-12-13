@@ -188,6 +188,9 @@ def _confirm(r: dict, tx: str | None, how: str = "nfc") -> bool:
     if r.get("tab_id"):
         stmts.append(_tab_stmt(r))
     elif not r["test"]:
+        # T58: Rechnung schon offen -> Zahlung gilt, melden. Direkt nach dem Protokoll «bezahlt»: changes()=1 nur,
+        # wenn dieser Aufruf die Zahlung eben bestätigt hat (eine wiederholte Bestätigung meldet nicht nochmals)
+        stmts.append(_invoice_conflict_stmt(r))
         if r["part"] == "all":
             stmts.append(_payment_stmt(r))                 # T43: Zahlart der ganzen Bestellung im selben Batch
         stmts += _late_stmts(r)                            # T45: Bestellung schon abgeschlossen -> Korrektur
@@ -201,10 +204,23 @@ def _confirm(r: dict, tx: str | None, how: str = "nfc") -> bool:
 
 
 def _payment_stmt(r: dict) -> tuple:
-    """Zahlart «payrexx» für die ganze Bestellung – nur, wenn diese Zahlung bestätigt ist und die Bestellung offen
-    (abgeschlossen: die Zahlung steht trotzdem in payrexx_payments). Wiederholbar: repariert auch verlorene Antworten."""
+    """Zahlart «payrexx» für die ganze Bestellung – nur, wenn diese Zahlung bestätigt und nicht ganz zurückerstattet
+    ist und die Bestellung offen (abgeschlossen: die Zahlung steht trotzdem in payrexx_payments). Wiederholbar:
+    repariert auch verlorene Antworten. Ganz zurückerstattet: die Verwaltung hat die Zahlart vielleicht geändert (z.B.
+    auf Rechnung) – das bleibt."""
     return ("UPDATE orders SET payment='payrexx' WHERE id=? AND closing_id IS NULL AND COALESCE(payment,'')<>'payrexx' "
-            "AND EXISTS (SELECT 1 FROM payrexx_payments WHERE id=? AND status='confirmed')", (r["order_id"], r["id"]))
+            "AND EXISTS (SELECT 1 FROM payrexx_payments WHERE id=? AND status='confirmed' "
+            "AND amount_cents > refunded_cents)", (r["order_id"], r["id"]))
+
+
+def _invoice_conflict_stmt(r: dict) -> tuple:
+    """Bestellung hat eine offene Rechnung und ist jetzt über Payrexx bezahlt: die Zahlung bleibt (Geld ist geflossen),
+    im Protokoll und in der Rechnungsliste gemeldet – die Verwaltung storniert die Rechnung oder erstattet zurück."""
+    sql, params = lb.audit_stmt("payrexx", "payrexx_invoice_open", order=r["order_id"], amount=r["amount_cents"])
+    return (sql.replace(" VALUES (?,?,?,?)", " SELECT ?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM invoices "
+                        "WHERE order_id=? AND status='open') AND EXISTS(SELECT 1 FROM payrexx_payments WHERE id=? "
+                        "AND status='confirmed')"),
+            (*params, r["order_id"], r["id"]))
 
 
 def _overpaid(r: dict) -> None:

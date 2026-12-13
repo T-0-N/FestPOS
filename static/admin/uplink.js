@@ -1,5 +1,6 @@
 /* FestPOS – Verwaltung › Mobilfunk-Router: Empfang (app/uplink.py). */
 import { $, api, can, esc, guard, netEx, toast } from "./core.js";
+import { watchForm } from "./savebar.js";
 import { switchHTML } from "./monitor.js";
 
 // ------------------------------------------------------------------ Mobilfunk-Router: Empfang (uplink.py)
@@ -62,7 +63,7 @@ function uplinkResult() {
 function uplinkActive(c) {
   if (!c.kind || !c.host) return "";
   const on = c.active !== false;
-  return `<div class="up-active">${can("admin") ? switchHTML(on, "up-active-sw", { text: t("admin.common.in_use"), hidden: false })
+  return `<div class="up-active" data-nowatch>${can("admin") ? switchHTML(on, "up-active-sw", { text: t("admin.common.in_use"), hidden: false })
       : `<span class="status ${on ? "ok" : ""}">${th(on ? "admin.uplink.in_use" : "admin.uplink.not_in_use")}</span>`}
     ${on ? "" : `<span class="hint">${th("admin.uplink.inactive_hint")}</span>`}</div>`;
 }
@@ -125,9 +126,11 @@ export function bindUplink() {
     if (f.pw.value) body.password = f.pw.value;
     const r = await guard(() => api("PUT", "/uplink", body), t("admin.uplink.saved"));
     if (!r) return;
+    w?.saved([], e);
     redraw(r);
     if (r.config.kind) await check($("#up-check"));     // gleich verbinden: zeigt das Zertifikat zum Übernehmen
   });
+  const w = watchForm(card, $(".btn.pri", card));
 }
 
 // von anderen Modulen gesetzt (importierte Variablen sind dort nur lesbar)

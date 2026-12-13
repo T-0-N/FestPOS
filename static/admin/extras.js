@@ -19,7 +19,7 @@ function quotaText(h) {
 function helpersCard() {
   if (!H.quota_on) return "";
   return `<div class="card"><div class="card-head"><h3>${th("admin.helper.title")}</h3>
-      <button type="button" class="btn pri" id="helper-add">${th("admin.helper.add")}</button></div>
+      <button type="button" class="btn sm pri" id="helper-add">${th("admin.helper.add")}</button></div>
     <p class="hint">${th("admin.helper.hint")}</p>
     ${H.helpers.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>${th("admin.helper.name")}</th><th>${th("admin.helper.group")}</th>
       <th>${th("admin.helper.today")}</th><th></th></tr></thead><tbody>

@@ -48,6 +48,18 @@ from . import messages as messages_mod
 from . import accounting as accounting_mod
 from . import analysis as analysis_mod
 from . import kds as kds_mod
+from . import betreiber as betreiber_mod
+from . import pruefung as pruefung_mod
+from . import verfahren as verfahren_mod
+from . import mwst as mwst_mod
+from . import pruefliste as pruefliste_mod
+from . import produktinfo as produktinfo_mod
+from . import rechnung as rechnung_mod
+from . import uebergabe as uebergabe_mod
+from . import abrechnung as abrechnung_mod
+from . import einstieg as einstieg_mod
+from . import freibillette as free_mod, funktionen as funktionen_mod, kunde as kunde_mod, mitnehmen as mitnehmen_mod, \
+    tickets as tickets_mod
 from . import pricing as pricing_mod
 from . import vouchers as vouchers_mod
 from . import selfuse as selfuse_mod
@@ -61,7 +73,7 @@ from .core import (APP_VERSION, LOGIN_MAX_FAILS, LOGIN_WINDOW_S, PW_WARN_LEN, Co
 from .devices import revoked_serials  # noqa: F401 – für Tests und Werkzeuge
 from .display import _display_cfg, _display_sync, _display_update  # noqa: F401
 from .i18n import t
-from .orders import OrderError, create_order, delivery_times, may_nachbuchen
+from .orders import OrderError, create_order, delivery_times, may_nachbuchen, pickup_printer_for, takeaway_enabled
 from .status import _status_data  # noqa: F401
 from .store import Store, StoreError, StoreUnavailable, open_store
 
@@ -338,6 +350,8 @@ async def staff_gate(request: Request) -> Response | None:
     token = request.headers.get(staff_mod.HEADER)
     if token and rt.ready and request.url.path.startswith("/api/") and devices.via_phone(request):
         staff_mod.set_current(await db(staff_mod.resolve, store, token, devices.client_cert(request)))
+        if staff_mod.is_gate() and staff_mod.gate_forbidden(request.url.path):   # Rolle «Einlass»: nur prüfen
+            return JSONResponse({"detail": t("err.staff.gate_only")}, status_code=403)
     return None
 
 
@@ -592,9 +606,10 @@ async def bootstrap(request: Request):
             # F7: price_cents = Preis jetzt (Zeitpreise), base_price_cents = normaler Preis, promo = Name der Regel
             "products": [{**p, "options": options_mod.loads(p["options"])} for p in pricing_mod.apply_to_products(store, store.query(
                 "SELECT id, name, price_cents, category_id, single_ticket, image_id, sort, options, color, delivery, "
-                "delivery_allowed, delivery_required, soldout, stock, stock_warn FROM products WHERE active=1 "
+                "delivery_allowed, delivery_required, soldout, stock, stock_warn, allergens, min_age, by_weight, ean FROM products WHERE active=1 "
                 "ORDER BY sort, name"))],
-            "tables": [r["label"] for r in store.query("SELECT label FROM tables ORDER BY sort, label")],
+            "tables": [r["label"] for r in store.query("SELECT label FROM tables WHERE label<>'@M' "
+                                                         "ORDER BY sort, label")],            # «@M»: Mitnehmen
             "show_history": store.setting("show_history", "1") == "1",
             "show_recent_tables": store.setting("show_recent_tables", "1") == "1",
             "table_word": store.setting("table_word", "Tisch"),
@@ -627,6 +642,12 @@ async def bootstrap(request: Request):
             "can_nachbuchen": may_nachbuchen(store, info),   # «Nachbuchen ohne Bon» (schon geliefert)
             "receipt": receipts.enabled(store),               # Quittungen eingerichtet (Drucker gewählt)
             "tips": tips_mod.enabled(store),                  # Trinkgeld an der Kasse erfassen (app/tips.py)
+            "takeaway": takeaway_enabled(store),            # T52: Knopf «Mitnehmen» bei der Tischeingabe
+            "counter": bool(info) and mitnehmen_mod.is_counter(store, info["serial"]),   # T66: Handheld an der Theke
+            "customer_display": bool(info) and kunde_mod.device_of(store, info["serial"]) is not None,   # T70
+            "age_check": store.setting("age_check", "0") == "1",   # T57: Rückfrage «Alter geprüft?» beim Senden
+            "tickets": tickets_mod.for_phone(store, info) if devices.via_phone(request) else None,   # T69
+            "invoice": rechnung_mod.config(store) is not None,    # T58: Zahlart «Rechnung» anbieten (Konto eingetragen)
             "version": APP_VERSION,
             "server_time": time.time(),
         }
@@ -688,6 +709,8 @@ async def phone_status(request: Request):
                 "uplink": _uplink_for_phone(),                       # Router ohne Verbindung, nur wenn gebraucht
                 "payrexx_double": payrexx.doubles_for(store, info),  # zweite Kartenbelastung (T44): Hinweis
                 "messages": messages_mod.phone_messages(request),     # F6: Mitteilungen der Festleitung
+                "msg_send": messages_mod.phone_may_send(request),     # T91: darf selbst Mitteilungen senden
+                "ready": kds_mod.ready_for(store, info["name"] if info else None),   # T65 E11: «Tisch 7 fertig»
                 "prices": pricing_mod.signature(store),             # F7: Zeitpreise geändert -> Preisliste neu laden
                 **test_mode.phone_status_extra(request)}
     return await db(load)
@@ -725,6 +748,7 @@ class OrderLine(BaseModel):
     options: list[str] = Field(default_factory=list, max_length=128)   # gewählte Optionen
     note: str | None = Field(default=None, max_length=200)              # Freitext
     when: str | None = Field(default=None, max_length=40)               # Lieferzeit (Pause, Schluss …)
+    grams: int | None = Field(default=None, ge=1, le=100_000)           # T68: Gewicht bei Produkten nach Gewicht
 
 
 class OrderIn(BaseModel):
@@ -739,6 +763,8 @@ class OrderIn(BaseModel):
     client_at: int | None = None                          # Zeit am Handy (ms seit 1970), nur Info – unplausibel: None
     depot_back: dict[int, int] | None = Field(default=None, max_length=20)   # F2: Depot zurück, verrechnet
     staff: str | None = Field(default=None, max_length=1200)   # Ausweis der Person, die bestellt hat (app/staff.py)
+    takeaway: bool = False                                # T52: zum Mitnehmen (MWST-Satz beim Mitnehmen), nur wenn eingeschaltet
+    counter: bool = False                                 # T66: Theke – Abholnummer statt Tisch, vor Ort
 
 
 def client_time(ms: int | None) -> str | None:
@@ -755,6 +781,8 @@ def client_time(ms: int | None) -> str | None:
 async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.phone_only)):
     name = o.device
     cert = devices.client_cert(request)                  # ausgerolltes Gerät (z.B. XCover101), neben dem App-Namen
+    if await db(staff_mod.gate_token, store, o.staff):    # Rolle «Einlass»: nur prüfen
+        raise HTTPException(403, t("err.staff.gate_only"))
     who = await db(staff_mod.for_order, store, o.staff, cert)   # persönliche Anmeldung: wer hat sie aufgenommen
     # persönliche Anmeldung: wem ein neuer offener Tisch gehört – die Person der Bestellung, sonst die hier angemeldete,
     # sonst das Gerät; welche Person es beim Schreiben noch gibt, entscheidet der Schreibbefehl (tabs.order_stmts)
@@ -792,7 +820,9 @@ async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.pho
                        staff_id=who["id"] if who else None, tab_chain=chain or None,
                        no_print=o.no_print,
                        client_total=o.client_total, client_at=client_time(o.client_at),
-                       depot=True, depot_back=o.depot_back)
+                       depot=True, depot_back=o.depot_back, takeaway=o.takeaway, counter=o.counter,
+                       pickup_printer=await db(pickup_printer_for, store, cert["serial"] if cert else None)
+                       if o.takeaway or o.counter else None)
     except OrderError as e:
         await rejected(str(e))
         if e.stock:                                    # ausverkauft / nicht genug: alle Produkte und der neue Stand
@@ -802,7 +832,48 @@ async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.pho
     for pid in res.printer_ids:
         spooler.notify(pid)
     return {"order_id": res.order_id, "table": res.table_label, "total_cents": res.total_cents,
-            "created_at": res.created_at, "duplicate": res.duplicate, "warnings": res.warnings}
+            "created_at": res.created_at, "duplicate": res.duplicate, "warnings": res.warnings, "pickup": res.pickup}
+
+
+@app.post("/api/tickets/sell")
+async def post_ticket_sale(s: tickets_mod.SellIn, request: Request, _: None = Depends(devices.phone_only)):
+    """Ticketing (T69): Plätze einer Vorstellung verkaufen – eine Bestellung mit einem Ticket pro Platz (kassiert wie
+    jede Bestellung), die Plätze im selben Batch gebucht. Nur online: ein Platz darf nie zweimal verkauft werden."""
+    cert = await db(tickets_mod.require_mode, store, request)
+    if await db(staff_mod.gate_token, store, s.staff):    # Rolle «Einlass»: nur prüfen
+        raise HTTPException(403, t("err.staff.gate_only"))
+    who = await db(staff_mod.for_order, store, s.staff, cert)
+    print_test = True
+    if s.test:
+        cfg = await db(test_config)
+        if not cfg["enabled"]:
+            raise HTTPException(422, t("err.order.test_off"))
+        print_test = cfg["print"]
+    if cert and await db(lb.device_role, store, cert) == "status":
+        raise HTTPException(403, t("err.order.status_only"))
+    items, stmts, key = await db(tickets_mod.plan_sale, store, s)
+    label = f"TK {items[0]['seat']}"
+    try:
+        res = await db(create_order, store, client_uuid=s.client_uuid, table_label=label, lines=[], tickets=items,
+                       ticket_key=key, ticket_printer=await db(tickets_mod.printer_for, store), extra=stmts,
+                       device=who["label"] if who else s.device, test=s.test, print_test=print_test,
+                       payment=s.payment, device_cert=cert["name"] if cert else None,
+                       staff_id=who["id"] if who else None, client_total=s.client_total,
+                       client_at=client_time(s.client_at))
+    except OrderError as e:
+        raise HTTPException(422, str(e)) from None
+    except StoreError as e:
+        if e.is_unique_violation:                         # anderer Pi war schneller: Platz schon verkauft
+            raise HTTPException(409, t("err.ticket.seat_taken")) from None
+        if "NOT NULL" in str(e) and "show_id" in str(e):   # Vorstellung inzwischen gelöscht oder abgeschlossen
+            raise HTTPException(409, t("err.ticket.show_past")) from None
+        raise
+    for pid in res.printer_ids:
+        spooler.notify(pid)
+    lines = await db(store.query, "SELECT line_no, name, price_cents, qty, options FROM order_items WHERE order_id=? "
+                     "ORDER BY line_no", (res.order_id,))
+    return {"order_id": res.order_id, "table": res.table_label, "total_cents": res.total_cents,
+            "created_at": res.created_at, "duplicate": res.duplicate, "warnings": res.warnings, "lines": lines}
 
 
 # ===========================================================================
@@ -945,6 +1016,7 @@ async def nav(request: Request):
     ex = await db(extras, store)
     return {"phone": devices.via_phone(request), "phone_port": Config.phone_port or None, "tabs": tabs, "staff": staff_on,
             "menus": ex["menus"],                                      # Reiter «Menüs» unter Produkte
+            "tickets": await db(tickets_mod.enabled, store),           # T83: Seite «Ticketing» nur eingeschaltet
             "extras": ex["selfuse_quota"] or ex["vouchers"] or ex["depot"]}   # Seite «Helfer, Gutscheine & Depot» nur, wenn gebraucht
 
 
@@ -1004,6 +1076,9 @@ async def stats():
     pw = await db(maintenance.password_info)
     unprinted = ["backup_pw_unprinted"] if pw["set"] and not pw["printed"] else []
     season = ["season_due"] if await db(saison.due) else []      # Quittungen älter als 3 Monate auf dem Pi (#12)
+    season += ["season_check_due"] if await db(saison.check_due) else []   # T51: Archiv einmal im Jahr prüfen
+    row["notice_open"] = await db(lambda: betreiber_mod.open_(rt.store))   # Hinweis zur Verantwortung offen (T47)
+    row["ticket_lock_note"] = await db(tickets_mod.lock_note, store)    # T87: Sperre auf Ticketing-PIN umgestellt
     return {**row, "warnings": await db(core_warnings) + warn + dup + unprinted + season, "backup": newest}
 
 
@@ -1024,6 +1099,7 @@ app.include_router(catalog.admin_router)
 app.include_router(tables.admin_router)
 app.include_router(plan_mod.admin_router)
 app.include_router(bon_design.admin_router)
+app.include_router(free_mod.admin_router)          # T88: Freibillette
 app.include_router(tabs_mod.router)
 app.include_router(staff_mod.router)
 app.include_router(staff_mod.admin_router)
@@ -1061,6 +1137,24 @@ app.include_router(messages_mod.admin_router)
 app.include_router(accounting_mod.admin_router)           # Buchhaltungs-Export
 app.include_router(analysis_mod.admin_router)             # Saison-Auswertung (F3)
 app.include_router(kds_mod.router)                        # Küchen- und Bar-Monitor (F5)
+app.include_router(kds_mod.admin_router)
+app.include_router(betreiber_mod.admin_router)                 # Hinweis zur Verantwortung (T47)
+app.include_router(pruefung_mod.admin_router)                  # Paket für die Steuerprüfung (T48)
+app.include_router(verfahren_mod.admin_router)                 # Verfahrensdokumentation als Vorlage (T49)
+app.include_router(mwst_mod.admin_router)                      # Hilfe für die MWST-Abrechnung (T53)
+app.include_router(pruefliste_mod.admin_router)                # Prüfliste für den Betreiber (T55)
+app.include_router(produktinfo_mod.admin_router)               # Allergene und Altersgrenze (T56, T57)
+app.include_router(rechnung_mod.admin_router)                  # Zahlart «auf Rechnung» mit QR-Rechnung (T58)
+app.include_router(rechnung_mod.router)                        # … am Handheld wählen (Name des Empfängers)
+app.include_router(uebergabe_mod.admin_router)                 # Übergabe an einen anderen Veranstalter (T60)
+app.include_router(abrechnung_mod.admin_router)                # Abrechnung von Karte/TWINT einlesen (T61)
+app.include_router(einstieg_mod.admin_router)                  # Vorlagen und «Erster Anlass» (T62)
+app.include_router(mitnehmen_mod.admin_router)                 # Mitnehmen mit Abholnummer (T52)
+app.include_router(tickets_mod.admin_router)                   # Ticketing (T69)
+app.include_router(funktionen_mod.admin_router)                # Gerätefunktionen (T80)
+app.include_router(tickets_mod.router)
+app.include_router(kunde_mod.router)                           # Gästeanzeige (T70)
+app.include_router(kunde_mod.admin_router)
 app.include_router(pricing_mod.admin_router)              # Zeitpreise / Happy Hour (F7)
 app.include_router(selfuse_mod.router)                    # Eigenverbrauch (F1)
 app.include_router(selfuse_mod.admin_router)

@@ -337,9 +337,14 @@ def test_manual_back_before_switch(client, move):
     assert move["jobs"][-1][0] == "netz_zurueck"
 
 
-def test_late_phone_result_never_undoes_back(client, move):
+def test_late_phone_result_never_undoes_back(client, move, monkeypatch):
     """Die CA geht im Hintergrund auf die Handhelds; kommt ihr Ergebnis erst nach «Zurück», bleibt es zurück."""
+    import asyncio
     u = move["umzug"]
+
+    async def never(m, host):                       # Platzhalter: das späte Ergebnis liefert der Test selbst
+        await asyncio.Event().wait()
+    monkeypatch.setattr(u, "phones_ca", never)
     started = client.post("/api/admin/umzug/start", auth=AUTH, json=NEW_PLAN).json()
     stale = u.load()
     assert client.post("/api/admin/umzug/zurueck", auth=AUTH).json()["phase"] == "aborted"

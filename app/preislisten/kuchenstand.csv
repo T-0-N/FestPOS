@@ -1,0 +1,8 @@
+name;preis;kategorie;drucker;einzelbon;sort;aktiv;optionen;freitext;farbe;lieferzeit;bestand;warnen_ab;ausverkauft;allergene;ab_alter
+Kuchen (Stück);4.00;Kuchen;{bar};0;1;1;;1;#c98b4b;;;;;;
+Torte (Stück);5.50;Kuchen;{bar};0;2;1;;1;#d46a8a;;;;;;
+Muffin;3.50;Kuchen;{bar};0;3;1;;0;;;;;;;
+Ganzer Kuchen;30.00;Kuchen;{bar};1;4;1;;1;;;;;;;
+Kaffee;3.50;Getränke;{bar};0;1;1;Milch: mit Milch|ohne Milch;0;#8a6d3b;;;;;;
+Tee;3.00;Getränke;{bar};0;2;1;Sorte: Pfefferminz|Schwarztee|Früchte;0;;;;;;;
+Sirup 3dl;2.00;Getränke;{bar};0;3;1;;0;;;;;;;

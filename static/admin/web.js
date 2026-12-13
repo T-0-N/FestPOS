@@ -39,6 +39,7 @@ export async function webCard() {
   const host = W.domain || t("admin.web.no_domain");
   return `<div class="card" id="webform">
     <p class="hint">${th("admin.web.intro", { host })}</p>
+    <p class="hint">${th("admin.notice.templates")}</p>
     <p class="${W.missing.length ? "warn" : "ok"}" id="web-missing">${W.missing.length ? esc(t("admin.web.missing", { what: webMissingText(W) })) : th("admin.web.complete")}</p>
     <h3>${th("admin.web.h_org")}</h3>
     <div class="form">${input("org_name", "admin.web.org_name")}${area("org_address", "admin.web.org_address", 3)}

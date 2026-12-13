@@ -4,6 +4,7 @@
    übernehmen es selbst (Stand pro Pi). Speichern ist kritisch (api() fragt «Bitte bestätigen»).
    Auch für die Ersteinrichtung (einrichtung.js) und Netz umziehen (umzug.js): gwChoice, gwFields, gwRead. */
 import { $, api, esc, guard, piName } from "./core.js";
+import { watchForm } from "./savebar.js";
 
 export const GW_MODES = { auto: ["admin.gw.m_auto", "admin.gw.s_auto"], fest: ["admin.gw.m_fest", "admin.gw.s_fest"],
   ohne: ["admin.gw.m_ohne", "admin.gw.s_ohne"] };
@@ -36,7 +37,7 @@ export function gwRead(form, p = "gw", fallback = {}) {
     dns: mode === "fest" ? dns : [], ntp: el("ntp") ? v("ntp") : fallback.ntp || "" };
 }
 
-let G = null, FORM = null, PROBE = null, ERRS = null, PROBED = "";   // PROBED: welche Werte geprüft wurden
+let G = null, FORM = null, PROBE = null, ERRS = null, PROBED = "", WATCH = null;   // PROBED: welche Werte geprüft wurden
 const key = (c) => JSON.stringify([c.mode, c.gateway || "", c.dns || [], c.ntp || ""]);
 const chip = (cls, text) => `<span class="status ${cls}">${text}</span>`;
 
@@ -110,7 +111,7 @@ export function gwCard(g) {
 
 function redraw() {
   const card = $("#gwcard");
-  if (card) card.innerHTML = cardInner();
+  if (card) { card.innerHTML = cardInner(); WATCH?.sync(); }
 }
 
 export function bindGw(onSaved) {
@@ -128,10 +129,11 @@ export function bindGw(onSaved) {
     ERRS = r.errors; PROBE = r.probe; PROBED = key(FORM);
     redraw();
   });
+  WATCH = watchForm(card, () => $("#gw-save"), { after: true });   // die Karte zeichnet ihren Inhalt selbst neu
   card.addEventListener("submit", async (e) => {
     e.preventDefault();
     FORM = gwRead(card, "gw", G.current);
     const r = await guard(() => api("PUT", "/gateway", FORM), t("admin.gw.saved"));
-    if (r) { G = r; FORM = null; PROBE = null; ERRS = null; if (onSaved) onSaved(r); else redraw(); }
+    if (r) { WATCH?.saved([], e); G = r; FORM = null; PROBE = null; ERRS = null; if (onSaved) onSaved(r); else redraw(); }
   });
 }

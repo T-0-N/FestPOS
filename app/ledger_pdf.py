@@ -11,7 +11,7 @@ from .ledger_calc import money
 # -- PDF des Abschlusses ----------------------------------------------------------------------------------
 PAY_KEYS = {"cash": "ledger.pay.cash", "card": "ledger.pay.card", "twint": "ledger.pay.twint",
             "other": "ledger.pay.other", "payrexx": "ledger.pay.payrexx", "selfuse": "ledger.pay.selfuse",
-            "voucher": "ledger.pay.voucher", "none": "ledger.pay.none"}
+            "voucher": "ledger.pay.voucher", "invoice": "ledger.pay.invoice", "none": "ledger.pay.none"}
 VAT_KEYS = {"normal": "ledger.vat.normal", "reduced": "ledger.vat.reduced", "lodging": "ledger.vat.lodging"}
 
 
@@ -224,6 +224,10 @@ def closing_pdf(r: dict) -> bytes:
     from .ledger import paper_code                           # S3: zum Aufbewahren auf Papier
     text(t("ledger.pdf.paper_code", code=paper_code(r["chain_hash"])), size=11, bold=True)
     text(t("ledger.pdf.paper_hint"), size=8)
+    if r.get("sig"):                                          # T50: signiert – Fingerabdruck des Prüfschlüssels
+        from . import ledger_base as lb
+        text(t("ledger.pdf.signed", fingerprint=lb.fingerprint()), size=8)
+    text(t("ledger.pdf.notice"), size=7.5)                    # T47: ohne Gewähr, Betreiber verantwortlich
     y[0] -= 14
     need(30 * mm)
     c.setLineWidth(0.5)

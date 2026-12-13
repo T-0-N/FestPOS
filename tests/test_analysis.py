@@ -61,3 +61,29 @@ def test_empty_season(client):
     d = client.get("/api/admin/analysis", auth=AUTH).json()
     assert d["years"] == [] and d["products"] == []
     assert client.get("/api/admin/analysis/suggest.csv", auth=AUTH).status_code == 404
+
+
+def test_report_pdf_only_open_sections(client, shop):  # noqa: F811
+    """T82: Auswertung als PDF – Kennzahlen immer, dazu nur die gewählten (aufgeklappten) Abschnitte."""
+    _order(client, [{"product_id": shop["Bier 5dl"], "qty": 3}])
+    _close_on(client, "2026-06-12")
+    r = client.get("/api/admin/analysis/report.pdf?year=2026&sec=products,day,unbekannt", auth=AUTH)
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    assert "festpos-auswertung-2026.pdf" in r.headers["content-disposition"]
+    only = client.get("/api/admin/analysis/report.pdf?year=2026&sec=", auth=AUTH)
+    assert only.status_code == 200 and only.content.startswith(b"%PDF")
+    try:
+        import io
+
+        from pypdf import PdfReader
+    except ImportError:
+        return
+    text = lambda pdf: " ".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages)   # noqa: E731
+    full, bare = text(r.content), text(only.content)
+    assert "Auswertung 2026" in full and "Produkte und Einkaufsvorschlag" in full and "Pro Festtag" in full
+    assert "12.06.2026" in full and "Bier 5dl" in full and "Renner" not in full
+    assert "Festtage 2026" in bare and "Bier 5dl" not in bare and "Pro Festtag" not in bare
+
+
+def test_report_pdf_without_closing(client):
+    assert client.get("/api/admin/analysis/report.pdf", auth=AUTH).status_code == 404

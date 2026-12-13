@@ -334,6 +334,27 @@ def _same_state(tab_id: int, s: dict) -> tuple[str, tuple]:
             (tab_id, s["orders"], tab_id, s["storno"], tab_id, s["paid"]))
 
 
+def close_stmts(tab: dict, s: dict, by: str, ts: str, kinds: set) -> list[Stmt]:
+    """Schreibbefehle fürs Schliessen; s: Summen, wie sie beim Schliessen gelten (auch mit einer Zahlung, die im selben
+    Batch davor gebucht wird – Sammelrechnung), kinds: Zahlarten am Tisch. Der erste Befehl ändert 0 Zeilen, wenn
+    der Tisch schon zu ist oder sich seither etwas geändert hat."""
+    tab_id = tab["id"]
+    same, args = _same_state(tab_id, s)
+    # T40: nur schliessen, wenn seither nichts dazukam (neue Bestellung, Zahlung, Storno); die Zahlart der Bestellungen
+    # nur setzen, wenn der Tisch in DIESEM Batch geschlossen wurde
+    mine = ("EXISTS (SELECT 1 FROM tabs WHERE id=? AND closed_at=? AND closed_by=? AND close_reason='paid')",
+            (tab_id, ts, by))
+    stmts: list[Stmt] = [("UPDATE tabs SET closed_at=?, closed_by=?, close_reason='paid', open_key=NULL WHERE id=? "
+                          f"AND closed_at IS NULL AND {same}", (ts, by, tab_id, *args))]
+    if len(kinds) == 1 and next(iter(kinds)) in lb.PAYMENTS:
+        stmts.append((f"UPDATE orders SET payment=? WHERE tab_id=? AND closing_id IS NULL AND {mine[0]}",
+                      (next(iter(kinds)), tab_id, *mine[1])))
+    audit = lb.audit_stmt(by, "tab_close", tab=tab_id, table=tab["table_label"], net=s["net"], paid=s["paid"],
+                          test=bool(tab["test"]))
+    stmts.append((audit[0].replace(" VALUES (?,?,?,?)", f" SELECT ?,?,?,? WHERE {mine[0]}"), (*audit[1], *mine[1])))
+    return stmts
+
+
 def close(store: Store, *, tab_id: int, by: str, force: bool = False) -> dict:
     """Tisch abschliessen, wenn bezahlt (bar gerundet genügt). Zahlart einer einzigen Zahlart geht an die Bestellungen."""
     tab = store.query_one("SELECT * FROM tabs WHERE id=?", (tab_id,))
@@ -346,21 +367,7 @@ def close(store: Store, *, tab_id: int, by: str, force: bool = False) -> dict:
         raise TabError(t("err.tab.not_paid", open=lb_money(s["open"])), 409)
     kinds = {r["payment"] for r in store.query("SELECT DISTINCT payment FROM tab_payments WHERE tab_id=? AND undone_at IS NULL",
                                                 (tab_id,))}
-    ts = now_iso()
-    same, args = _same_state(tab_id, s)
-    # T40: nur schliessen, wenn seither nichts dazukam (neue Bestellung, Zahlung, Storno); die Zahlart der Bestellungen
-    # nur setzen, wenn der Tisch in DIESEM Batch geschlossen wurde
-    mine = ("EXISTS (SELECT 1 FROM tabs WHERE id=? AND closed_at=? AND closed_by=? AND close_reason='paid')",
-            (tab_id, ts, by))
-    stmts = [("UPDATE tabs SET closed_at=?, closed_by=?, close_reason='paid', open_key=NULL WHERE id=? AND closed_at IS NULL "
-              f"AND {same}", (ts, by, tab_id, *args))]
-    if len(kinds) == 1 and next(iter(kinds)) in lb.PAYMENTS:
-        stmts.append((f"UPDATE orders SET payment=? WHERE tab_id=? AND closing_id IS NULL AND {mine[0]}",
-                      (next(iter(kinds)), tab_id, *mine[1])))
-    audit = lb.audit_stmt(by, "tab_close", tab=tab_id, table=tab["table_label"], net=s["net"], paid=s["paid"],
-                          test=bool(tab["test"]))
-    stmts.append((audit[0].replace(" VALUES (?,?,?,?)", f" SELECT ?,?,?,? WHERE {mine[0]}"), (*audit[1], *mine[1])))
-    if not store.batch(stmts, transaction=True)[0].rows_affected:
+    if not store.batch(close_stmts(tab, s, by, now_iso(), kinds), transaction=True)[0].rows_affected:
         if (store.query_one("SELECT closed_at FROM tabs WHERE id=?", (tab_id,)) or {}).get("closed_at"):
             return detail(store, tab_id)                   # ein anderes Gerät hat ihn eben geschlossen
         raise TabError(t("err.tab.changed"), 409)

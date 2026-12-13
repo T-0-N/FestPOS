@@ -2,8 +2,10 @@
    (backup.js).
    Die Internet-Verbindung selbst: Seite «Internet» (internet.js). */
 import { $, $$, api, esc, fmtDate, guard, netEx, piName, toast } from "./core.js";
+import { watchForm } from "./savebar.js";
 import { applyTabs, page, RENDER, tabBar } from "./shell.js";
 import { backupCards, backupInit } from "./backup.js";
+import { handoverCard, handoverInit } from "./handover.js";
 
 // ------------------------------------------------------------------ Update: signierte Pakete auf alle Pi (update.py)
 // Hochladen -> Prüfung (Signatur, Version) -> «Auf alle Pi verteilen». Danach arbeitet jeder Pi für sich: einer nach
@@ -174,9 +176,10 @@ export function bindNetConn(n) {
     if (e.target.name !== "via") return;
     $$("#net-form .net-way").forEach((w) => { w.hidden = w.dataset.via !== e.target.value; });
   });
+  f._watch = watchForm(f, $(".btn.pri", f));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const r = await netSave(e.target);
+    const r = await netSave(e.target, false, e);
     if (r) $$("#net-form .net-way").forEach((w) => { $(".net-dev", w).innerHTML = netDevices(r, w.dataset.via); });
   });
 }
@@ -211,18 +214,26 @@ function netBody(form) {
     via: form.elements.via ? form.elements.via.value : c.via, gateway: v("gateway"), dns: v("dns"), ssid: v("ssid"),
     psk: form.elements.psk?.value || null };
 }
-async function netSave(form, quiet) {
-  const r = await guard(() => api("PUT", "/update/net", netBody(form)), quiet ? undefined : t("admin.update.net_saved_ok"));
+async function netSave(form, quiet, ev = null) {
+  const body = netBody(form), el = form.elements;
+  const r = await guard(() => api("PUT", "/update/net", body), quiet ? undefined : t("admin.update.net_saved_ok"));
   if (!r) return null;
   NET = r;
-  if (form.elements.repo) form.elements.repo.value = r.config.repo;
-  if (form.elements.token) {
-    form.elements.token.value = "";
-    form.elements.token.placeholder = r.config.token ? t("admin.update.net_saved", { value: r.config.token }) : "";
+  // nach dem Stand vom Server umschreiben – aber nur, was seit dem Absenden niemand geändert hat; eine Eingabe während
+  // der Anfrage bleibt stehen und gilt weiter als geändert (T78)
+  const own = [];
+  if (el.repo && el.repo.value === body.repo) { el.repo.value = r.config.repo; own.push("repo"); }
+  if (el.token) {
+    el.token.placeholder = r.config.token ? t("admin.update.net_saved", { value: r.config.token }) : "";
+    if (el.token.value === (body.token || "")) { el.token.value = ""; own.push("token"); }
   }
-  if (form.elements.psk) form.elements.psk.value = "";
-  if (form.elements.clear_token && !r.config.token) form.elements.clear_token.closest("label").remove();
-  if (r.config.psk_set && form.elements.psk) form.elements.psk.placeholder = t("admin.update.net_saved", { value: "••••" });
+  if (el.psk && el.psk.value === (body.psk || "")) { el.psk.value = ""; own.push("psk"); }
+  if (el.clear_token && !r.config.token && el.clear_token.checked === body.clear_token) {
+    el.clear_token.closest("label").remove();
+    own.push("clear_token");
+  }
+  if (r.config.psk_set && el.psk) el.psk.placeholder = t("admin.update.net_saved", { value: "••••" });
+  form._watch?.saved(own, ev);                          // was hier umgeschrieben wurde, gilt so; der Rest wie gesendet
   return r;
 }
 
@@ -329,10 +340,12 @@ RENDER.maint = async (refresh = false) => {
       <label>${th("admin.reset.confirm_label", { word: t("admin.reset.word") })}<input name="c" autocomplete="off" style="width:180px"></label>
       <button class="btn danger">${th("admin.reset.button")}</button>
     </form>
-  </div>`;
+  </div>
+  ${handoverCard()}`;
   applyTabs();
   updDraw();
   backupInit();
+  handoverInit();
   osDraw();
   $("#reset").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -354,15 +367,19 @@ RENDER.maint = async (refresh = false) => {
     btn.disabled = false; btn.textContent = t("admin.update.check");
     if (r) { $("#upd-files").value = ""; await RENDER.maint(true); }
   });
+  $("#net-form")._watch = watchForm($("#net-form"), $("#net-save"));
   $("#net-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (await netSave(e.target)) netDraw();
+    if (await netSave(e.target, false, e)) netDraw();
   });
   $("#upd-page").addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || !UPD) return;
     if (b.id === "net-check" || b.id === "net-download") {
-      if (b.id === "net-check" && !(await netSave($("#net-form"), true))) return;
+      if (b.id === "net-check") {                         // speichert zuerst: den gesendeten Stand merken (T78)
+        $("#net-form")._watch?.mark(e);
+        if (!(await netSave($("#net-form"), true, e))) return;
+      }
       if (b.id === "net-download" && !confirm(t("admin.update.net_download_q", { version: NET.job?.found?.version || "" }))) return;
       const r = await guard(() => api("POST", b.id === "net-check" ? "/update/net/check" : "/update/net/download"));
       if (r) { NET = r; netDraw(); }

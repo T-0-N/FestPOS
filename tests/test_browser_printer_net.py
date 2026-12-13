@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.test_browser_p4 import browser, _preconfirm, _start, _watch  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import browser, _preconfirm, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 
 
@@ -43,7 +43,7 @@ def test_switch_printer_vlan_on_and_off(server, browser):  # noqa: F811
     page.click("#pnetcard .sw")
     assert page.locator("#pnetcard input[name=vlan]").input_value() == "56"
     page.fill("#pnetcard input[name=net]", "192.168.56")
-    page.click("#pnetcard button.pri")
+    _save(page, "#pnetcard")
     page.wait_for_selector("#pnetcard table")
     rows = page.locator("#pnetcard tbody tr")
     assert rows.count() == 1
@@ -61,11 +61,11 @@ def test_switch_printer_vlan_on_and_off(server, browser):  # noqa: F811
     # ausschalten: erst nach Rückfrage
     page.once("dialog", lambda d: d.dismiss())
     page.click("#pnetcard .sw")
-    page.click("#pnetcard button.pri")
+    _save(page, "#pnetcard")
     page.wait_for_timeout(300)
     assert json.loads(file.read_text())["vlan"] == 56                        # abgebrochen: bleibt
     page.once("dialog", lambda d: d.accept())
-    page.click("#pnetcard button.pri")
+    _save(page, "#pnetcard")
     _until(page, "!document.querySelector('#pnetcard table')")
     assert json.loads(file.read_text()) == {"vlan": 0, "net": ""}
     assert page.locator("#pnetcard input[name=net]").input_value() == "192.168.56"   # Netz bleibt zum Wiedereinschalten

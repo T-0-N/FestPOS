@@ -1,5 +1,8 @@
 """Bons & Quittung (Verwaltung › Einstellungen › Bons & Quittung, nur Admin) – der Bon-Baukasten (T24).
 
+T89: dazu Abholbon (pickup), Ticket (seat) und Gutschein (voucher) – gleiche Bausteine, gleiches Logo. Ohne
+eigene Gestaltung drucken sie wie vorher (Vorlage «Standard»). Gespeichert in derselben Einstellung.
+
 Quittung und Küchen-/Getränkebon bestehen aus Bausteinen in Druckreihenfolge (Version 2 der Einstellung «bon_design»):
     {"version": 2, "receipt": {"blocks": [...], "template": "standard"}, "ticket": {"blocks": [...], "template": ""}}
 Ein Baustein: {"type": "table", "on": true, "size": "3", "invert": true, ...}. Welche Bausteine es gibt, welche
@@ -41,7 +44,8 @@ IMAGE_BOX = (576, 600)                   # eigenes Bild (Baustein «Bild»)
 MAX_UPLOAD = 8 * 1024 * 1024
 MAX_BLOCKS = 60
 SPACING = {"compact": (34, 6), "normal": (40, 14), "wide": (48, 22)}     # Zeilenabstand, Luft nach jeder Position (Punkte)
-KINDS = ("receipt", "ticket")
+KINDS = ("receipt", "ticket", "pickup", "seat", "voucher")
+NEW_KINDS = ("pickup", "seat", "voucher")      # T89: seit dieser Version (ältere Einstellung: Standard)
 IMAGE_ID = re.compile(r"^[0-9a-f]{8,64}$")
 _CTRL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 
@@ -168,6 +172,71 @@ SCHEMA = {
             _seg("size", "admin.bon.p.size", "1", _sizes("1", "h", "2")), P_ALIGN_LEFT, BEFORE], add=True, most=2),
     },
 }
+P_BOLD = _flag("bold", "admin.bon.p.bold", True)
+EVENT = _block("admin.bon.blk.event", "admin.bon.blk.event_hint", [
+    _seg("size", "admin.bon.p.size", "1", _sizes("1", "h", "2")), P_ALIGN, _flag("bold", "admin.bon.p.bold", False), BEFORE])
+DATETIME = _block("admin.bon.blk.datetime", "admin.bon.blk.datetime_hint", [
+    _seg("size", "admin.bon.p.size", "1", _sizes("1", "h", "2")), P_ALIGN_LEFT, BEFORE], add=True, most=2)
+SCHEMA.update({
+    "pickup": {                                      # T89: Abholbon (Mitnehmen, Theke)
+        "top": _block("admin.bon.blk.p_top", "admin.bon.blk.p_top_hint", [], req=True, fixed="top"),
+        "logo": _block("admin.bon.blk.logo", "admin.bon.blk.logo_hint", [P_ALIGN, P_WIDTH], on=False),
+        "event": EVENT,
+        "title": _block("admin.bon.blk.p_title", "admin.bon.blk.p_title_hint", [
+            _seg("size", "admin.bon.p.size", "2", _sizes("1", "h", "2")), _flag("invert", "admin.bon.p.invert", True),
+            P_BOLD, P_ALIGN, {**BEFORE, "d": 2}], req=True),
+        "number": _block("admin.bon.blk.number", "admin.bon.blk.number_hint", [
+            _flag("label", "admin.bon.p.number_label", True), _seg("size", "admin.bon.p.size", "4", _sizes("3", "4")),
+            P_BOLD, _flag("invert", "admin.bon.p.invert", False), P_ALIGN, {**BEFORE, "d": 2}], req=True),
+        "hint": _block("admin.bon.blk.p_hint", "admin.bon.blk.p_hint_hint", [
+            _seg("size", "admin.bon.p.size", "1", _sizes("s", "1")), P_ALIGN, {**BEFORE, "d": 2}]),
+        "items": _block("admin.bon.blk.p_items", "admin.bon.blk.p_items_hint", [
+            _seg("size", "admin.bon.p.size", "1", _sizes("1", "h", "2")), _flag("bold", "admin.bon.p.bold", False), BEFORE],
+            req=True),
+        "time": _block("admin.bon.blk.p_time", "admin.bon.blk.p_time_hint", [
+            _flag("device", "admin.bon.p.show_device", False), BEFORE]),
+        **FREE, "datetime": DATETIME,
+    },
+    "seat": {                                        # T89: Ticket (ein Bon pro Platz, T69)
+        "top": _block("admin.bon.blk.s_top", "admin.bon.blk.s_top_hint", [], req=True, fixed="top"),
+        "logo": _block("admin.bon.blk.logo", "admin.bon.blk.logo_hint", [P_ALIGN, P_WIDTH], on=False),
+        "event": EVENT,
+        "title": _block("admin.bon.blk.s_title", "admin.bon.blk.s_title_hint", [
+            _seg("size", "admin.bon.p.size", "2", _sizes("1", "h", "2")), _flag("invert", "admin.bon.p.invert", True),
+            P_BOLD, P_ALIGN, {**BEFORE, "d": 2}], req=True),
+        "show": _block("admin.bon.blk.show", "admin.bon.blk.show_hint", [
+            _seg("size", "admin.bon.p.size", "1", _sizes("1", "h", "2")), P_ALIGN, BEFORE], req=True),
+        "seat": _block("admin.bon.blk.seat", "admin.bon.blk.seat_hint", [
+            _flag("label", "admin.bon.p.seat_label", True), _seg("size", "admin.bon.p.size", "4", _sizes("2", "3", "4")),
+            P_BOLD, _flag("invert", "admin.bon.p.invert", False), P_ALIGN, {**BEFORE, "d": 2}], req=True),
+        "kind": _block("admin.bon.blk.kind", "admin.bon.blk.kind_hint", [
+            _seg("size", "admin.bon.p.size", "h", _sizes("1", "h", "2")), _flag("bold", "admin.bon.p.bold", False),
+            P_ALIGN, {**BEFORE, "d": 2}], req=True),
+        "code": _block("admin.bon.blk.code", "admin.bon.blk.code_hint", [
+            _seg("qsize", "admin.bon.p.size", 7, [[5, "admin.bon.o.qr_s"], [7, "admin.bon.o.qr_m"], [8, "admin.bon.o.qr_l"]]),
+            _flag("short", "admin.bon.p.short_code", True), P_ALIGN, {**BEFORE, "d": 2}], req=True, cond="admin.bon.c.qr"),
+        **FREE, "datetime": DATETIME,
+    },
+    "voucher": {                                     # T89: Gutschein (F1)
+        "logo": _block("admin.bon.blk.logo", "admin.bon.blk.logo_hint", [P_ALIGN, P_WIDTH], on=False),
+        "event": EVENT,
+        "title": _block("admin.bon.blk.v_title", "admin.bon.blk.v_title_hint", [
+            _seg("size", "admin.bon.p.size", "2", _sizes("1", "h", "2")), _flag("invert", "admin.bon.p.invert", False),
+            P_BOLD, P_ALIGN, BEFORE], req=True),
+        "value": _block("admin.bon.blk.value", "admin.bon.blk.value_hint", [
+            _seg("size", "admin.bon.p.size", "2", _sizes("h", "2", "3")), P_BOLD, P_ALIGN, BEFORE], req=True),
+        "code": _block("admin.bon.blk.v_code", "admin.bon.blk.v_code_hint", [
+            _seg("qsize", "admin.bon.p.size", 8, [[6, "admin.bon.o.qr_s"], [7, "admin.bon.o.qr_m"], [8, "admin.bon.o.qr_l"]]),
+            P_ALIGN, {**BEFORE, "d": 2}], req=True),
+        "note": _block("admin.bon.blk.note", "admin.bon.blk.note_hint", [
+            _seg("size", "admin.bon.p.size", "1", _sizes("s", "1", "h")), P_ALIGN, BEFORE]),
+        "valid": _block("admin.bon.blk.valid", "admin.bon.blk.valid_hint", [
+            _seg("size", "admin.bon.p.size", "1", _sizes("s", "1", "h")), P_ALIGN, BEFORE], req=True),
+        "hint": _block("admin.bon.blk.v_hint", "admin.bon.blk.v_hint_hint", [
+            _seg("size", "admin.bon.p.size", "1", _sizes("s", "1")), P_ALIGN_LEFT, BEFORE], req=True),
+        **FREE, "datetime": DATETIME,
+    },
+})
 STORED_TEXT = {"header": "receipt_header", "footer": "receipt_footer"}     # Text steht in den Einstellungen
 
 
@@ -187,6 +256,13 @@ DEFAULT = {
                 ("check", {})],
     "ticket": [("top", {}), ("logo", {}), ("head", {}), ("table", {}), ("delivery", {}), ("time", {}), ("rule", {}),
                ("items", {}), ("sum", {}), ("beep", {})],
+    # T89: druckt wie vorher (fester Abholbon, Ticket und Gutschein)
+    "pickup": [("top", {}), ("logo", {}), ("event", {}), ("title", {}), ("number", {}), ("hint", {}), ("rule", {}),
+               ("items", {}), ("rule", {}), ("time", {})],
+    "seat": [("top", {}), ("logo", {}), ("event", {}), ("title", {}), ("show", {}), ("seat", {}), ("kind", {}),
+             ("code", {})],
+    "voucher": [("logo", {}), ("event", {}), ("title", {}), ("value", {}), ("code", {}), ("note", {}), ("valid", {}),
+                ("rule", {}), ("hint", {})],
 }
 
 TEMPLATES = {          # Vorlagen: Name -> (Bezeichnung, Bausteine)
@@ -215,6 +291,35 @@ TEMPLATES = {          # Vorlagen: Name -> (Bezeichnung, Bausteine)
                                                 ("beep", {})]),
     },
 }
+
+
+TEMPLATES.update({
+    "pickup": {
+        "standard": ("admin.bon.tpl.r_standard", DEFAULT["pickup"]),
+        "logo": ("admin.bon.tpl.x_logo", [("top", {}), ("logo", {"on": True}), ("event", {"on": False}), ("title", {}),
+                                          ("number", {}), ("hint", {}), ("rule", {}), ("items", {}), ("rule", {}),
+                                          ("time", {"device": True})]),
+        "compact": ("admin.bon.tpl.r_compact", [("top", {}), ("logo", {}), ("event", {}),
+                                                ("title", {"size": "h", "before": 0}), ("number", {"size": "3", "before": 0}),
+                                                ("hint", {"on": False}), ("rule", {}), ("items", {}), ("time", {})]),
+    },
+    "seat": {
+        "standard": ("admin.bon.tpl.r_standard", DEFAULT["seat"]),
+        "logo": ("admin.bon.tpl.x_logo", [("top", {}), ("logo", {"on": True}), ("event", {"on": False}), ("title", {}),
+                                          ("show", {}), ("seat", {}), ("kind", {}), ("code", {})]),
+        "compact": ("admin.bon.tpl.r_compact", [("top", {}), ("logo", {}), ("event", {}), ("title", {"size": "h", "before": 0}),
+                                                ("show", {}), ("seat", {"size": "3", "before": 0}), ("kind", {"size": "1", "before": 0}),
+                                                ("code", {"qsize": 5, "before": 1})]),
+    },
+    "voucher": {
+        "standard": ("admin.bon.tpl.r_standard", DEFAULT["voucher"]),
+        "logo": ("admin.bon.tpl.x_logo", [("logo", {"on": True}), ("event", {"on": False}), ("title", {}), ("value", {}),
+                                          ("code", {}), ("note", {}), ("valid", {}), ("rule", {}), ("hint", {})]),
+        "compact": ("admin.bon.tpl.r_compact", [("logo", {}), ("event", {}), ("title", {"size": "h"}), ("value", {"size": "h"}),
+                                                ("code", {"qsize": 6, "before": 1}), ("note", {}), ("valid", {}),
+                                                ("hint", {"size": "s", "before": 1})]),
+    },
+})
 
 
 def template_blocks(kind: str, name: str) -> list[dict]:
@@ -382,7 +487,9 @@ def load(store: Store) -> dict:
     out = {}
     for kind in KINDS:
         part = raw.get(kind) if isinstance(raw.get(kind), dict) else {}
-        if raw.get("version") == 2:
+        if kind in NEW_KINDS and not isinstance(part.get("blocks"), list):   # noch nie gestaltet: wie vorher
+            blocks, tpl = clean(kind, template_blocks(kind, "standard"), strict=False), "standard"
+        elif raw.get("version") == 2:
             blocks = clean(kind, part.get("blocks") or [], strict=False)
             tpl = part.get("template") if part.get("template") in TEMPLATES[kind] else ""
         else:
@@ -435,6 +542,11 @@ def receipt_snapshot(store: Store) -> dict:
 
 def ticket(store: Store) -> dict:
     return {"version": 2, "blocks": resolve(load(store)["ticket"]["blocks"], logo_id(store))}
+
+
+def design_of(store: Store, kind: str) -> dict:
+    """T89: Gestaltung von Abholbon, Ticket oder Gutschein für den Druck (mit dem Logo, das jetzt gilt)."""
+    return {"version": 2, "blocks": resolve(load(store)[kind]["blocks"], logo_id(store))}
 
 
 def image_ids(blocks: list[dict]) -> set[str]:
@@ -498,6 +610,9 @@ class TicketV1(BaseModel):
 class DesignIn(BaseModel):
     receipt: dict
     ticket: dict
+    pickup: dict | None = None                       # T89: fehlt (ältere Verwaltung) = unverändert
+    seat: dict | None = None
+    voucher: dict | None = None
     receipt_printer_id: int | None = Field(default=None, ge=0)
 
 
@@ -506,6 +621,8 @@ def _blocks_in(kind: str, part: dict) -> list[dict]:
     try:
         if isinstance(part.get("blocks"), list):
             return clean(kind, part["blocks"])
+        if kind in NEW_KINDS:
+            raise DesignError(kind)
         v1 = (ReceiptV1 if kind == "receipt" else TicketV1).model_validate(part).model_dump()
     except DesignError as e:
         raise HTTPException(422, t("err.bon.invalid", what=str(e))) from None
@@ -575,11 +692,23 @@ async def put_design(d: DesignIn, request: Request):
         return name if isinstance(name, str) and name in TEMPLATES[kind] else ""
     value = {"version": 2, "receipt": {"blocks": rec, "template": tpl("receipt", d.receipt)},
              "ticket": {"blocks": tic, "template": tpl("ticket", d.ticket)}}
+    more: dict[str, list] = {}
+    for kind in NEW_KINDS:                           # T89: Abholbon, Ticket, Gutschein
+        part = getattr(d, kind)
+        if part is not None:                         # gesendet: muss gültig sein (sonst 422)
+            more[kind] = _blocks_in(kind, part)
+            value[kind] = {"blocks": more[kind], "template": tpl(kind, part)}
     text = json.dumps(value, ensure_ascii=False)
-    stmts += [("INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    # nicht gesendete Arten (ältere Verwaltung) behält die Datenbank selbst, im selben Schritt wie das Schreiben –
+    # so kann ein gleichzeitiges Speichern nichts mit einem alten Stand überschreiben
+    keep = ", ".join(f"'$.{k}'" for k in ("version", "receipt", "ticket", *more))
+    stmts += [("INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=CASE "
+               "WHEN json_valid(settings.value) AND json_type(settings.value) = 'object' "
+               f"THEN json_patch(json_remove(settings.value, {keep}), excluded.value) ELSE excluded.value END",
                (KEY, text)),
               lb.audit_stmt(ledger.actor_of(request), "bon_design", receipt=[b["type"] for b in rec if b["on"]],
-                            ticket=[b["type"] for b in tic if b["on"]]),
+                            ticket=[b["type"] for b in tic if b["on"]],
+                            **{k: [b["type"] for b in v if b["on"]] for k, v in more.items()}),
               DROP_UNUSED_IMAGES]
     await db(rt.store.batch, stmts)
     return await db(_view, rt.store)
@@ -621,7 +750,7 @@ async def upload_image(file: UploadFile = File(...)):
 
 # -- Vorschau und Probedruck ------------------------------------------------------------------------------
 class PreviewIn(BaseModel):
-    kind: str = Field(default="receipt", pattern="^(receipt|ticket)$")
+    kind: str = Field(default="receipt", pattern="^(receipt|ticket|pickup|seat|voucher)$")
     design: dict | None = None                                   # {"blocks": […]} (oder alte Form {receipt, ticket})
     width: int = Field(default=48, ge=24, le=64)                 # Zeichen pro Zeile (80 mm = 48, 58 mm = 32)
     delivery: str | None = Field(default=None, max_length=20, pattern=r"^[^\x00-\x1f\x7f]*$")   # None = Sofort
@@ -680,6 +809,21 @@ def sample(store: Store, p: PreviewIn, dev, lang: str, marks: list | None = None
         rec = {"id": 7, "no": 123, "order_id": 42, "created_at": "2026-11-02T19:30:00", "total_cents": 2100,
                "data": json.dumps(data), "lines": json.dumps(lines), "digest": "h2:1a2b3c4d5e6f", "test": 0}
         return ps.render_receipt(dev, rec, lang=lang, images=images, marks=marks)
+    design = {"version": 2, "blocks": blocks}
+    event = store.setting("event_name", "") or "Vereinsfest"
+    if p.kind == "pickup":                           # T89: Beispiel-Abholbon
+        return ps.render_pickup_bon(dev, event_name=event, number=17, created_at="2026-11-02T19:30:00",
+                                    items=[{"qty": 2, "name": "Bratwurst"}, {"qty": 1, "name": "Pommes frites"}],
+                                    design=design, images=images, device_name="XCover 1 (Anna)", marks=marks)
+    if p.kind == "seat":                             # T89: Beispiel-Ticket
+        return ps.render_ticket_bon(dev, event_name=event, show="Sa 14.11. 20:00", title="Der Besuch der alten Dame",
+                                    seat="C7", kind="Erwachsene", price="CHF 25.00", code="Q7Z2KM4XWPHA9D3B",
+                                    design=design, images=images, created_at="2026-11-02T19:30:00", marks=marks)
+    if p.kind == "voucher":                          # T89: Beispiel-Gutschein
+        v = {"kind": "value", "value_cents": 2000, "code": "GS-7K2M-Q4XP", "note": "Danke für die Mithilfe",
+             "valid_until": "2027-12-31", "created_at": "2026-11-02T19:30:00"}
+        return ps.render_voucher_bon(dev, v, event_name=event, product=None, design=design, images=images,
+                                     marks=marks)
     items = [{"qty": 2, "name": "Bier 5dl", "price_cents": 650, "category": "Getränke"},
              {"qty": 1, "name": "Mineral", "price_cents": 400, "category": "Getränke", "note": "ohne Eis"},
              {"qty": 1, "name": "Bratwurst", "price_cents": 800, "category": "Essen", "options": "mit Senf"}]

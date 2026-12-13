@@ -2,10 +2,10 @@
    › Bestell-App, Geräte & Netz › Einstellungen, Produkte › Lieferzeiten, Bildschirm am Pi (Geräte & Netz › Pi), Testmodus. */
 import { $, api, can, esc, guard, LANGS, myLang, setLangs, toast, wordOf } from "./core.js";
 import { bindTap, tapCard } from "./payrexx.js";
-import { attachSaveBar } from "./savebar.js";
+import { attachSaveBar, watchForm } from "./savebar.js";
 import { applyTabs, brandMark, loadBrand, loadNav, logoImg, pageHead, redrawNav, RENDER, rerender, shell, show, showVersion, view } from "./shell.js";
-import { apkCard, bindApk, bindFullyCard, bindProvision, bindTemplate, bindWlan, fullyCard, fullyPhones, provisionCard, setFully,
-  templateCard, wlanCard } from "./fully.js";
+import { apkCard, bindApk, bindFullyCard, bindProvision, bindSetupCard, bindTemplate, bindWlan, fullyCard, fullyPhones, provisionCard,
+  provisionState, setFully, setupCard, templateCard, wlanCard } from "./fully.js";
 
 // -- Reiter «Geräte» (T5): was für alle Geräte gilt – Einrichtungs-QR, WLAN, Fully, Vorlage, Gültigkeit (nur Admin)
 function certCard(st) {
@@ -45,8 +45,9 @@ function macCard(st) {
 function bindMacCard() {
   $("#maccfg").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (await guard(() => api("PUT", "/settings", { mac_change_minutes: +e.target.minutes.value }), t("admin.common.saved"))) rerender();
+    if (await guard(() => api("PUT", "/settings", { mac_change_minutes: +e.target.minutes.value }), t("admin.common.saved"))) { w?.saved([], e); rerender(); }
   });
+  const w = watchForm($("#maccfg"), $("#maccfg .btn.pri"));
 }
 function bindCertCard() {
   $("#certcfg").addEventListener("submit", async (e) => {
@@ -54,14 +55,23 @@ function bindCertCard() {
     const days = +e.target.days.value, warn = +e.target.warn.value, renew = +e.target.renew.value;
     if (warn >= days) return toast(t("admin.devices.warn_too_long"), true);
     if (renew >= days) return toast(t("err.settings.renew_too_long"), true);
-    if (await guard(() => api("PUT", "/settings", { cert_days: days, cert_warn_days: warn, cert_renew_days: renew }), t("admin.common.saved"))) rerender();
+    if (await guard(() => api("PUT", "/settings", { cert_days: days, cert_warn_days: warn, cert_renew_days: renew }), t("admin.common.saved"))) { w?.saved([], e); rerender(); }
   });
+  const w = watchForm($("#certcfg"), $("#certcfg .btn.pri"));
 }
 
 // ------------------------------------------------------------------ Einstellungen
 // -- Bildschirm am Pi ---------------------------------------------------------
 const SIZES = [["", "admin.display.size_auto"], ["320x480", "320 × 480"], ["480x320", "480 × 320"], ["800x480", "800 × 480"],
   ["720x1280", "720 × 1280"], ["1280x720", "1280 × 720"], ["1920x1080", "1920 × 1080"]];
+// T65: Inhalt des Bildschirms – Statusanzeige, Küchen-Monitor oder Abholanzeige einer Station
+function viewOptions(stations, cur) {
+  const opts = [["status", th("admin.display.view_status")],
+    ...stations.flatMap((st) => [[`kds:${st.id}`, th("admin.display.view_kds", { name: st.name })],
+      [`pickup:${st.id}`, th("admin.display.view_pickup", { name: st.name })]])];
+  if (!opts.some(([v]) => v === cur)) opts.push([cur, esc(cur)]);
+  return opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${l}</option>`).join("");
+}
 // only: nur dieser Pi (T33: Unterseite eines Pi unter Geräte & Netz › Pi) – ohne Überschrift pro Pi
 export async function renderDisplay(only = null) {
   const box = $("#disp-body");
@@ -98,6 +108,7 @@ export async function renderDisplay(only = null) {
         <label>${th("admin.display.size")}<select name="size">${sizeOpts.map(([v, l]) => `<option value="${v}" ${v === (c.size || "") ? "selected" : ""}>${sizeLabel(l)}</option>`).join("")}</select></label>
         <label>${th("admin.display.cursor")}<select name="cursor">${[["auto", "admin.display.cursor_auto"], ["on", "admin.display.cursor_on"], ["off", "admin.display.cursor_off"]]
           .map(([v, k]) => `<option value="${v}" ${v === (c.cursor || "auto") ? "selected" : ""}>${th(k)}</option>`).join("")}</select></label>
+        <label>${th("admin.display.view")}<select name="view">${viewOptions(d.stations || [], c.view || "status")}</select></label>
         <button class="btn pri">${th("admin.common.save")}</button>
       </div>
       <div class="form" style="margin-top:8px">
@@ -109,12 +120,14 @@ export async function renderDisplay(only = null) {
   }).join("") + `<p class="hint">${th("admin.display.hint")}</p>`;
   box.querySelectorAll("form.disp").forEach((f) => {
     const node = f.dataset.node;
+    const w = watchForm(f, $(".btn.pri", f), { key: `disp-${node}` });
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!f.elements.type.value) return toast(t("admin.display.choose_first"), true);
       if (await guard(() => api("PUT", `/display/${encodeURIComponent(node)}`,
-        { type: f.elements.type.value, rotate: +f.elements.rotate.value, size: f.elements.size.value, cursor: f.elements.cursor.value }),
-        t("admin.display.saved"))) setTimeout(() => renderDisplay(only), 400);
+        { type: f.elements.type.value, rotate: +f.elements.rotate.value, size: f.elements.size.value, cursor: f.elements.cursor.value,
+          view: f.elements.view.value }),
+        t("admin.display.saved"))) { w?.saved([], e); setTimeout(() => renderDisplay(only), 400); }
     });
     f.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", async () => {
       const act = b.dataset.act;
@@ -237,8 +250,21 @@ export function deliveryCard(s) {
 export function bindDelivery() {
   $("#whenform")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (await guard(() => api("PUT", "/settings", { delivery_times: e.target.times.value }), t("admin.settings.delivery_saved"))) rerender();
+    if (await guard(() => api("PUT", "/settings", { delivery_times: e.target.times.value }), t("admin.settings.delivery_saved"))) { w?.saved([], e); rerender(); }
   });
+  const w = watchForm($("#whenform"), $("#whenform .btn.pri"));
+}
+
+// T91: wer mit persönlicher Anmeldung vom Handheld Mitteilungen senden darf (mehrere Rollen; Standard Festleitung).
+// Ohne Anmeldung entscheidet die Gerätefunktion «Mitteilungen senden» (Geräte & Netz › Handhelds & PC).
+function msgRolesHTML(s) {
+  let on;
+  try { on = JSON.parse(s.msg_roles || '["lead"]'); } catch { on = ["lead"]; }
+  if (!Array.isArray(on)) on = ["lead"];
+  return `<fieldset class="msg-roles" data-k="msg_roles" data-type="set" data-label="admin.msg.roles"><legend>${th("admin.msg.roles")}</legend>
+      ${[["service", "admin.staff.role_service"], ["storno", "admin.staff.role_storno"], ["lead", "admin.staff.role_lead"], ["gate", "admin.staff.role_gate"]].map(([v, k]) =>
+        `<label class="check"><input type="checkbox" value="${v}" ${on.includes(v) ? "checked" : ""}> ${th(k)}</label>`).join("")}</fieldset>
+    <p class="hint">${th("admin.msg.roles_hint")} <a href="#devices/list" data-page="devices/list">${th("admin.fn.where_link")}</a></p>`;
 }
 
 // Kasse & App › Bestell-App (Bedienung, PIN, Testmodus) und Geräte & Netz › Einstellungen (APK, QR, WLAN, Fully, Vorlage,
@@ -256,9 +282,12 @@ async function renderPhoneSettings(tab) {
   if (tab === "setup") {
     if (!adm) return;
     $("#main").innerHTML = `${head}<p class="hint">${th("admin.devices.settings_hint")}</p>
-      ${apkCard(apk)}${tap}${provisionCard(prov, apk)}${wlanCard(prov)}${fullyCard(s)}${templateCard(tpl, fullyPhones(s))}${certCard(s)}${macCard(s)}`;
+      ${setupCard([{ html: wlanCard(prov), done: !!prov?.ssid }, { html: apkCard(apk) + tap, done: !!(apk?.meta || apk?.apk) },
+        { html: fullyCard(s) + templateCard(tpl, fullyPhones(s)), done: !!s.fully_password_set },
+        { html: provisionCard(prov, apk), done: provisionState(prov || {}, apk)[0] }])}${certCard(s)}${macCard(s)}`;
     if (fullyNow) setFully(fullyNow);
     applyTabs();
+    bindSetupCard();
     bindApk();
     bindProvision();
     bindWlan();
@@ -315,6 +344,10 @@ async function renderPhoneSettings(tab) {
       <h4>${th("admin.staff.login_h")}</h4>
       <p class="hint">${th("admin.staff.login_hint")}</p>
       <label class="check"><input type="checkbox" data-k="staff_login" data-type="bool" data-label="admin.staff.login_on" ${s.staff_login === "1" ? "checked" : ""}> ${th("admin.staff.login_on")}</label>
+      ${s.staff_login === "1" && s.ticket_lock === "lead" ? `<div class="warnbox" id="tk-staff-off" hidden>
+        <p>${th("admin.tickets.staff_off")} ${th(s.ticket_pin_set ? "admin.tickets.staff_off_pin" : "admin.tickets.staff_off_nopin")}</p>
+        ${s.ticket_pin_set ? "" : `<div class="form"><label>${th("admin.tickets.pin")} *<input data-k="ticket_pin" data-type="pin" data-label="admin.tickets.pin"
+          type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" style="width:160px"></label></div>`}</div>` : ""}
       <div class="form" style="margin-top:8px">
         <label>${th("admin.staff.hours")}<select data-k="staff_hours" data-type="int" data-label="admin.staff.hours">
           ${[4, 6, 8, 10, 12, 14, 16, 18, 24].map((v) => `<option value="${v}" ${String(v) === (s.staff_hours || "12") ? "selected" : ""}>${th("admin.staff.hours_n", { count: v })}</option>`).join("")}
@@ -324,12 +357,16 @@ async function renderPhoneSettings(tab) {
         </select></label>
         <label class="check"><input type="checkbox" data-k="staff_logout_closing" data-type="bool" data-label="admin.staff.logout_closing" ${s.staff_logout_closing !== "0" ? "checked" : ""}> ${th("admin.staff.logout_closing")}</label>
       </div>
+      ${msgRolesHTML(s)}
       ${s.staff_login === "1" ? `<p class="hint">${th("admin.staff.login_more")} <a href="#staff" data-page="staff">${th("admin.nav.staff")}</a></p>`
         : `<p class="hint">${th("admin.staff.login_off_hint")}</p>`}
     </div>
     <div data-in="app">${testCard(s, stats)}</div></div>`;
   applyTabs();
   bindTest(stats);
+  // T87: persönliche Anmeldung aus, solange das Ticketing «Personal-PIN» verlangt -> Hinweis (und Ticketing-PIN, falls keine)
+  const tkOff = $("#tk-staff-off");
+  if (tkOff) $('[data-k="staff_login"]').addEventListener("change", (e) => { tkOff.hidden = e.target.checked; });
   // T28 Stufe 2: ein Speichern-Balken für Bedienung, PIN-Sperre und Testmodus. Persönliche Anmeldung ein/aus:
   // die Seite «Personal» im Menü ein-/ausblenden
   attachSaveBar($("#appsettings"), { onSaved: async (body) => {

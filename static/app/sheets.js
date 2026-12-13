@@ -15,13 +15,17 @@ function openSheet(html, { outside = "close" } = {}) {
     if (e.target !== bg) return;
     if (outside === "close" || (outside === "warn" && Date.now() - warnedAt < 4000)) return closeSheet();
     warnedAt = Date.now();
-    sheetNudge(bg.querySelector(".sheet"), t(outside === "warn" ? "app.opts.outside_warn" : "app.opts.outside_ignore"));
+    sheetNudge(bg.querySelector(".sheet"), outside);
   });
   document.body.appendChild(bg);
 }
-// Daneben getippt: Fenster kurz rütteln, Hinweis oben im Fenster, «Abbrechen» hervorheben
-function sheetNudge(sh, msg) {
+// Daneben getippt: Fenster kurz rütteln, Hinweis oben im Fenster, «Abbrechen» hervorheben. Hat das Fenster kein
+// «Abbrechen» (Mitteilung, «Bereit»), nennt der Hinweis den Knopf, der es schliesst (T74).
+function sheetNudge(sh, outside) {
   if (!sh) return;
+  const cancel = sh.querySelector('[data-act="close-sheet"]'), go = sh.querySelector(".actions .go");
+  const msg = outside === "warn" ? t("app.opts.outside_warn") : cancel || !go ? t("app.opts.outside_ignore")
+    : t("app.sheet.outside_confirm", { button: go.textContent.trim() });
   buzz([30, 40, 30]);
   sh.querySelector(".sheet-warn")?.remove();
   const p = document.createElement("p");
@@ -33,7 +37,7 @@ function sheetNudge(sh, msg) {
   sh.classList.remove("nudge");
   void sh.offsetWidth;                                   // Animation neu starten
   sh.classList.add("nudge");
-  sh.querySelector('[data-act="close-sheet"]')?.classList.add("hint");
+  (cancel || go)?.classList.add("hint");
 }
 function closeSheet() { saveDevName(); S.optEdit = null; S.storno = null; document.querySelectorAll(".sheet-bg").forEach((e) => e.remove()); }
 function closeOverlays() { closeSheet(); stopScan(); }

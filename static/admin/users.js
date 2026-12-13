@@ -2,6 +2,7 @@
    Rolle, Passwort und Löschen im Fenster (dlg.js), «+ Benutzer» oben rechts. Rollen und Rechte: feste
    Rollen Anzeige, Festleitung, Admin (nicht änderbar) und eigene Rollen aus einzelnen Rechten. */
 import { $, api, esc, fmtTime, guard, ME, roleName, toast } from "./core.js";
+import { watchForm } from "./savebar.js";
 import { page, RENDER } from "./shell.js";
 import { editDialog } from "./dlg.js";
 
@@ -16,6 +17,7 @@ const PERM_KEY = {
   catalog: ["admin.perm.catalog", "admin.perm.catalog_hint"],
   stock: ["admin.perm.stock", "admin.perm.stock_hint"],
   tables: ["admin.perm.tables", "admin.perm.tables_hint"],
+  tickets: ["admin.perm.tickets", "admin.perm.tickets_hint"],
   printers: ["admin.perm.printers", "admin.perm.printers_hint"],
   devices: ["admin.perm.devices", "admin.perm.devices_hint"],
   system: ["admin.perm.system", "admin.perm.system_hint"],
@@ -86,9 +88,9 @@ RENDER.users = async () => {
   const isSelf = (u) => u.name.toLowerCase() === (ME?.name || "").toLowerCase() && !ME?.emergency;
   const permsOf = (r) => (r.admin ? `<span class="chip-s all">${th("admin.roles.all")}</span>`
     : r.perms.map((p) => `<span class="chip-s">${permLabel(p)}</span>`).join("") || `<span class="hint">${th("admin.roles.none")}</span>`);
-  $("#main").innerHTML = `<div class="head-row"><h2>${th("admin.nav.users")}</h2>
-      <button type="button" class="btn pri" id="user-add">${th("admin.users.add_btn")}</button></div>
-    <div class="card"><h3>${th("admin.users.list", { count: d.users.length })}</h3>
+  $("#main").innerHTML = `<h2>${th("admin.nav.users")}</h2>
+    <div class="card"><div class="card-head"><h3>${th("admin.users.list", { count: d.users.length })}</h3>
+      <button type="button" class="btn sm pri" id="user-add">${th("admin.users.add_btn")}</button></div>
       ${d.users.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>${th("admin.users.name")}</th><th>${th("admin.users.role")}</th>
         <th>${th("admin.users.active")}</th><th>${th("admin.totp.col")}</th><th>${th("admin.users.last_login")}</th><th></th></tr></thead><tbody>
         ${d.users.map((u) => `<tr data-uid="${u.id}" class="${u.active ? "" : "inactive"}"><td><b>${esc(u.name)}</b>${isSelf(u) ? ` <span class="hint">${th("admin.users.you")}</span>` : ""}</td>
@@ -100,8 +102,8 @@ RENDER.users = async () => {
           <td class="acts"><button class="btn sm u-edit">${th("admin.common.edit")}</button></td></tr>`).join("")}</tbody></table></div>`
         : `<p class="hint">${th("admin.users.none")}</p>`}
     </div>
-    <div class="card" id="roles-card"><div class="head-row"><h3>${th("admin.users.roles_title")}</h3>
-        <button type="button" class="btn sm" id="role-add">${th("admin.roles.add_btn")}</button></div>
+    <div class="card" id="roles-card"><div class="card-head"><h3>${th("admin.users.roles_title")}</h3>
+        <button type="button" class="btn sm pri" id="role-add">${th("admin.roles.add_btn")}</button></div>
       <div class="scroll"><table class="tbl roles-tbl"><thead><tr><th>${th("admin.users.role")}</th><th>${th("admin.roles.perms")}</th><th></th></tr></thead><tbody>
         ${d.roles.map((r) => `<tr data-rid="${esc(r.id)}"><td><b>${esc(nameOf(r.id))}</b>${r.builtin ? `<small class="hint"> · ${th("admin.roles.fixed")}</small>` : ""}</td>
           <td class="perm-chips">${permsOf(r)}</td>
@@ -120,13 +122,14 @@ RENDER.users = async () => {
     e.preventDefault();
     const minutes = Math.round(Number($("#idle-min").value));
     if (!(minutes >= 10 && minutes <= 120)) return toast(t("admin.access.idle_range"), true);
-    await guard(() => api("PUT", "/settings", { admin_idle_minutes: minutes }), t("admin.access.idle_saved", { minutes }));
+    if (await guard(() => api("PUT", "/settings", { admin_idle_minutes: minutes }), t("admin.access.idle_saved", { minutes }))) idleW?.saved([], e);
   });
   $("#totp-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const roles = [...e.target.querySelectorAll('input[name="role"]:checked')].map((x) => x.value);
-    await guard(() => api("PUT", "/settings", { totp_required_roles: roles }), t("admin.totp.required_saved"));
+    if (await guard(() => api("PUT", "/settings", { totp_required_roles: roles }), t("admin.totp.required_saved"))) totpW?.saved([], e);
   });
+  const idleW = watchForm($("#idle-form"), $("#idle-form [type=submit]")), totpW = watchForm($("#totp-form"), $("#totp-form [type=submit]"));
   $("#role-add").addEventListener("click", () => roleDialog(d, null));
   $("#main").querySelectorAll("tr[data-rid] .r-edit").forEach((b) => b.addEventListener("click", () =>
     roleDialog(d, d.roles.find((r) => r.id === b.closest("tr").dataset.rid))));

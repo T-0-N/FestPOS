@@ -274,7 +274,7 @@ def test_admin_builds_a_role_from_rights(server, browser):  # noqa: F811
     assert "alles" in page.inner_text('#roles-card tr[data-rid="admin"]')
     page.click("#role-add")
     page.wait_for_selector("dialog[open] .perm-list")
-    assert page.locator('dialog[open] input[name="perm"]').count() == 13
+    assert page.locator('dialog[open] input[name="perm"]').count() == 14       # T83: mit «Ticketing»
     page.fill('dialog[open] input[name="name"]', "Küche")
     for p in ("stock", "printers", "jobs"):
         page.check(f'dialog[open] input[name="perm"][value="{p}"]')

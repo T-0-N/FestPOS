@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.test_browser_p4 import _preconfirm, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import browser, _preconfirm, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 
 
@@ -53,22 +53,22 @@ def test_card_on_top_and_cards_below_follow_the_mode(server, browser, width):  #
     page.fill("#gwcard [name=gw_dns1]", "192.168.55.253")
     page.fill("#gwcard [name=gw_ntp]", "ntp.firma.local")
     _fits(page, width)
-    page.click("#gw-save")
+    _save(page, "#gwcard", "#gw-save")
     page.wait_for_selector("#conncard >> text=Über den festen Router 192.168.55.254")
     text = page.inner_text("#gwcard")
     assert "Fester Router 192.168.55.254" in text and "ntp.firma.local" in text
     assert page.locator(".share-sw").count() == 0                       # (b) entfällt
     page.fill("#gwcard [name=gw_dns1]", "")                             # DNS leeren: dann der Router
-    page.click("#gw-save")
+    _save(page, "#gwcard", "#gw-save")
     _until(page, "!document.getElementById('gwcard').innerText.includes('192.168.55.253')")
     _fits(page, width)
     page.click("#gwcard input[value=ohne]")
     page.wait_for_selector("#gwcard .warnbox")
-    page.click("#gw-save")
+    _save(page, "#gwcard", "#gw-save")
     _until(page, "!document.getElementById('usecard') && !document.getElementById('conncard')")
     assert "keines – nur FestPOS erreichbar" in page.inner_text("#gwcard")
     page.click("#gwcard input[value=auto]")
-    page.click("#gw-save")
+    _save(page, "#gwcard", "#gw-save")
     page.wait_for_selector("#usecard .share-sw")
     _fits(page, width)
     assert not errs, errs
@@ -107,5 +107,28 @@ def test_net_move_plan_has_gateway_fields(server, browser, width):  # noqa: F811
     page.evaluate("""() => fetch('/api/admin/gateway', {method: 'PUT', headers: {'Content-Type': 'application/json',
       'X-Festpos-UI': '1', Authorization: 'Bearer ' + sessionStorage.getItem('festpos.token')},
       body: JSON.stringify({mode: 'auto', gateway: '', dns: [], ntp: ''})})""")
+    assert not errs, errs
+    ctx.close()
+
+
+def test_discard_mode_and_field_in_one_click(server, browser):  # noqa: F811
+    """Art wechseln und den Zeitserver ändern, dann «Verwerfen»: ein Klick stellt beides zurück (die Karte zeichnet
+    sich beim Wechsel der Art neu – die übrigen Felder gehen dabei nicht verloren)."""
+    base, _ = server
+    ctx, page, errs = _admin(browser, base, 412)
+    page.wait_for_selector("#gwcard")
+    mode = page.evaluate("document.querySelector('#gwcard [name=gw_mode]:checked').value")
+    other = "fest" if mode != "fest" else "auto"
+    ntp = page.input_value("#gwcard [name=gw_ntp]") if page.locator("#gwcard [name=gw_ntp]").count() else None
+    page.click(f"#gwcard input[value={other}]")
+    page.wait_for_selector("#gwcard [name=gw_ntp]")
+    page.fill("#gwcard [name=gw_ntp]", "ntp.verworfen.local")
+    _until(page, "!document.querySelector('#gwcard + [data-savebar]').hidden")
+    page.click("#gwcard + [data-savebar] [data-savebar-discard]")
+    _until(page, "document.querySelector('#gwcard + [data-savebar]').hidden")
+    assert page.evaluate("document.querySelector('#gwcard [name=gw_mode]:checked').value") == mode
+    if ntp is not None:
+        assert page.input_value("#gwcard [name=gw_ntp]") == ntp
+    assert "ntp.verworfen.local" not in page.inner_text("#gwcard")
     assert not errs, errs
     ctx.close()

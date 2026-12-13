@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from . import ledger_base as lb, stock
 from .i18n import t
 from .options import check_choices, clean_choice_list, clean_note, label_choices, loads as load_options
-from .print_service import plan_jobs
+from .print_service import JobSpec, money, plan_jobs
 from .store import Stmt, Store, StoreError, now_iso
 
 
@@ -32,6 +32,7 @@ class OrderResult:
     duplicate: bool = False                       # client_uuid schon bekannt (Retry vom Handy)
     printer_ids: set[int] = field(default_factory=set)
     warnings: list[str] = field(default_factory=list)
+    pickup: int | None = None                     # T52: Abholnummer (Mitnehmen)
 
 
 _OID = "(SELECT id FROM orders WHERE client_uuid=?)"
@@ -71,15 +72,29 @@ def resolve_when(product: dict, when: str, times: list[str]) -> str | None:
     return None if match == times[0] else match
 
 
-def _norm_line(line) -> tuple[int, int, tuple[str, ...], str, str]:
-    """(pid, qty) oder {"product_id", "qty", "options": [...], "note": "", "when": ""}
-    -> (pid, qty, options, note, when)"""
+MAX_GRAMS = 100_000                                    # T68: höchstens 100 kg pro Position
+
+
+def weight_price(per_kg: int, grams: int) -> int:
+    """T68: Preis für ein Gewicht (Rappen) aus dem Preis pro kg, auf 5 Rappen gerundet (halbe aufwärts) – gleich wie
+    am Handheld (weightPrice in static/app.js)."""
+    return (int(per_kg) * int(grams) * 2 + 5000) // 10000 * 5
+
+
+def weight_text(grams: int) -> str:
+    """350 g, 1.25 kg (ab 1 kg in kg)."""
+    return f"{grams} g" if grams < 1000 else f"{grams / 1000:.3f}".rstrip("0").rstrip(".") + " kg"
+
+
+def _norm_line(line) -> tuple[int, int, tuple[str, ...], str, str, int]:
+    """(pid, qty) oder {"product_id", "qty", "options": [...], "note": "", "when": "", "grams": 0}
+    -> (pid, qty, options, note, when, grams). grams: Gewicht bei Produkten nach Gewicht (T68), sonst 0."""
     if isinstance(line, dict):
         return (int(line["product_id"]), int(line["qty"]),
                 tuple(clean_choice_list(line.get("options"), dedupe=False)), clean_note(line.get("note")),
-                " ".join(str(line.get("when") or "").split())[:20])
+                " ".join(str(line.get("when") or "").split())[:20], int(line.get("grams") or 0))
     pid, qty = line[0], line[1]
-    return int(pid), int(qty), (), "", ""
+    return int(pid), int(qty), (), "", "", 0
 
 
 def create_order(store: Store, *, client_uuid: str, table_label: str,
@@ -90,7 +105,10 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
                  client_total: int | None = None, client_at: str | None = None,
                  tab_owner_name: str | None = None, staff_id: int | None = None,
                  tab_chain: list[tuple[int, str, str]] | None = None,
-                 depot: bool = False, depot_back: dict[int, int] | None = None) -> OrderResult:
+                 depot: bool = False, depot_back: dict[int, int] | None = None,
+                 takeaway: bool = False, pickup_printer: int | None = None, counter: bool = False,
+                 tickets: list[dict] | None = None, ticket_key: list | None = None,
+                 ticket_printer: int | None = None) -> OrderResult:
     """lines: Positionen. Gleiches Produkt mit unterschiedlichen Optionen = eigene Positionen
     (z.B. 2x Kaffee + 1x Kaffee "2 Zucker"). Identische Positionen werden zusammengezählt.
     test: Übungsbestellung aus dem Testmodus der App – zählt nirgends mit; Bons nur mit print_test
@@ -111,6 +129,15 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     client_at: Zeit am Handy beim Kassieren (ISO, nur zur Information; gebucht wird mit der Zeit des Servers).
     depot: Depot der Produkte als eigene Zeilen dazu (F2, app/depot.py – nur an der Kasse, nicht bei QR-Bestellungen);
     depot_back: {Depot-Art: Stück} zurückgegeben und mit dieser Bestellung verrechnet (das Total bleibt ≥ 0).
+    takeaway: zum Mitnehmen (T52, nur wenn eingeschaltet) – MWST nach dem Satz beim Mitnehmen des Produkts bzw. der
+    Kategorie (nicht festgelegt: wie vor Ort). Welche Abgabe als «mitnehmen» gilt, entscheidet der Betreiber.
+    Mitnehmen hat keinen Tisch: der Server vergibt eine Abholnummer (pro Festtag ab 1, über alle Pi eindeutig), die
+    Bestellung heisst «M<Nummer>» und kommt nie auf einen offenen Tisch. pickup_printer: Drucker für den Abholbon des
+    Gastes (None = keiner; Einstellung und Drucker pro Gerät: pickup_printer_for()).
+    counter: Theke (T66) – Abholnummer wie beim Mitnehmen, aber vor Ort (MWST wie am Tisch), heisst «T<Nummer>».
+    tickets: Ticketing (T69, app/tickets.py) – eine Position pro Platz ({ticket_id, name, price_cents, options,
+    vat_code, vat_bp}), ohne Produkt und ohne Küchenbon; dafür ein Ticket-Bon pro Platz auf ticket_printer. Die Plätze
+    selbst bucht der Aufrufer über extra im selben Batch. ticket_key: Inhalt für den Prüfwert (Vorstellung, Platz, Art).
     Gleiche client_uuid mit anderem Inhalt (request_hash): abgelehnt, nie still die alte Bestellung."""
     table_label = (table_label or "").strip()
     client_uuid = (client_uuid or "").strip()
@@ -118,33 +145,46 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
         raise OrderError(t("err.order.table_missing"))
     if not client_uuid:
         raise OrderError(t("err.order.uuid_missing"))
-    qty_by_key: dict[tuple[int, tuple[str, ...], str, str], int] = {}   # Reihenfolge wie im Warenkorb
+    qty_by_key: dict[tuple[int, tuple[str, ...], str, str, int], int] = {}   # Reihenfolge wie im Warenkorb
     for line in lines:
         key = _norm_line(line)
         if key[1] > 0:
-            k = (key[0], key[2], key[3], key[4])
+            if not 0 <= key[5] <= MAX_GRAMS:
+                raise OrderError(t("err.order.weight"))
+            k = (key[0], key[2], key[3], key[4], key[5])
             qty_by_key[k] = qty_by_key.get(k, 0) + key[1]
-    if not qty_by_key:
+    tickets = list(tickets or [])
+    if not qty_by_key and not tickets:
         raise OrderError(t("err.order.empty"))
     if any(q > 999 for q in qty_by_key.values()):
         raise OrderError(t("err.order.qty"))
 
     depot_back = {int(k): int(v) for k, v in (depot_back or {}).items() if int(v)}
-    req_hash = request_hash(table_label, qty_by_key, test=test, no_print=no_print, depot_back=depot_back)
+    pick = bool(takeaway) or bool(counter)             # Mitnehmen oder Theke: Abholnummer statt Tisch (auch wenn inzwischen
+    here = pick and not takeaway                       # ausgeschaltet – Offline-Puffer); Theke ohne Mitnehmen: vor Ort (T66)
+    takeaway = bool(takeaway) and takeaway_enabled(store)   # MWST beim Mitnehmen nur eingeschaltet
+    req_hash = request_hash(table_label, qty_by_key, test=test, no_print=no_print, depot_back=depot_back,
+                            takeaway=pick and not here, counter=here, tickets=ticket_key)
     existing = _existing(store, client_uuid, req_hash)
     if existing:
         return existing
-    table_label = _check_table(store, table_label)
+    if pick or tickets:
+        open_tab = False                               # Mitnehmen und Tickets: nie auf einen offenen Tisch
+    else:
+        table_label = _check_table(store, table_label)
 
     pids = {k[0] for k in qty_by_key}
     times = delivery_times(store)
     marks = ",".join("?" * len(pids))
     products = {p["id"]: p for p in store.query(
-        f"SELECT p.*, c.name AS category, c.sort AS cat_sort, c.vat_code AS cat_vat_code FROM products p "
+        f"SELECT p.*, c.name AS category, c.sort AS cat_sort, c.vat_code AS cat_vat_code, "
+        f"c.vat_code_takeaway AS cat_vat_code_takeaway FROM products p "
         f"LEFT JOIN categories c ON c.id = p.category_id WHERE p.id IN ({marks}) AND p.active=1", tuple(pids))}
     missing = pids - set(products)
     if missing:
         raise OrderError(t("err.order.unknown_products", ids=", ".join(str(x) for x in sorted(missing))))
+    if any(bool(products[k[0]].get("by_weight")) != (k[4] > 0) for k in qty_by_key):   # T68: Gewicht nur und immer
+        raise OrderError(t("err.order.weight"))                                         # bei Produkten nach Gewicht
     from . import menus as menus_mod                   # Menüs aus Bestandteilen: Bestandteile mitladen und mitzählen
     menus = {pid: m for pid in pids if (m := menus_mod.load(products[pid].get("menu")))} \
         if menus_mod.enabled(store) else {}
@@ -170,10 +210,10 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     printer_ids = {r["id"] for r in prows}
     fallback = default_printer(store, printer_ids, {r["id"] for r in prows if r["enabled"]})
     merged: dict[tuple, int] = {}
-    for (pid, raw_opts, note, raw_when), qty in qty_by_key.items():
+    for (pid, raw_opts, note, raw_when, grams), qty in qty_by_key.items():
         when = resolve_when(products[pid], raw_when, times)   # nur erlaubte Zeitpunkte, sonst Vorgabe
         opts = tuple(label_choices(load_options(products[pid].get("options")), list(raw_opts)))
-        merged[(pid, opts, note, when)] = merged.get((pid, opts, note, when), 0) + qty
+        merged[(pid, opts, note, when, grams)] = merged.get((pid, opts, note, when, grams), 0) + qty
     if any(q > 999 for q in merged.values()):          # auch nach dem Zusammenfassen gleicher Positionen (REV-038)
         raise OrderError(t("err.order.qty"))
     # MWST zum Bestellzeitpunkt mitspeichern (ändert sich ein Satz, bleiben alte Bestellungen richtig)
@@ -181,14 +221,18 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     from . import pricing                              # F7: Zeitpreise/Happy Hour – Preis zur Zeit des Servers
     rules_now = [] if prices else pricing.active_now(store)
     items = []
-    for (pid, opts, note, when), qty in merged.items():
+    for (pid, opts, note, when, grams), qty in merged.items():
         p = products[pid]
-        vat_code = (p.get("vat_code") or p.get("cat_vat_code") or "normal") if rates else None
+        vat_code = vat_code_of(p, takeaway) if rates else None
         price = prices.get(pid, p["price_cents"]) if prices else pricing.price_of(p, rules_now)[0]
+        # T68: Preis pro kg -> Preis dieser Position; Gewicht und Preis pro kg stehen vor den Optionen (Bon, Journal)
+        shown = ([t("common.weight.line", weight=weight_text(grams), price=money(price))] if grams else []) + list(opts)
+        if grams:
+            price = weight_price(price, grams)
         items.append(dict(delivery=when, delivery_rank=times.index(when) if when else 0, product_id=pid, name=p["name"], price_cents=price, qty=qty,
                           printer_id=None if pid in menus else p["printer_id"] if p["printer_id"] in printer_ids else fallback,
-                          single_ticket=bool(p["single_ticket"]), sort=p["sort"],
-                          options=", ".join(opts) or None, opt_list=list(opts), note=note or None,
+                          single_ticket=bool(p["single_ticket"]), sort=p["sort"], grams=grams or None,
+                          options=", ".join(shown) or None, opt_list=list(opts), note=note or None,
                           category=p["category"], cat_sort=p["cat_sort"] if p["cat_sort"] is not None else 9999,
                           vat_code=vat_code, vat_bp=rates.get(vat_code) if vat_code else None))
     # nach Lieferzeit, Kategorie, Produkt; gleiches Produkt mit verschiedenen Optionen in Warenkorb-Reihenfolge
@@ -201,6 +245,10 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
             items += depot_mod.order_lines(store, products, depot_need, depot_back)
         except ValueError as e:
             raise OrderError(str(e)) from None
+    items += [dict(delivery=None, delivery_rank=0, product_id=None, name=k["name"], price_cents=k["price_cents"], qty=1,
+                   printer_id=None, single_ticket=False, sort=0, grams=None, options=k.get("options"), opt_list=[],
+                   note=None, category=None, cat_sort=9999, vat_code=k.get("vat_code"), vat_bp=k.get("vat_bp"),
+                   ticket_id=k.get("ticket_id")) for k in tickets]          # T69: ein Ticket pro Platz
     for n, it in enumerate(items, start=1):
         it["line_no"] = n
     total = sum(i["price_cents"] * i["qty"] for i in items)
@@ -221,78 +269,103 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
     opt_problems = option_problems(products, goods)     # gemeldet, nicht abgelehnt (Offline-Puffer)
     warnings += [p["text"] for p in opt_problems]
     warnings += [t("err.menu.part_missing", menu=m, part=g) for m, g in gaps]      # nie still: Bestandteil fehlt
-    ts = now_iso()
-    if payment not in lb.PAYMENTS:
-        payment = None
-    device_cert = (device_cert or "").strip()[:64] or None
-    order_row = dict(client_uuid=client_uuid, table_label=table_label, device=device, total_cents=total,
-                     created_at=ts, test=int(bool(test)), device_cert=device_cert)
-    digest = lb.order_digest(order_row, items)
-
-    from . import tabs                                 # offener Tisch: anlegen, falls es keinen gibt (gleicher Batch)
-    tab = tabs.order_stmts(store, table_label=table_label, test=test, owner=tab_owner,
-                           owner_name=tab_owner_name or lb.device_label(device_cert, device), ts=ts,
-                           chain=tab_chain) if open_tab else None
-    stmts = tab[0] if tab else []
-    at_order = len(stmts)                              # Index der Bestellung im Batch (doppelt gesendet: siehe unten)
-    stmts += [("INSERT INTO orders(client_uuid, table_label, device, device_cert, total_cents, created_at, test, payment, "
-               "digest, tab_id, no_print, client_total, client_at, request_hash, staff_id) "
-               "VALUES (?,?,?,?,?,?,?,?,?,(SELECT id FROM tabs WHERE open_key=?),?,?,?,?,?) RETURNING id",
-               (client_uuid, table_label, device, device_cert, total, ts, int(bool(test)), payment, digest,
-                tab[1] if tab else None, int(bool(no_print)), client_total, (client_at or None) and client_at[:32],
-                req_hash, staff_id))]
-    if client_total is not None and client_total != total:  # Preis inzwischen geändert: kassiert wurde anders
-        stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "price_diff",
-                                   uuid=client_uuid, table=table_label, booked=total, at_phone=client_total,
-                                   test=bool(test)))
-    stmts += [(f"INSERT INTO order_items(order_id, product_id, name, price_cents, qty, printer_id, single_ticket, sort, "
-               f"line_no, options, note, category, cat_sort, delivery, vat_code, vat_bp, depot_id, menu_line) "
-               f"VALUES ({_OID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (client_uuid, i["product_id"], i["name"], i["price_cents"], i["qty"], i["printer_id"],
-                int(i["single_ticket"]), i["sort"], i["line_no"], i["options"], i["note"], i["category"],
-                i["cat_sort"], i["delivery"], i["vat_code"], i["vat_bp"], i.get("depot_id"), i.get("menu_of"))) for i in items]
-    # Restmenge herunterzählen (nicht bei Übungen). Reicht sie inzwischen nicht mehr (anderes Handy war schneller),
-    # schlägt der CHECK (stock >= 0) fehl und die ganze Bestellung wird nicht angelegt – keine Bons.
-    counted = [] if test else [pid for pid in need if products[pid].get("stock") is not None]
-    stmts += [("UPDATE products SET stock = stock - ? WHERE id=? AND stock IS NOT NULL", (need[pid], pid))
-              for pid in counted]
-    for j in jobs:
-        if j.kind == "table":
-            stmts.append((f"INSERT INTO print_jobs(order_id, station_id, printer_id, kind, n, of_n, delivery, created_at) "
-                          f"VALUES ({_OID},?,?,'table',?,?,?,?)",
-                          (client_uuid, j.station_id, j.station_id, j.n, j.of_n, j.delivery, ts)))
+    if pick and pickup_printer and not ((test and not print_test) or no_print):
+        jobs.append(JobSpec(pickup_printer, "pickup"))        # Abholbon für den Gast (Mitnehmen)
+    if tickets and not ((test and not print_test) or no_print):
+        if ticket_printer:                             # T69: ein Ticket-Bon pro Platz
+            jobs += [JobSpec(ticket_printer, "ticket", it["line_no"]) for it in items if "ticket_id" in it]
         else:
-            stmts.append((f"INSERT INTO print_jobs(order_id, station_id, printer_id, kind, item_id, n, of_n, delivery, "
-                          f"created_at) VALUES ({_OID},?,?,'single',"
-                          f"(SELECT id FROM order_items WHERE order_id={_OID} AND line_no=?),?,?,?,?)",
-                          (client_uuid, j.station_id, j.station_id, client_uuid, j.line_no, j.n, j.of_n,
-                           j.delivery, ts)))
-    if opt_problems:
-        stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "order_options",
-                                   uuid=client_uuid, table=table_label, problems=[p["text"] for p in opt_problems],
-                                   test=bool(test)))
-    if gaps:                                           # Menü ohne einen Bestandteil: im Protokoll für die Festleitung
-        stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "menu_missing",
-                                   uuid=client_uuid, table=table_label, missing=[f"{m}: {g}" for m, g in gaps],
-                                   test=bool(test)))
-    stmts += list(extra or [])
-    try:
-        res = store.batch(stmts, transaction=True)
-    except StoreError as e:
-        if e.is_unique_violation and e.index == at_order:  # paralleler Retry hat gewonnen
-            dup = _existing(store, client_uuid, req_hash)
-            if dup:
-                return dup
-        if counted and "CHECK constraint failed" in str(e):  # Restmenge reicht nicht mehr: aktuellen Stand melden
-            fresh = {r["id"]: {**products[r["id"]], **r} for r in store.query(
-                f"SELECT id, soldout, stock FROM products WHERE id IN ({','.join('?' * len(need))})", tuple(need))}   # mit Menü-Bestandteilen
-            short = stock.problems(fresh, need) or [{"product_id": p, "name": products[p]["name"], "left": 0}
-                                                    for p in counted]
-            raise OrderError(stock.message(short), short) from None
-        raise
+            warnings.append(t("err.ticket.no_printer"))
+    day = (pickup_day() + ("-test" if test else "")) if pick else None    # Übungen: eigene Nummern
+    tries = 8 if pick else 1
+    for attempt in range(tries):
+        pickup_no = _next_pickup(store, day) + attempt if pick else None
+        if pick:
+            table_label = f"{'T' if here else 'M'}{pickup_no}"
+        ts = now_iso()
+        if payment not in lb.PAYMENTS:
+            payment = None
+        device_cert = (device_cert or "").strip()[:64] or None
+        order_row = dict(client_uuid=client_uuid, table_label=table_label, device=device, total_cents=total,
+                         created_at=ts, test=int(bool(test)), device_cert=device_cert, takeaway=int(takeaway))
+        digest = lb.order_digest(order_row, items)
+
+        from . import tabs                                 # offener Tisch: anlegen, falls es keinen gibt (gleicher Batch)
+        tab = tabs.order_stmts(store, table_label=table_label, test=test, owner=tab_owner,
+                               owner_name=tab_owner_name or lb.device_label(device_cert, device), ts=ts,
+                               chain=tab_chain) if open_tab else None
+        stmts = tab[0] if tab else []
+        at_order = len(stmts)                              # Index der Bestellung im Batch (doppelt gesendet: siehe unten)
+        stmts += [("INSERT INTO orders(client_uuid, table_label, device, device_cert, total_cents, created_at, test, payment, "
+                   "digest, tab_id, no_print, client_total, client_at, request_hash, staff_id, takeaway, pickup_no, "
+                   "pickup_day, counter) VALUES (?,?,?,?,?,?,?,?,?,(SELECT id FROM tabs WHERE open_key=?),?,?,?,?,?,?,?,?,?) "
+                   "RETURNING id",
+                   (client_uuid, table_label, device, device_cert, total, ts, int(bool(test)), payment, digest,
+                    tab[1] if tab else None, int(bool(no_print)), client_total, (client_at or None) and client_at[:32],
+                    req_hash, staff_id, 1 if takeaway else None, pickup_no, day, 1 if here else None))]
+        if client_total is not None and client_total != total:  # Preis inzwischen geändert: kassiert wurde anders
+            stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "price_diff",
+                                       uuid=client_uuid, table=table_label, booked=total, at_phone=client_total,
+                                       test=bool(test)))
+        stmts += [(f"INSERT INTO order_items(order_id, product_id, name, price_cents, qty, printer_id, single_ticket, sort, "
+                   f"line_no, options, note, category, cat_sort, delivery, vat_code, vat_bp, depot_id, menu_line, grams, ticket_id) "
+                   f"VALUES ({_OID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (client_uuid, i["product_id"], i["name"], i["price_cents"], i["qty"], i["printer_id"],
+                    int(i["single_ticket"]), i["sort"], i["line_no"], i["options"], i["note"], i["category"],
+                    i["cat_sort"], i["delivery"], i["vat_code"], i["vat_bp"], i.get("depot_id"), i.get("menu_of"),
+                    i.get("grams"), i.get("ticket_id"))) for i in items]
+        # Restmenge herunterzählen (nicht bei Übungen). Reicht sie inzwischen nicht mehr (anderes Handy war schneller),
+        # schlägt der CHECK (stock >= 0) fehl und die ganze Bestellung wird nicht angelegt – keine Bons.
+        counted = [] if test else [pid for pid in need if products[pid].get("stock") is not None]
+        stmts += [("UPDATE products SET stock = stock - ? WHERE id=? AND stock IS NOT NULL", (need[pid], pid))
+                  for pid in counted]
+        for j in jobs:
+            if j.kind == "pickup":
+                stmts.append((f"INSERT INTO print_jobs(order_id, station_id, printer_id, kind, created_at) "
+                              f"VALUES ({_OID},?,?,'pickup',?)", (client_uuid, j.station_id, j.station_id, ts)))
+            elif j.kind == "ticket":
+                stmts.append((f"INSERT INTO print_jobs(order_id, station_id, printer_id, kind, item_id, created_at) "
+                              f"VALUES ({_OID},?,?,'ticket',(SELECT id FROM order_items WHERE order_id={_OID} AND line_no=?),?)",
+                              (client_uuid, j.station_id, j.station_id, client_uuid, j.line_no, ts)))
+            elif j.kind == "table":
+                stmts.append((f"INSERT INTO print_jobs(order_id, station_id, printer_id, kind, n, of_n, delivery, created_at) "
+                              f"VALUES ({_OID},?,?,'table',?,?,?,?)",
+                              (client_uuid, j.station_id, j.station_id, j.n, j.of_n, j.delivery, ts)))
+            else:
+                stmts.append((f"INSERT INTO print_jobs(order_id, station_id, printer_id, kind, item_id, n, of_n, delivery, "
+                              f"created_at) VALUES ({_OID},?,?,'single',"
+                              f"(SELECT id FROM order_items WHERE order_id={_OID} AND line_no=?),?,?,?,?)",
+                              (client_uuid, j.station_id, j.station_id, client_uuid, j.line_no, j.n, j.of_n,
+                               j.delivery, ts)))
+        if opt_problems:
+            stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "order_options",
+                                       uuid=client_uuid, table=table_label, problems=[p["text"] for p in opt_problems],
+                                       test=bool(test)))
+        if gaps:                                           # Menü ohne einen Bestandteil: im Protokoll für die Festleitung
+            stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "menu_missing",
+                                       uuid=client_uuid, table=table_label, missing=[f"{m}: {g}" for m, g in gaps],
+                                       test=bool(test)))
+        stmts += list(extra or [])
+        try:
+            res = store.batch(stmts, transaction=True)
+        except StoreError as e:
+            if e.is_unique_violation and e.index == at_order:  # paralleler Retry hat gewonnen
+                dup = _existing(store, client_uuid, req_hash)
+                if dup:
+                    return dup
+                if pick and attempt < tries - 1:   # Abholnummer inzwischen vergeben (anderer Pi): nächste
+                    continue
+            if counted and "CHECK constraint failed" in str(e):  # Restmenge reicht nicht mehr: aktuellen Stand melden
+                fresh = {r["id"]: {**products[r["id"]], **r} for r in store.query(
+                    f"SELECT id, soldout, stock FROM products WHERE id IN ({','.join('?' * len(need))})", tuple(need))}   # mit Menü-Bestandteilen
+                short = stock.problems(fresh, need) or [{"product_id": p, "name": products[p]["name"], "left": 0}
+                                                        for p in counted]
+                raise OrderError(stock.message(short), short) from None
+            raise
+        break
 
     return OrderResult(res[at_order].rows[0]["id"], table_label, total, ts,
-                       printer_ids={j.station_id for j in jobs}, warnings=warnings)
+                       printer_ids={j.station_id for j in jobs}, warnings=warnings, pickup=pickup_no)
 
 
 def option_problems(products: dict[int, dict], items: list[dict]) -> list[dict]:
@@ -369,25 +442,75 @@ def default_printer(store: Store, printer_ids: set[int] | None = None, enabled_i
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
+def pickup_day() -> str:
+    """Festtag der Abholnummern: beginnt wie beim Eigenverbrauch um DAY_START Uhr (Nummern ab 1 pro Festtag)."""
+    from . import selfuse
+    return selfuse.day_start()[:10]
+
+
+def _next_pickup(store: Store, day: str | None) -> int:
+    return int(store.scalar("SELECT COALESCE(MAX(pickup_no), 0) FROM orders WHERE pickup_day=?", (day,)) or 0) + 1
+
+
+def pickup_printer_for(store: Store, serial: str | None) -> int | None:
+    """Drucker für den Abholbon: Einstellung pro Gerät (pickup_printers, {Geräte-ID: Drucker}), sonst pickup_printer_id;
+    nur mit «Abholbon drucken» und solange es den Drucker gibt. serial: Gerätezertifikat der Anfrage."""
+    if store.setting("pickup_bon", "0") != "1":
+        return None
+    from . import device_ids
+    device_id = device_ids.device_id_of(store, serial) if serial else None
+    try:
+        per = json.loads(store.setting("pickup_printers", "{}") or "{}")
+    except ValueError:
+        per = {}
+    pid = int((per.get(device_id) if device_id and isinstance(per, dict) else None) or
+              store.setting("pickup_printer_id", "0") or 0)
+    return pid if pid and store.scalar("SELECT 1 FROM printers WHERE id=?", (pid,)) else None
+
+
+def takeaway_enabled(store: Store) -> bool:
+    """T52: Umschalter «Mitnehmen / vor Ort» (Verwaltung › Kasse › MWST), Standard aus."""
+    return store.setting("takeaway_enabled", "0") == "1"
+
+
+def vat_code_of(p: dict, takeaway: bool = False) -> str:
+    """MWST-Code einer Position: Produkt vor Kategorie, «normal» ohne Angabe. Beim Mitnehmen zuerst der Satz beim
+    Mitnehmen (Produkt, dann Kategorie), sonst wie vor Ort."""
+    here = p.get("vat_code") or p.get("cat_vat_code") or "normal"
+    if not takeaway:
+        return here
+    return p.get("vat_code_takeaway") or p.get("cat_vat_code_takeaway") or here
+
+
 def request_hash(table_label: str, qty_by_key: dict, *, test: bool, no_print: bool,
-                 depot_back: dict[int, int] | None = None) -> str:
+                 depot_back: dict[int, int] | None = None, takeaway: bool = False, counter: bool = False,
+                 tickets: list | None = None) -> str:
     """Prüfwert des Inhalts einer Bestellung, wie das Handy sie geschickt hat (Tisch, Positionen, Übung, ohne Bon) –
     nicht die Zahlart: die reicht das Handy unterwegs nach."""
-    lines = sorted([pid, list(opts), note, when, qty] for (pid, opts, note, when), qty in qty_by_key.items())
+    # T68: Gewicht nur, wenn gesetzt – frühere Prüfwerte bleiben gleich
+    lines = sorted([pid, list(opts), note, when, qty, *([grams] if grams else [])]
+                   for (pid, opts, note, when, *rest), qty in qty_by_key.items() for grams in [rest[0] if rest else 0])
     # Tisch wie _check_table (SQLite COLLATE NOCASE): nur A–Z ohne Unterschied, «Straße» bleibt nicht «strasse»
     table = table_label.translate(_ASCII_LOWER)
     raw: dict = {"t": table, "l": lines, "x": int(bool(test)), "n": int(bool(no_print))}
     if depot_back:                                     # F2: verrechnetes Depot gehört zum Inhalt
         raw["d"] = sorted([k, v] for k, v in depot_back.items())
+    if takeaway:                                       # T52: nur wenn gesetzt – frühere Prüfwerte bleiben gleich
+        raw["m"] = 1
+    if counter:                                        # T66: Theke, vor Ort
+        raw["c"] = 1
+    if tickets:                                        # T69: Vorstellung, Platz, Ticketart
+        raw["k"] = sorted(tickets)
     body = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(body.encode()).hexdigest()[:32]
 
 
 def _existing(store: Store, client_uuid: str, req_hash: str | None = None) -> OrderResult | None:
-    row = store.query_one("SELECT id, table_label, total_cents, created_at, request_hash FROM orders WHERE client_uuid=?",
-                          (client_uuid,))
+    row = store.query_one("SELECT id, table_label, total_cents, created_at, request_hash, pickup_no FROM orders "
+                          "WHERE client_uuid=?", (client_uuid,))
     if not row:
         return None
     if req_hash and row["request_hash"] and row["request_hash"] != req_hash:
         raise OrderError(t("err.order.uuid_reused"), code="uuid")      # andere Bestellung mit derselben Kennung
-    return OrderResult(row["id"], row["table_label"], row["total_cents"], row["created_at"], duplicate=True)
+    return OrderResult(row["id"], row["table_label"], row["total_cents"], row["created_at"], duplicate=True,
+                       pickup=row.get("pickup_no"))

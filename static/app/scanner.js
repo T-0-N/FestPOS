@@ -15,22 +15,35 @@ function parseTableCode(raw) {
   return null;
 }
 
-async function startScan() {
+// T67: Strichcodes der Produkte (EAN-13, EAN-8, UPC). Nur mit der Erkennung von Chrome (BarcodeDetector) – jsQR liest
+// nur QR-Codes; ohne BarcodeDetector erscheint der Knopf nicht.
+const EAN_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e"];
+const eanOn = () => "BarcodeDetector" in window && products().some((p) => p.ean);
+
+async function startScan(mode = "qr") {
   if (scan) return;                                // Doppeltipp: kein zweiter Scanner, keine zweite Kamera
   if (!navigator.mediaDevices?.getUserMedia) {
     toast(t(location.protocol === "https:" ? "app.scan.no_camera" : "app.scan.needs_https"), true);
     return;
   }
+  const ean = mode === "ean", ticket = mode === "ticket";    // ticket: Einlass (T69), Kamera bleibt offen
+  let formats = ["qr_code"];
+  if (ean) {
+    try { formats = (await BarcodeDetector.getSupportedFormats()).filter((f) => EAN_FORMATS.includes(f)); } catch { formats = []; }
+    if (!formats.length) { toast(t("app.ean.unsupported"), true); return; }
+    if (scan) return;
+  }
   const el = document.createElement("div");
-  el.className = "scan";
-  el.innerHTML = `<video playsinline muted></video><div class="frame"></div>
-    <div class="msg">${th("app.scan.hint", { word: W().one })}</div>
+  el.className = ean ? "scan ean" : "scan";
+  el.innerHTML = `<video playsinline muted></video><div class="frame"></div>${ean || ticket ? `<div class="ean-res" id="ean-res" hidden></div>` : ""}
+    <div class="msg">${ean ? th("app.ean.hint") : ticket ? th("app.tk.chk_hint") : th("app.scan.hint", { word: W().one })}</div>
     <div class="zoom">${[1, 2, 3, 4].map((z) => `<button data-act="zoom" data-z="${z}">${z}×</button>`).join("")}</div>
     <div class="ctl"><button class="alt" data-act="torch" aria-pressed="false">${th("app.scan.light")}</button>
-    <button class="alt" data-act="scan-stop">${th("app.common.cancel")}</button></div>`;
+    ${ean || ticket ? `<button class="go" data-act="scan-stop" id="ean-done">${th(ticket ? "app.tk.chk_done" : "app.ean.done", { count: 0 })}</button>`
+      : `<button class="alt" data-act="scan-stop">${th("app.common.cancel")}</button>`}</div>`;
   document.body.appendChild(el);
   history.pushState({ view: S.view, overlay: "scan" }, "");
-  const me = scan = { el, stream: null, stop: false, torch: false, zoom: 1, digital: 1 };   // sofort: «Zurück» schliesst
+  const me = scan = { el, stream: null, stop: false, torch: false, zoom: 1, digital: 1, ean, ticket, n: 0, last: "", lastAt: 0 };   // sofort: «Zurück» schliesst
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
@@ -49,9 +62,9 @@ async function startScan() {
   let detect;
   if ("BarcodeDetector" in window) {
     try {
-      const formats = await BarcodeDetector.getSupportedFormats();
-      if (formats.includes("qr_code")) {
-        const bd = new BarcodeDetector({ formats: ["qr_code"] });
+      const supported = await BarcodeDetector.getSupportedFormats();
+      if (formats.every((f) => supported.includes(f))) {
+        const bd = new BarcodeDetector({ formats });
         const c = document.createElement("canvas"), ctx = c.getContext("2d");
         detect = async () => {
           if (scan.digital <= 1) return (await bd.detect(video))[0]?.rawValue;
@@ -65,6 +78,7 @@ async function startScan() {
       }
     } catch { /* Fallback unten */ }
   }
+  if (!detect && ean) { stopScan(); history.back(); toast(t("app.ean.unsupported"), true); return; }
   if (!detect) {                                              // Fallback: jsQR (lokal, kein Internet nötig)
     await loadScript("/vendor/jsQR.js");
     const c = document.createElement("canvas"), ctx = c.getContext("2d", { willReadFrequently: true });
@@ -82,7 +96,12 @@ async function startScan() {
     if (!scan || scan.stop) return;
     try {
       const raw = await detect();
-      if (raw && scanFor) {                           // F1: Gutschein statt Tisch
+      if (scan !== me || me.stop) return;                    // während des Erkennens geschlossen: nichts mehr tun
+      if (me.ticket) {
+        if (raw && !me.busy) tkCheckHit(me, raw);
+      } else if (raw && me.ean) {
+        if (eanHit(me, raw) === "close") return;
+      } else if (raw && scanFor) {                           // F1: Gutschein statt Tisch
         if (scanFor(raw)) { buzz(60); scanFor = null; stopScan(); history.back(); return; }
         $(".msg", el).textContent = t("app.voucher.not_voucher");
       } else if (raw) {
@@ -94,6 +113,43 @@ async function startScan() {
     setTimeout(loop, 120);
   };
   loop();
+}
+// Strichcode erkannt: Produkt in die Bestellung, Kamera bleibt offen. Mit Optionen, Lieferzeit oder Gewicht schliesst
+// der Scanner und das Blatt des Produkts öffnet sich. Derselbe Code zählt erst nach 1,5 Sekunden wieder.
+function eanCandidates(raw) {
+  const c = String(raw || "").replace(/\D/g, "");
+  return [c, c.length === 12 ? `0${c}` : null, c.length === 13 && c[0] === "0" ? c.slice(1) : null].filter(Boolean);
+}
+function eanHit(me, raw) {
+  const now = Date.now();
+  if (raw === me.last && now - me.lastAt < 1500) return "same";
+  me.last = raw; me.lastAt = now;
+  const codes = eanCandidates(raw);
+  const list = products();                               // genau dieser Code zuerst, dann UPC-A/EAN-13 mit führender 0
+  const p = codes.map((c) => list.find((x) => x.ean === c)).find(Boolean);
+  const res = $("#ean-res", me.el);
+  if (!p) {
+    buzz([40, 60, 40]);
+    res.className = "ean-res bad"; res.hidden = false;
+    res.innerHTML = `<b>✕ ${th("app.ean.unknown")}</b><span>${th("app.ean.unknown_hint", { code: codes[0] || raw })}</span>`;
+    return "unknown";
+  }
+  buzz(60);
+  if (p.by_weight || needsOpts(p) || needsWhen(p)) {
+    stopScan(); history.back();
+    setTimeout(() => (p.by_weight ? openWeight(p.id) : openOpts(p.id)), 50);
+    return "close";
+  }
+  const qtyOf = () => Object.values(S.cart).filter((l) => l.pid === p.id).reduce((a, l) => a + l.q, 0);
+  const before = qtyOf();
+  changeQty(p.id, +1);
+  const n = qtyOf();
+  if (n <= before) { res.hidden = true; return "refused"; }     // Bestand oder Höchstmenge: nichts dazugekommen
+  me.n += 1;
+  res.className = "ean-res ok"; res.hidden = false;
+  res.innerHTML = `<b>✓ ${esc(p.name)}</b><span>${th("app.ean.added", { count: n })}</span>`;
+  $("#ean-done", me.el).textContent = t("app.ean.done", { count: me.n });
+  return "added";
 }
 let scanFor = null;                                   // gesetzt: der Scanner sucht etwas anderes (Gutschein, F1)
 function stopScan() {

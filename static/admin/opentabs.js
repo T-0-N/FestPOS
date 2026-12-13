@@ -1,6 +1,7 @@
 /* FestPOS – Verwaltung › Betrieb › Offene Tische (app/tabs.py, Einstellung «Tisch offen lassen»): alle offenen Tische,
    übergeben (anderes Handy), abrechnen (Rest mit Zahlart), als «nicht bezahlt» ausbuchen. Alles steht im Protokoll. */
-import { $, api, chf, esc, fmtTime, guard, wordOf } from "./core.js";
+import { $, api, can, chf, esc, fmtTime, guard, wordOf } from "./core.js";
+import { invoiceDialog } from "./invoices.js";
 import { PAY_OPTS, payName } from "./ledger.js";
 import { page, RENDER } from "./shell.js";
 
@@ -12,9 +13,10 @@ function phonesOf(st) {
 }
 
 RENDER.opentabs = async () => {
-  const [d, st] = await Promise.all([guard(() => api("GET", "/tabs")), api("GET", "/settings").catch(() => null)]);
+  const [d, st, inv] = await Promise.all([guard(() => api("GET", "/tabs")), api("GET", "/settings").catch(() => null),
+    can("closing") ? api("GET", "/invoices?status=open").catch(() => null) : null]);
   if (!d || page !== "opentabs") return;
-  TB = { list: d.tabs, idle: d.idle, mode: d.mode, word: wordOf(st),
+  TB = { list: d.tabs, idle: d.idle, mode: d.mode, word: wordOf(st), invoices: !!inv?.ready,
     phones: phonesOf(st), staff: d.staff || [], staffOn: !!d.staff_on };
   const sum = d.tabs.reduce((s, x) => s + x.open, 0);
   const late = (x) => d.idle > 0 && x.last_at && Date.now() - Date.parse(x.last_at) > d.idle * 60000;
@@ -34,7 +36,7 @@ RENDER.opentabs = async () => {
       <p class="hint">${th("admin.tabs.hint")}</p></div>`;
 };
 
-function dialog(html, onOk) {
+function dialog(html, onOk, onOpen) {
   const dlg = document.createElement("dialog");
   dlg.className = "dlg";
   dlg.innerHTML = `<form method="dialog">${html}<div class="form" style="margin-top:12px">
@@ -46,6 +48,7 @@ function dialog(html, onOk) {
     e.preventDefault();
     if (await onOk(e.target)) { dlg.close(); RENDER.opentabs(); }
   });
+  onOpen?.(dlg);
   dlg.showModal();
 }
 
@@ -67,8 +70,14 @@ document.addEventListener("click", (e) => {
       t("admin.tabs.transferred")));
   } else if (b.dataset.tabSettle) {
     dialog(`${head}<p class="hint">${th("admin.tabs.settle_hint", { amount: chf(tab.open) })}</p><div class="form"><label>${th("admin.tabs.payment")}
-      <select name="pay">${PAY_OPTS.filter(([k]) => k !== "payrexx").map(([k]) => `<option value="${k}">${esc(payName(k))}</option>`).join("")}</select></label></div>`,
-    (f) => guard(() => api("POST", `/tabs/${tab.id}/settle`, { payment: f.pay.value }), t("admin.tabs.settled")));
+      <select name="pay">${PAY_OPTS.filter(([k]) => k !== "payrexx").map(([k]) => `<option value="${k}">${esc(payName(k))}</option>`).join("")}</select></label>
+      ${TB.invoices && can("closing") ? `<button type="button" class="btn" data-tab-invoice>${th("admin.tabs.invoice_btn")}</button>` : ""}</div>`,
+    (f) => guard(() => api("POST", `/tabs/${tab.id}/settle`, { payment: f.pay.value }), t("admin.tabs.settled")),
+    (dlg) => dlg.querySelector("[data-tab-invoice]")?.addEventListener("click", () => {
+      dlg.close();
+      invoiceDialog(th("admin.tabs.invoice_title", { word: cap(TB.word.one), table: tab.table, amount: chf(tab.open) }),
+        th("admin.tabs.invoice_hint"), "", { tab_id: tab.id }, () => RENDER.opentabs());
+    }));
   } else if (b.dataset.tabUnpaid) {
     dialog(`${head}<p class="hint">${th("admin.tabs.unpaid_hint")}</p><div class="form"><label>${th("admin.tabs.note")}
       <input name="note" maxlength="80"></label></div>`,

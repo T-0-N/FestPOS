@@ -85,8 +85,11 @@ def test_paper_code_detects_rewritten_chain(client, shop):  # noqa: F811
     csv1 = ledger._unpack(r1["orders_csv"])
     h1 = ledger.chain_hash(r1, r1["summary"], csv1, None)
     h2 = ledger.chain_hash(rows[2], rows[2]["summary"], ledger._unpack(rows[2]["orders_csv"]), h1)
-    st.batch([("UPDATE closings SET net_cents=?, chain_hash=? WHERE id=1", (r1["net_cents"], h1)),
-              ("UPDATE closings SET prev_hash=?, chain_hash=? WHERE id=2", (h1, h2)),
+    from app import ledger_base as lb                              # T50: mit dem Schlüssel auch neu signiert
+    s1 = lb.sign_closing(r1, r1["summary"], csv1, None)
+    s2 = lb.sign_closing(rows[2], rows[2]["summary"], ledger._unpack(rows[2]["orders_csv"]), s1)
+    st.batch([("UPDATE closings SET net_cents=?, chain_hash=?, sig=? WHERE id=1", (r1["net_cents"], h1, s1)),
+              ("UPDATE closings SET prev_hash=?, chain_hash=?, sig=? WHERE id=2", (h1, h2, s2)),
               ("UPDATE settings SET value=? WHERE key=?", (ledger.chain_head(2, h2), ledger.CHAIN_HEAD))])
     assert client.get("/api/admin/closings/1/verify", auth=AUTH).json()["ok"] is True      # Datenbank allein: unauffällig
     r = client.post("/api/admin/closings/2/paper", auth=AUTH, json={"code": c2["paper_code"]}).json()

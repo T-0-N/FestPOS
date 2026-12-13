@@ -25,6 +25,9 @@ async def list_tables():
     return await db(rt.store.query, "SELECT * FROM tables ORDER BY sort, label")
 
 
+RESERVED = "@M"                                         # static/app/view.js TAKE
+
+
 @admin_router.post("/tables")
 async def set_tables(t: TablesIn):
     labels = []
@@ -33,6 +36,8 @@ async def set_tables(t: TablesIn):
             raise HTTPException(422, i18n.t("err.tables.too_many"))
         labels += [str(i) for i in range(t.range_from, t.range_to + 1)]
     labels += [l.strip()[:40] for l in t.labels if l.strip()]
+    if any(l.upper() == RESERVED for l in labels):       # «@M» heisst am Handheld «Mitnehmen» (T52)
+        raise HTTPException(422, i18n.t("err.tables.reserved"))
     base = 0 if t.replace else (await db(rt.store.scalar, "SELECT COALESCE(MAX(sort), 0) FROM tables") or 0)
     stmts = [("DELETE FROM tables", ())] if t.replace else []
     stmts += [("INSERT OR IGNORE INTO tables(label, sort) VALUES (?,?)", (l, base + i + 1)) for i, l in enumerate(labels)]

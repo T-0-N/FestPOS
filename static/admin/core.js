@@ -48,7 +48,8 @@ export function forgetLogin() { TOKEN = ""; ME = null; for (const k of ["festpos
 // Zustand eines Druckers aus dem Fehlercode (nie aus dem Text – der ist übersetzt)
 const ERR = { paper_out: "admin.err.paper_out", cover_open: "admin.err.cover_open", printer_error: "admin.err.printer_error",
   no_status: "admin.err.no_status",
-  rerouted: "admin.err.rerouted", uncertain: "admin.err.uncertain", render: "admin.err.render" };
+  rerouted: "admin.err.rerouted", uncertain: "admin.err.uncertain", render: "admin.err.render",
+  monitor: "admin.err.monitor", monitor_only: "admin.err.monitor_only" };          // T65 E4: Station nur Monitor
 export const errLabel = (code) => t(ERR[code] || "admin.err.unreachable");
 class ApiError extends Error {
   constructor(msg, status = 0) { super(msg); this.status = status; }    // status: z.B. 428 = Passwort nötig (Sicherung)
@@ -104,7 +105,13 @@ export function toast(msg, bad = false) {
   $$(".toast").forEach((e) => e.remove());
   const el = document.createElement("div");
   el.className = "toast" + (bad ? " bad" : ""); el.textContent = msg; el.setAttribute("role", "status");
-  document.body.appendChild(el);
+  // T77: Bei offenem Fenster (showModal, oberste Ebene) läge die Meldung sonst dahinter – also ins Fenster; schliesst
+  // es, wandert die Meldung zurück auf die Seite und bleibt bis zum Ablauf sichtbar.
+  const dlg = [...document.querySelectorAll("dialog[open]")].pop();
+  if (dlg) {
+    dlg.appendChild(el);
+    dlg.addEventListener("close", () => { if (el.parentNode === dlg) document.body.appendChild(el); }, { once: true });
+  } else document.body.appendChild(el);
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.remove(), bad ? 7000 : 2500);
 }
 export const flash = (el) => { el.classList.remove("saved"); void el.offsetWidth; el.classList.add("saved"); };

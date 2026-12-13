@@ -60,7 +60,12 @@ class PrinterCfg:
 
 
 def table_word_of(setting: str, lang: str | None) -> str:
-    """Einstellung «Tisch»/«Platz» (Bezeichnung) in der Sprache des Bons."""
+    """Einstellung «Tisch»/«Platz» (Bezeichnung) in der Sprache des Bons; «pickup»: Mitnehmen mit Abholnummer (T52),
+    «counter»: Theke mit Abholnummer, vor Ort (T66)."""
+    if setting == "pickup":
+        return t("bon.word.pickup", lang)
+    if setting == "counter":
+        return t("bon.word.counter", lang)
     return t("bon.word.seat" if setting == "Platz" else "bon.word.table", lang)
 
 
@@ -650,6 +655,114 @@ def render_sample_banner(device: PrinterCfg) -> bytes:
     return b.build()
 
 
+def _blocks_for(kind: str, design: dict | None) -> list[dict]:
+    """T89: Bausteine von Abholbon, Ticket oder Gutschein – ohne Gestaltung die Vorlage «Standard» (wie vorher)."""
+    from . import bon_design
+    if isinstance(design, dict) and isinstance(design.get("blocks"), list):
+        return design["blocks"]
+    return bon_design.clean(kind, bon_design.template_blocks(kind, "standard"), strict=False)
+
+
+def _big(c: _Ctx, k: dict, text: str, fallback: str = "2") -> None:
+    """Eine Zeile gross (Grösse aus dem Baustein), fett/weiss auf schwarz nach Wunsch; zu lang: kleiner statt umbrochen."""
+    b, w = c.b, c.b.width
+    sw, sh = SIZE.get(k.get("size", fallback), (2, 2))
+    inv = bool(k.get("invert"))
+    need = len(text) + (2 if inv else 0)
+    sw, sh = next(((x, y) for x, y in ((sw, sh), (2, 2), (1, 1)) if x <= sw and need * x <= w), (1, 1))
+    _al(c, k.get("align", "center"))
+    if inv:
+        b.invert()
+    if k.get("bold", True):
+        b.bold()
+    b.size(sw, sh).line(f" {text} " if inv else text).size()
+    if k.get("bold", True):
+        b.bold(False)
+    if inv:
+        b.invert(False)
+    _al(c, "left")
+
+
+def _lines(c: _Ctx, k: dict, texts: list[str], align: str = "center") -> None:
+    """Text in der Grösse des Bausteins, umbrochen."""
+    b, size = c.b, k.get("size", "1")
+    _al(c, k.get("align", align))
+    if k.get("bold"):
+        b.bold()
+    cols = _sized(b, size)
+    for text in texts:
+        for chunk in _wrap(text, cols):
+            b.line(chunk)
+    _unsized(b, size)
+    if k.get("bold"):
+        b.bold(False)
+    _al(c, "left")
+
+
+def _x_event(c: _Ctx, k: dict) -> None:
+    if c.event_name:
+        _lines(c, k, [c.event_name])
+
+
+def _x_top(c: _Ctx, k: dict) -> None:
+    """Fest zuoberst (Abholbon, Ticket): TEST und NACHDRUCK."""
+    b, lang = c.b, c.lang
+    if not (c.test or c.reprint):
+        return
+    _al(c, "center")
+    if c.test:
+        b.invert().bold().line(f" {t('bon.test.banner', lang)} ").bold(False).invert(False)
+    if c.reprint:
+        b.line(t("bon.head.reprint", lang))
+    _al(c, "left")
+
+
+def _p_title(c: _Ctx, k: dict) -> None:
+    _big(c, k, t("bon.pickup.title_counter" if c.counter else "bon.pickup.title", c.lang))
+
+
+def _p_number(c: _Ctx, k: dict) -> None:
+    if k.get("label", True):
+        _al(c, k.get("align", "center"))
+        c.b.line(t("bon.pickup.your_no", c.lang))
+    _big(c, k, str(c.number), "4")
+
+
+def _p_hint(c: _Ctx, k: dict) -> None:
+    _lines(c, k, [t("bon.pickup.hint", c.lang)])
+
+
+def _p_items(c: _Ctx, k: dict) -> None:
+    _lines(c, {**k, "align": "left"}, [f"{q} x {name}" for q, name in c.lines], "left")
+
+
+def _p_time(c: _Ctx, k: dict) -> None:
+    _al(c, "left")
+    c.b.columns(_hm(c.created_at), (c.device_name or "") if k.get("device") else "")
+
+
+def render_pickup_bon(device: PrinterCfg, *, event_name: str, number: int, created_at: str, items: list[dict],
+                      test: bool = False, reprint: bool = False, counter: bool = False, design: dict | None = None,
+                      images: dict | None = None, logo=None, device_name: str | None = None,
+                      marks: list | None = None) -> bytes:
+    """Abholbon für den Gast (Mitnehmen, T52): grosse Abholnummer, darunter, was bestellt ist (ohne Preise).
+    counter: Theke, vor Ort (T66) – Titel «THEKE» statt «ZUM MITNEHMEN». design: Bausteine (T89, app/bon_design.py)."""
+    lang = device.lang
+    b = Bon(device.chars_per_line)
+    lines = [(int(it["qty"]) - int(it.get("cancelled") or 0), it["name"]) for it in items]
+    c = _Ctx(b, lang, images, logo, event_name=event_name, number=number, created_at=created_at, test=test,
+             reprint=reprint, counter=counter, device_name=device_name, lines=[x for x in lines if x[0] > 0])
+    _run(c, _blocks_for("pickup", design), PICKUP_BLOCKS, marks)
+    if test:
+        _al(c, "center")
+        b.line(t("bon.test.footer", lang))
+    return b.cut().build()
+
+
+PICKUP_BLOCKS = {**FREE_BLOCKS, "datetime": _k_datetime, "top": _x_top, "event": _x_event, "title": _p_title,
+                 "number": _p_number, "hint": _p_hint, "items": _p_items, "time": _p_time}
+
+
 def render_test_bon(printer: PrinterCfg) -> bytes:
     lang = printer.lang
     b = Bon(printer.chars_per_line)
@@ -972,25 +1085,115 @@ def render_closing_bon(device: PrinterCfg, r: dict, *, event_name: str, currency
     return b.cut().build()
 
 
-def render_voucher_bon(device: PrinterCfg, v: dict, *, event_name: str, product: str | None, currency: str = "CHF") -> bytes:
-    """Gutschein (F1): Wert oder Produkt gross, QR mit dem Code, Code zum Eintippen, gültig bis, Notiz."""
+def _v_title(c: _Ctx, k: dict) -> None:
+    _big(c, k, t("bon.voucher.title", c.lang))
+
+
+def _v_value(c: _Ctx, k: dict) -> None:
+    v = c.voucher
+    what = f"{c.currency} {money(v['value_cents'])}" if v["kind"] == "value" else f"1x {c.product or '?'}"
+    _big(c, k, what)
+
+
+def _v_code(c: _Ctx, k: dict) -> None:
+    b = c.b
+    _al(c, k.get("align", "center"))
+    b.qr(f"festpos-gutschein:{c.voucher['code']}", module=int(k.get("qsize") or 8))
+    b.feed(1).size(1, 2).bold().line(c.voucher["code"]).bold(False).size()
+    _al(c, "left")
+
+
+def _v_note(c: _Ctx, k: dict) -> None:
+    if c.voucher.get("note"):
+        _lines(c, k, [c.voucher["note"]])
+
+
+def _v_valid(c: _Ctx, k: dict) -> None:
+    if c.voucher.get("valid_until"):
+        _lines(c, k, [t("bon.voucher.valid", c.lang, date=_dt(c.voucher["valid_until"] + "T00:00:00")[:10])])
+
+
+def _v_hint(c: _Ctx, k: dict) -> None:
+    _lines(c, k, [t("bon.voucher.hint" if c.voucher["kind"] == "value" else "bon.voucher.hint_product", c.lang)], "left")
+
+
+VOUCHER_BLOCKS = {**FREE_BLOCKS, "datetime": _k_datetime, "event": _x_event, "title": _v_title, "value": _v_value,
+                  "code": _v_code, "note": _v_note, "valid": _v_valid, "hint": _v_hint}
+
+
+def render_voucher_bon(device: PrinterCfg, v: dict, *, event_name: str, product: str | None, currency: str = "CHF",
+                       design: dict | None = None, images: dict | None = None, logo=None,
+                       marks: list | None = None) -> bytes:
+    """Gutschein (F1): Wert oder Produkt gross, QR mit dem Code, Code zum Eintippen, gültig bis, Notiz.
+    design: Bausteine (T89)."""
+    b = Bon(device.chars_per_line)
+    c = _Ctx(b, device.lang, images, logo, event_name=event_name, voucher=v, product=product, currency=currency,
+             created_at=v.get("created_at") or "")
+    _run(c, _blocks_for("voucher", design), VOUCHER_BLOCKS, marks)
+    return b.cut().build()
+
+
+def _s_title(c: _Ctx, k: dict) -> None:
+    """Titel; storniert gleich darunter, nicht wegzugestalten: STORNO."""
+    _big(c, k, t("bon.ticket.title", c.lang))
+    if c.void:
+        _al(c, "center")
+        c.b.size(2, 2).bold().line(f"*** {t('bon.storno.title', c.lang)} ***").bold(False).size()
+        _al(c, "left")
+
+
+def _s_show(c: _Ctx, k: dict) -> None:
+    b, size = c.b, k.get("size", "1")
+    _al(c, k.get("align", "center"))
+    cols = _sized(b, size)
+    if c.title:
+        for chunk in _wrap(c.title, cols):
+            b.line(chunk)
+    b.bold().line(c.show).bold(False)
+    _unsized(b, size)
+    _al(c, "left")
+
+
+def _s_seat(c: _Ctx, k: dict) -> None:
+    if k.get("label", True):
+        _al(c, k.get("align", "center"))
+        c.b.line(t("common.word.seat", c.lang))
+    _big(c, k, c.seat[:c.b.width], "4")
+
+
+def _s_kind(c: _Ctx, k: dict) -> None:
+    _lines(c, k, [f"{c.kind} · {c.price}"])
+
+
+def _s_code(c: _Ctx, k: dict) -> None:
+    if not c.code or c.void:                                 # ohne QR-Code (Ticketing) oder storniert: nie
+        return
+    b = c.b
+    _al(c, k.get("align", "center"))
+    b.qr(f"festpos-ticket:{c.code}", module=int(k.get("qsize") or 7))
+    if k.get("short", True):
+        b.line(c.code[:6])
+    _al(c, "left")
+
+
+SEAT_BLOCKS = {**FREE_BLOCKS, "datetime": _k_datetime, "top": _x_top, "event": _x_event, "title": _s_title,
+               "show": _s_show, "seat": _s_seat, "kind": _s_kind, "code": _s_code}
+
+
+def render_ticket_bon(device: PrinterCfg, *, event_name: str, show: str, title: str | None, seat: str, kind: str,
+                      price: str, code: str | None, test: bool = False, reprint: bool = False,
+                      void: bool = False, design: dict | None = None, images: dict | None = None, logo=None,
+                      created_at: str = "", marks: list | None = None) -> bytes:
+    """Ticket (T69): Vorstellung, Platz gross, Ticketart und Preis; mit Code ein QR für den Einlass. void: storniert
+    (Nachdruck nach Storno) – deutlich «STORNO», nie ein QR-Code. design: Bausteine (T89)."""
     lang = device.lang
     b = Bon(device.chars_per_line)
-    b.align("center")
-    if event_name:
-        b.line(event_name)
-    b.size(2, 2).bold().line(t("bon.voucher.title", lang)).bold(False).size()
-    what = f"{currency} {money(v['value_cents'])}" if v["kind"] == "value" else f"1x {product or '?'}"
-    b.size(2, 2).bold().line(what).bold(False).size().feed(1)
-    b.qr(f"festpos-gutschein:{v['code']}", module=8)
-    b.feed(1).size(1, 2).bold().line(v["code"]).bold(False).size()
-    if v.get("note"):
-        b.line(v["note"])
-    if v.get("valid_until"):
-        b.line(t("bon.voucher.valid", lang, date=_dt(v["valid_until"] + "T00:00:00")[:10]))
-    b.align("left").rule()
-    for chunk in _wrap(t("bon.voucher.hint" if v["kind"] == "value" else "bon.voucher.hint_product", lang), device.chars_per_line):
-        b.line(chunk)
+    c = _Ctx(b, lang, images, logo, event_name=event_name, show=show, title=title, seat=seat, kind=kind, price=price,
+             code=code, test=test, reprint=reprint, void=void, created_at=created_at)
+    _run(c, _blocks_for("seat", design), SEAT_BLOCKS, marks)
+    if test:
+        _al(c, "center")
+        b.feed(1).line(t("bon.test.footer", lang))
     return b.cut().build()
 
 
@@ -1014,7 +1217,7 @@ def render_qr_bon(device: PrinterCfg, *, event_name: str, label: str, table_word
 @dataclass
 class JobSpec:
     station_id: int
-    kind: str                    # 'table' | 'single'
+    kind: str                    # 'table' | 'single' | 'pickup' (Abholbon, T52) | 'ticket' (T69)
     line_no: int | None = None   # Position in der Bestellung (bei 'single')
     n: int = 1
     of_n: int = 1
@@ -1066,8 +1269,11 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
         if v is None:
             raise ValueError(t("err.voucher.unknown"))
         prod = store.scalar("SELECT name FROM products WHERE id=?", (v["product_id"],)) if v["product_id"] else None
+        from . import bon_design                     # T89: Gestaltung aus dem Bon-Baukasten
+        design = bon_design.design_of(store, "voucher")
         return render_voucher_bon(device, v, event_name=store.setting("event_name"), product=prod,
-                                  currency=store.setting("currency", "CHF"))
+                                  currency=store.setting("currency", "CHF"), design=design,
+                                  images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])))
     if job["kind"] == "closing":
         r = store.query_one("SELECT * FROM closings WHERE id=?", (int(job["note"] or 0),))
         if r is None:
@@ -1088,7 +1294,7 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
                               images=bon_design.load_images(store, bon_design.image_ids(blocks)))
 
     if job["kind"] == "storno":
-        c = store.query_one("SELECT c.*, o.table_label, o.test FROM cancellations c JOIN orders o ON o.id=c.order_id "
+        c = store.query_one("SELECT c.*, o.table_label, o.test, o.pickup_no, o.counter FROM cancellations c JOIN orders o ON o.id=c.order_id "
                             "WHERE c.client_uuid=?", (job["note"],))
         if c is None:
             raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
@@ -1099,9 +1305,13 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
         by = c.get("by_device") or c.get("by_user")
         from . import bon_design                     # Storno-Bon: vom Baukasten nur Logo und Tischnummer
         design = bon_design.ticket(store)
-        return render_storno_bon(device, station, event_name=store.setting("event_name"), table=c["table_label"],
+        pick = c.get("pickup_no")                    # Mitnehmen: «MITNEHMEN 17» statt «TISCH M17»
+        return render_storno_bon(device, station, event_name=store.setting("event_name"),
+                                 table=str(pick) if pick else c["table_label"],
                                  order_id=c["order_id"], created_at=c["created_at"], by=by, reason=c["reason"],
-                                 items=mine, table_word=store.setting("table_word", "Tisch"), test=bool(c["test"]),
+                                 items=mine, table_word=("counter" if c.get("counter") else "pickup") if pick
+                                 else store.setting("table_word", "Tisch"),
+                                 test=bool(c["test"]),
                                  lang=device.lang, design=design,
                                  images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])))
 
@@ -1126,6 +1336,37 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
     cancelled = {r["item_id"]: int(r["q"] or 0) for r in store.query(
         "SELECT ci.item_id, SUM(ci.qty) AS q FROM cancellation_items ci JOIN cancellations c ON c.id=ci.cancellation_id "
         "WHERE c.order_id=? GROUP BY ci.item_id", (order["id"],))}
+    if order.get("pickup_no"):                       # Mitnehmen (T52): «MITNEHMEN 17» statt «TISCH M17»
+        common.update(table_word="counter" if order.get("counter") else "pickup", table=str(order["pickup_no"]))
+    if job["kind"] == "pickup":
+        items = store.query("SELECT * FROM order_items WHERE order_id=? AND menu_line IS NULL "      # Menü, ohne Bestandteile
+                            "ORDER BY COALESCE(line_no, 999999), cat_sort, sort, name", (order["id"],))
+        pd = bon_design.design_of(store, "pickup")
+        return render_pickup_bon(device, event_name=common["event_name"], number=int(order.get("pickup_no") or 0),
+                                 created_at=order["created_at"], test=bool(order.get("test")),
+                                 reprint=bool(job.get("reprint")), counter=bool(order.get("counter")),
+                                 items=[{**i, "cancelled": cancelled.get(i["id"], 0)} for i in items],
+                                 design=pd, images=bon_design.load_images(store, bon_design.image_ids(pd["blocks"])),
+                                 device_name=common["device_name"])
+    if job["kind"] == "ticket":                      # T69: ein Ticket pro Platz
+        item = store.query_one("SELECT * FROM order_items WHERE id=?", (job["item_id"],))
+        if item is None:
+            raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
+        seat = store.query_one("SELECT ts.seat, ts.code, sh.day, sh.time, sh.title FROM ticket_seats ts JOIN ticket_shows sh "
+                               "ON sh.id=ts.show_id WHERE ts.id=?", (item["ticket_id"],)) if item.get("ticket_id") else None
+        from . import tickets
+        if seat:
+            show, title, place = tickets.show_label(seat, year=True, lang=device.lang), seat["title"], seat["seat"]
+        else:                                        # Übung: nichts gebucht – Angaben aus der Position
+            show, title, place = item.get("options") or "", None, "–"
+        sd = bon_design.design_of(store, "seat")
+        return render_ticket_bon(device, event_name=common["event_name"], show=show, title=title, seat=place,
+                                 kind=item["name"], price=f"{common['currency']} {money(item['price_cents'])}",
+                                 code=seat["code"] if seat and tickets.qr_on(store) else None,
+                                 test=bool(order.get("test")), reprint=bool(job.get("reprint")),
+                                 void=cancelled.get(item["id"], 0) >= int(item.get("qty") or 1),
+                                 design=sd, images=bon_design.load_images(store, bon_design.image_ids(sd["blocks"])),
+                                 created_at=order["created_at"])
     if job["kind"] == "table":
         items = store.query("SELECT * FROM order_items WHERE order_id=? AND printer_id=? AND single_ticket=0 "
                             "AND COALESCE(delivery,'')=COALESCE(?,'') "
@@ -1145,6 +1386,8 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
 def job_label(j: dict, table_word: str = "Tisch") -> str:
     """Bezeichnung eines Druckauftrags für die Verwaltung (in deren Sprache)."""
     word = t("admin.word.seat" if table_word == "Platz" else "admin.word.table")
+    if j.get("pickup_no"):                           # Mitnehmen (T52)
+        word, j = t("admin.word.counter" if j.get("counter") else "admin.word.pickup"), {**j, "table_label": str(j["pickup_no"])}
     when = f" – {j['delivery']}" if j.get("delivery") else ""
     test = t("admin.jobs.test_prefix") if j.get("test") else ""
     if j["kind"] == "test":
@@ -1158,12 +1401,16 @@ def job_label(j: dict, table_word: str = "Tisch") -> str:
     if j["kind"] == "voucher":
         return t("admin.jobs.kind_voucher", no=j.get("note") or "?")
     no = f"#{(j.get('order_id') or 0):04d}"
+    if j["kind"] == "pickup":
+        return test + t("admin.jobs.kind_pickup", no=no, number=j.get("table_label") or "?")
     if j["kind"] == "receipt":
         rno = j.get("receipt_no")
         return t("admin.jobs.kind_receipt", no=f"{rno:05d}" if rno else "TEST",
                  order=no, word=word, table=j.get("table_label") or "?") + (t("admin.jobs.copy_suffix") if j.get("reprint") else "")
     if j["kind"] == "storno":
         return test + t("admin.jobs.kind_storno", no=no, word=word, table=j.get("table_label") or "?")
+    if j["kind"] == "ticket":                        # T69
+        return test + t("admin.jobs.kind_ticket", no=no, item=j.get("item_name") or "?")
     if j["kind"] == "table":
         return test + t("admin.jobs.kind_table", no=no, word=word, table=j.get("table_label") or "?") + when
     return test + t("admin.jobs.kind_single", no=no, word=word, table=j.get("table_label") or "?",
@@ -1174,7 +1421,7 @@ def list_jobs(store: Store, status: str | None = None, limit: int = 200) -> list
     where, params = ("WHERE j.status = ?", (status,)) if status else ("", ())
     rows = store.query(f"""
         SELECT j.id, j.kind, j.status, j.attempts, j.last_error, j.error_code, j.created_at, j.printed_at,
-               j.order_id, j.claimed_by, j.note, j.n, j.of_n, j.delivery, j.reprint, o.table_label, o.test,
+               j.order_id, j.claimed_by, j.note, j.n, j.of_n, j.delivery, j.reprint, o.table_label, o.test, o.pickup_no, o.counter,
                i.name AS item_name, p.name AS printer, s.name AS station,
                (SELECT r.no FROM receipts r WHERE j.kind='receipt' AND r.request_id=j.note) AS receipt_no
         FROM print_jobs j
@@ -1227,7 +1474,7 @@ def queue_status(store: Store) -> list[dict]:
                (SELECT error_code FROM print_jobs x
                  WHERE x.printer_id=p.id AND x.status='pending' AND x.last_error IS NOT NULL
                  ORDER BY x.id LIMIT 1) AS last_error_code,
-               p.language
+               p.language, p.monitor_only
         FROM printers p LEFT JOIN print_jobs j ON j.printer_id = p.id
         GROUP BY p.id ORDER BY p.name""")
     return rows
@@ -1388,6 +1635,9 @@ class PrintSpooler:
         if job is None or not printer.enabled:
             await self._wait(printer_id, self.idle_poll)
             return 0
+        if prow.get("monitor_only"):                      # T65 E4: Station ohne Bon – Papier nur als Ersatz
+            await self._monitor_only(prow, job)
+            return 0
 
         # Rendern vor dem Reservieren: Renderfehler blockieren nicht die Schlange
         try:
@@ -1471,6 +1721,36 @@ class PrintSpooler:
         self._reason.pop(printer_id, None)
         self._reason_code.pop(printer_id, None)
         return 0
+
+    async def _monitor_only(self, prow: dict, job: dict) -> None:
+        """Station «nur Monitor» (T65 E4): Bons der Bestellung erscheinen am Küchen-Monitor statt auf Papier. Ist kein
+        Monitor der Station offen, gehen sie an den Ersatzdrucker (fail_target) – ebenso alles andere (Quittung,
+        Testbon …). Ohne Ersatzdrucker: Bestellbons bleiben nur am Monitor, alles andere scheitert sichtbar."""
+        from .kds import monitor_alive
+        pid, order_bon = prow["id"], job["kind"] in ("table", "single", "storno")
+        if order_bon and await self._db(monitor_alive, self.store, job["station_id"]):
+            await self._db(self.store.execute,
+                "UPDATE print_jobs SET status='done', last_error=?, error_code='monitor' WHERE id=? AND status='pending' "
+                "AND printer_id=?", (t("srv.job.monitor_only"), job["id"], pid))
+            return
+        target = prow.get("fail_target")
+        tgt = None
+        if target and target != pid:
+            tgt = await self._db(self.store.query_one, "SELECT id, name, enabled, monitor_only FROM printers WHERE id=?", (target,))
+        if tgt and tgt["enabled"] and not tgt["monitor_only"]:
+            await self._db(self.store.execute,
+                "UPDATE print_jobs SET printer_id=?, last_error=?, error_code='rerouted' WHERE id=? AND status='pending' "
+                "AND printer_id=?", (tgt["id"], t("srv.job.monitor_paper", printer=prow["name"]), job["id"], pid))
+            log.info("[%s] %s: kein Monitor offen – Bon %d an %s", self.node_id, prow["name"], job["id"], tgt["name"])
+            self.notify(tgt["id"])
+        elif order_bon:
+            await self._db(self.store.execute,
+                "UPDATE print_jobs SET status='done', last_error=?, error_code='monitor' WHERE id=? AND status='pending' "
+                "AND printer_id=?", (t("srv.job.monitor_none"), job["id"], pid))
+        else:
+            await self._db(self.store.execute,
+                "UPDATE print_jobs SET status='failed', last_error=?, error_code='monitor_only' WHERE id=? AND status='pending' "
+                "AND printer_id=?", (t("srv.job.monitor_no_paper", printer=prow["name"]), job["id"], pid))
 
     def is_down(self, printer_id: int) -> bool:
         return printer_id in self._down

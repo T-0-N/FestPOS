@@ -1,19 +1,22 @@
 /* FestPOS – Verwaltung › Kasse & App › Reiter «Kasse» (T28; T34): sechs aufklappbare Karten mit Zustand im Titel – Abrechnen,
    Zahlarten & Trinkgeld, MWST, Karte/TWINT (Payrexx), QR-Bestellung am Tisch, Webseite & Rechtliches. Hilfe in einer Zeile, der Rest unter
    «Mehr dazu». Gespeichert wird alles über EINEN Balken unten («Geändert – Verwerfen · Speichern»); Felder tragen
-   data-k (Schlüssel), data-api (wohin: settings | vat | payrexx | gast), data-type und data-label. Listen (MWST-Sätze)
+   data-k (Schlüssel), data-api (wohin: settings | vat | payrexx | gast | web | pickup), data-type und data-label. Listen (MWST-Sätze)
    und Aktionen (App hochladen, QR-PDF, Rückerstatten) wirken wie bisher sofort. */
-import { $, $$, api, guard, toast } from "./core.js";
+import { $, $$, api, esc, guard, toast } from "./core.js";
 import { loadNav, pageHead, redrawNav, RENDER, setDirty, view } from "./shell.js";
 import { renderVat } from "./kasse.js";
 import { bindPayrexx, payrexxCard, payrexxState } from "./payrexx.js";
 import { bindGast, gastCard, gastState } from "./gast.js";
 import { bindWeb, webCard, webState } from "./web.js";
+import { whereHint, whoHTML } from "./funktionen.js";
 
 const OPEN = new Set();                                // aufgeklappte Karten bleiben beim Neuzeichnen offen
 let BASE = {};                                         // gespeicherter Stand der Felder: "api.k" -> Wert
 const PAY_ST = { off: "admin.kasse.st_pay_off", optional: "admin.kasse.st_pay_optional", required: "admin.kasse.st_pay_required" };
-const PATH = { settings: "/settings", vat: "/vat", payrexx: "/payrexx", gast: "/gast", web: "/web" };
+const PATH = { settings: "/settings", vat: "/vat", payrexx: "/payrexx", gast: "/gast", web: "/web", pickup: "/pickup", kunde: "/kunde" };
+let KUNDE_ON = 0;                                      // Handhelds mit Gästeanzeige (T70; festgelegt in der Geräteliste, T80)
+let PICK_DEV = [];                                     // Handhelds der Karte «Mitnehmen» (data-k="dev_<Index>")
 
 const field = (k, type, label) => `data-k="${k}" data-api="settings" data-type="${type}" data-label="${label}"`;
 function select(k, type, label, cur, opts) {
@@ -56,7 +59,11 @@ function statuses() {
   const pm = v["settings.payment_mode"] || "off";
   set("pay", `${t(PAY_ST[pm] || PAY_ST.off)} · ${t(v["settings.tips_enabled"] ? "admin.kasse.st_tips_on" : "admin.kasse.st_tips_off")}`, pm === "off" ? "" : "ok");
   set("vat", t(v["vat.enabled"] ? "admin.kasse.st_on" : "admin.kasse.st_off"), v["vat.enabled"] ? "ok" : "");
-  const xs = ["selfuse_enabled", "vouchers_enabled", "depot_enabled", "menus_enabled"].filter((k) => v[`settings.${k}`]).length;
+  if ("pickup.enabled" in v) set("pickup", t(v["pickup.enabled"] ? (v["pickup.bon"] ? "admin.pickup.st_bon" : "admin.kasse.st_on")
+    : "admin.kasse.st_off"), v["pickup.enabled"] ? "ok" : "");
+  const kn = KUNDE_ON;
+  if ($("#kst-kunde")) set("kunde", kn ? t("admin.kunde.st_n", { count: kn }) : t("admin.kasse.st_off"), kn ? "ok" : "");
+  const xs = ["selfuse_enabled", "vouchers_enabled", "depot_enabled", "menus_enabled", "age_check", "ticket_enabled"].filter((k) => v[`settings.${k}`]).length;
   set("extra", xs ? t("admin.kasse.st_extra_n", { count: xs }) : t("admin.kasse.st_off"), xs ? "ok" : "");
   if ("payrexx.enabled" in v) set("payrexx", t(v["payrexx.enabled"] ? "admin.kasse.st_on" : "admin.kasse.st_off"), v["payrexx.enabled"] ? "ok" : "");
   const g = gastState();
@@ -78,6 +85,8 @@ function sync() {
     $("#savebar-what").textContent = labels.map((l) => t(l)).join(", ");
   }
   setDirty(keys.length > 0);
+  const pb = $('#kpage [data-api="pickup"][data-k="bon"]');
+  $$("#kpage [data-pick-bon]").forEach((el) => { el.hidden = !pb?.checked; });
   const wait = $('#kpage [data-k="stock_check_wait"]');
   if (wait) wait.disabled = $('#kpage [data-k="stock_check"]').value === "off";
   statuses();
@@ -85,7 +94,7 @@ function sync() {
 const mark = () => { BASE = collect(); sync(); };
 
 async function save() {
-  const now = collect(), keys = changed();
+  const now = collect(), keys = changed(), devs = [...PICK_DEV];                         // Geräte beim Start
   const apis = [...new Set(keys.map((k) => k.split(".")[0]))];
   let navChanged = false;
   for (const a of apis) {
@@ -99,7 +108,8 @@ async function save() {
       body[key] = v;
     }
     // Menü der Verwaltung: «Offene Tische», «Helfer, Gutscheine & Depot», Reiter «Menüs»
-    if (a === "settings" && ["tab_mode", "selfuse_enabled", "selfuse_quota", "vouchers_enabled", "depot_enabled", "menus_enabled"].some((k) => k in body)) navChanged = true;
+    if (a === "settings" && ["tab_mode", "selfuse_enabled", "selfuse_quota", "vouchers_enabled", "depot_enabled", "menus_enabled", "ticket_enabled"].some((k) => k in body)) navChanged = true;
+    if (a === "pickup") pickupBody(body, devs);
     if (!await guard(() => api("PUT", PATH[a], body))) return;            // Fehler: Rest bleibt geändert
   }
   toast(t("admin.common.saved"));
@@ -108,9 +118,54 @@ async function save() {
   RENDER.kasse();
 }
 
+// T52: Mitnehmen mit Abholnummer – Knopf am Handheld, Abholbon mit Drucker, anderer Drucker pro Handheld. Welche
+// Handhelds an der Theke stehen (T66), steht in der Geräteliste (T80). devs = Geräteliste beim Start des Speicherns
+function pickupBody(body, devs) {
+  const devices = {};
+  for (const k of Object.keys(body)) {
+    if (!k.startsWith("dev_")) continue;
+    const d = devs[+k.slice(4)];
+    if (d != null) devices[d] = body[k];
+    delete body[k];
+  }
+  body.devices = devices;
+}
+// T70: Gästeanzeige – pro Handheld ein; Link zur Anzeige (kunde.html?g=<Geräte-ID>) für das Gerät beim Gast
+function kundeCard(k) {
+  const on = k.devices.filter((d) => d.on);
+  KUNDE_ON = on.length;
+  const url = (d) => `${location.origin}/kunde.html?g=${encodeURIComponent(d.id)}`;
+  return `<p class="hint">${th("admin.kunde.hint")}</p>
+    ${on.length ? `<div class="scroll"><table class="tbl" style="max-width:640px"><thead><tr><th>${th("admin.kunde.who")}</th>
+      <th>${th("admin.kunde.link_col")}</th></tr></thead><tbody>
+      ${on.map((d) => `<tr><td>${esc(d.name)}</td>
+        <td><a href="${esc(url(d))}" target="_blank" rel="noopener">${th("admin.kunde.open")}</a></td></tr>`).join("")}
+    </tbody></table></div><p class="hint">${th("admin.kunde.hint2")}</p>` : `<p class="hint">${th("admin.kunde.nobody")}</p>`}
+    ${whereHint()}`;
+}
+function pickupCard(p) {
+  PICK_DEV = p.devices.map((d) => d.id);
+  const f = (k, type, label) => `data-k="${k}" data-api="pickup" data-type="${type}" data-label="${label}"`;
+  const prn = (k, cur, first) => `<select ${f(k, "int", "admin.pickup.printer")}>${[[0, first], ...p.printers.map((x) => [x.id, null, x.name])]
+    .map(([v, key, name]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${key ? th(key) : esc(name)}</option>`).join("")}</select>`;
+  return `<label class="sw"><input type="checkbox" ${f("enabled", "bool", "admin.pickup.enable")} ${p.enabled ? "checked" : ""}><i aria-hidden="true"></i> ${th("admin.pickup.enable")}</label>
+    <p class="hint">${th("admin.pickup.hint")}</p>
+    <div class="form"><label class="sw"><input type="checkbox" ${f("bon", "bool", "admin.pickup.bon")} ${p.bon ? "checked" : ""}><i aria-hidden="true"></i> ${th("admin.pickup.bon")}</label>
+      <label data-pick-bon>${th("admin.pickup.printer")}${prn("printer_id", p.printer_id, "admin.pickup.choose")}</label></div>
+    ${whoHTML("admin.pickup.counter_who", p.devices.filter((d) => d.counter))}
+    <p class="hint">${th("admin.pickup.counter_hint")}</p>${whereHint()}
+    ${p.devices.length ? `<div class="scroll" data-pick-bon><p class="hint">${th("admin.pickup.dev_hint")}</p>
+      <table class="tbl" style="max-width:560px"><thead><tr><th>${th("admin.pickup.dev_col")}</th>
+      <th>${th("admin.pickup.prn_col")}</th></tr></thead><tbody>
+      ${p.devices.map((d, i) => `<tr><td>${esc(d.name)}</td>
+        <td>${prn(`dev_${i}`, d.printer_id, "admin.pickup.like_above")}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}`;
+}
+
 RENDER.kasse = async () => {
-  const [s, vat, prx, gst, wb] = await Promise.all([guard(() => api("GET", "/settings")), api("GET", "/vat").catch(() => null),
-    payrexxCard(), gastCard(), webCard()]);
+  const [s, vat, prx, gst, wb, pick] = await Promise.all([guard(() => api("GET", "/settings")), api("GET", "/vat").catch(() => null),
+    payrexxCard(), gastCard(), webCard(), api("GET", "/pickup").catch(() => null)]);
+  const kd = await api("GET", "/kunde").catch(() => null);
   if (!s || view !== "kasse") return;                  // inzwischen andere Seite (REV-048)
   const mode = s.tab_mode || "now";
   const abrechnen = `
@@ -141,12 +196,16 @@ RENDER.kasse = async () => {
     <p class="hint">${th("admin.kasse.h_selfuse")}</p>
     ${sw("vouchers_enabled", "admin.kasse.x_vouchers")}<p class="hint">${th("admin.kasse.h_vouchers")}</p>
     ${sw("depot_enabled", "admin.kasse.x_depot")}<p class="hint">${th("admin.kasse.h_depot")}</p>
-    ${sw("menus_enabled", "admin.kasse.x_menus")}<p class="hint">${th("admin.kasse.h_menus")}</p>`;
+    ${sw("menus_enabled", "admin.kasse.x_menus")}<p class="hint">${th("admin.kasse.h_menus")}</p>
+    ${sw("age_check", "admin.kasse.x_age")}<p class="hint">${th("admin.kasse.h_age")}</p>
+    ${sw("ticket_enabled", "admin.kasse.x_tickets")}<p class="hint">${th("admin.kasse.h_tickets")}</p>`;
   $("#main").innerHTML = `<div id="kpage">${pageHead()}
     <p class="hint k-lead">${th("admin.kasse.lead")}</p>
     ${card("tab", "admin.kasse.c_tab", "admin.kasse.sub_tab", abrechnen)}
     ${card("pay", "admin.kasse.c_pay", "admin.kasse.sub_pay", zahlarten)}
     ${card("extra", "admin.kasse.c_extra", "admin.kasse.sub_extra", zusatz)}
+    ${pick ? card("pickup", "admin.kasse.c_pickup", "admin.kasse.sub_pickup", pickupCard(pick)) : ""}
+    ${kd ? card("kunde", "admin.kunde.title", "admin.kunde.sub", kundeCard(kd)) : ""}
     ${card("vat", "admin.vat.title", "admin.kasse.sub_vat", `<div id="vatbox"><p class="hint">${th("admin.common.loading")}</p></div>`)}
     ${prx ? card("payrexx", "admin.kasse.c_payrexx", "admin.kasse.sub_payrexx", prx) : ""}
     ${gst ? card("gast", "admin.kasse.c_gast", "admin.kasse.sub_gast", gst) : ""}

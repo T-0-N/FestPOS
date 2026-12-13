@@ -21,7 +21,7 @@ export async function loadPrices(products, categories) {
 export function pricesCard() {
   if (RULES_ERR) return loadErrorCard("admin.price.title", "prices");
   return `<div class="card" data-in="prices"><div class="card-head"><h3>${th("admin.price.title")}</h3>
-      <button type="button" class="btn pri" id="price-add">${th("admin.price.add")}</button></div>
+      <button type="button" class="btn sm pri" id="price-add">${th("admin.price.add")}</button></div>
     <p class="hint">${th("admin.price.hint")}</p>
     ${RULES.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>${th("admin.price.name")}</th><th>${th("admin.price.for")}</th>
       <th>${th("admin.price.days")}</th><th>${th("admin.price.time")}</th><th class="num">${th("admin.price.value")}</th><th></th><th></th></tr></thead><tbody>

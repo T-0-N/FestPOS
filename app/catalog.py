@@ -11,11 +11,11 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import csv_import, ledger, options as options_mod
+from . import csv_import, ean as ean_mod, ledger, options as options_mod
 from . import ledger_base as lb
 from .core import admin, db, rt
 from .i18n import t
@@ -30,6 +30,7 @@ class CategoryIn(BaseModel):
     color: str = Field(default="#3a3a3a", pattern=r"^#[0-9a-fA-F]{6}$")
     sort: int = 0
     vat_code: str | None = Field(default=None, pattern=r"^(normal|reduced|lodging)$")   # MWST (NULL = normal)
+    vat_code_takeaway: str | None = Field(default=None, pattern=r"^(normal|reduced|lodging)$")   # T52: NULL = wie vor Ort
 
 
 class OrderIn(BaseModel):
@@ -89,23 +90,25 @@ async def list_categories():
 
 @admin_router.post("/categories")
 async def add_category(c: CategoryIn, request: Request):
-    r = await db(rt.store.batch, [("INSERT INTO categories(name,color,sort,vat_code) VALUES (?,?,?,?) RETURNING id",
-                                (c.name, c.color, c.sort, c.vat_code)),
+    r = await db(rt.store.batch, [("INSERT INTO categories(name,color,sort,vat_code,vat_code_takeaway) "
+                                "VALUES (?,?,?,?,?) RETURNING id",
+                                (c.name, c.color, c.sort, c.vat_code, c.vat_code_takeaway)),
                                lb.audit_stmt(ledger.actor_of(request), "category_create", name=c.name,
-                                             vat_code=c.vat_code)])
+                                             vat_code=c.vat_code, vat_code_takeaway=c.vat_code_takeaway)])
     return {"id": r[0].rows[0]["id"]}
 
 
 @admin_router.put("/categories/{cid}")
 async def update_category(cid: int, c: CategoryIn, request: Request):
-    old = await db(rt.store.query_one, "SELECT name, vat_code FROM categories WHERE id=?", (cid,))
+    old = await db(rt.store.query_one, "SELECT name, vat_code, vat_code_takeaway FROM categories WHERE id=?", (cid,))
     # MWST nur ändern, wenn mitgeschickt (ältere Aufrufe ohne das Feld setzen sie nicht zurück)
     vat = c.vat_code if "vat_code" in c.model_fields_set else (old or {}).get("vat_code")
-    await db(rt.store.execute, "UPDATE categories SET name=?, color=?, sort=?, vat_code=? WHERE id=?",
-             (c.name, c.color, c.sort, vat, cid))
-    if old and (old["name"] != c.name or old["vat_code"] != vat):
+    take = c.vat_code_takeaway if "vat_code_takeaway" in c.model_fields_set else (old or {}).get("vat_code_takeaway")
+    await db(rt.store.execute, "UPDATE categories SET name=?, color=?, sort=?, vat_code=?, vat_code_takeaway=? WHERE id=?",
+             (c.name, c.color, c.sort, vat, take, cid))
+    if old and (old["name"] != c.name or old["vat_code"] != vat or old["vat_code_takeaway"] != take):
         await db(lb.audit, rt.store, ledger.actor_of(request), "category_update", id=cid, old=old,
-                 new={"name": c.name, "vat_code": vat})
+                 new={"name": c.name, "vat_code": vat, "vat_code_takeaway": take})
     return {"ok": True}
 
 
@@ -128,6 +131,23 @@ class ProductIn(BaseModel):
     active: bool = True
     sort: int = 0
     delivery: bool | None = None              # Lieferzeit wählbar (None = unverändert)
+    by_weight: bool | None = None             # T68: Preis pro kg, Gewicht am Handheld (None = unverändert)
+    ean: str | None = Field(default=None, max_length=40)   # T67: Strichcode, "" = keiner, None = unverändert
+
+
+def _ean(store, p: ProductIn, pid: int | None = None) -> str | None:
+    """T67: Strichcode prüfen (Format, Prüfziffer, eindeutig). None = keiner bzw. (bei None in p) unverändert."""
+    if p.ean is None:
+        return None
+    try:
+        code = ean_mod.clean(p.ean)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    if code:
+        other = store.query_one("SELECT name FROM products WHERE ean=? AND id IS NOT ?", (code, pid))
+        if other:
+            raise HTTPException(409, t("err.product.ean_dup", value=code, name=other["name"]))
+    return code
 
 
 @admin_router.get("/products")
@@ -196,22 +216,27 @@ async def set_product_options(pid: int, o: OptionsIn):
 
 @admin_router.post("/products")
 async def add_product(p: ProductIn, request: Request):
+    code = await db(_ean, rt.store, p)
     r = await db(rt.store.batch, [("INSERT INTO products(name,price_cents,category_id,printer_id,single_ticket,active,"
-                                "sort,delivery) VALUES (?,?,?,?,?,?,?,?) RETURNING id",
+                                "sort,delivery,by_weight,ean) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",
                                 (p.name, p.price_cents, p.category_id, p.printer_id, int(p.single_ticket),
-                                 int(p.active), p.sort, int(bool(p.delivery)))),
+                                 int(p.active), p.sort, int(bool(p.delivery)), int(bool(p.by_weight)), code)),
                                lb.audit_stmt(ledger.actor_of(request), "product_create", name=p.name,
-                                             price=p.price_cents, active=p.active)])
+                                             price=p.price_cents, active=p.active,
+                                             **({"by_weight": True} if p.by_weight else {}))])
     return {"id": r[0].rows[0]["id"]}
 
 
 @admin_router.put("/products/{pid}")
 async def update_product(pid: int, p: ProductIn, request: Request):
-    old = await db(rt.store.query_one, "SELECT name, price_cents, active FROM products WHERE id=?", (pid,))
+    old = await db(rt.store.query_one, "SELECT name, price_cents, active, by_weight FROM products WHERE id=?", (pid,))
+    code = await db(_ean, rt.store, p, pid)
     r = await db(rt.store.execute, "UPDATE products SET name=?, price_cents=?, category_id=?, printer_id=?, "
-                                "single_ticket=?, active=?, sort=?, delivery=COALESCE(?, delivery) WHERE id=?",
+                                "single_ticket=?, active=?, sort=?, delivery=COALESCE(?, delivery), "
+                                "by_weight=COALESCE(?, by_weight), ean=CASE WHEN ? THEN ? ELSE ean END WHERE id=?",
                  (p.name, p.price_cents, p.category_id, p.printer_id, int(p.single_ticket), int(p.active), p.sort,
-                  None if p.delivery is None else int(p.delivery), pid))
+                  None if p.delivery is None else int(p.delivery), None if p.by_weight is None else int(p.by_weight),
+                  int(p.ean is not None), code, pid))
     if not r.rows_affected:
         raise HTTPException(404)
     if old and old["name"] != p.name:                  # Menüs wählen ihre Auswahl nach Namen: mit umbenennen
@@ -219,10 +244,13 @@ async def update_product(pid: int, p: ProductIn, request: Request):
         stmts = await db(menus.rename_stmts, rt.store, pid, old["name"], p.name)
         if stmts:
             await db(rt.store.batch, stmts, True)
-    if old and (old["name"] != p.name or old["price_cents"] != p.price_cents or bool(old["active"]) != p.active):
+    weight = p.by_weight is not None and bool(old and old["by_weight"]) != p.by_weight    # T68: im Preisverlauf
+    if old and (old["name"] != p.name or old["price_cents"] != p.price_cents or bool(old["active"]) != p.active or weight):
         await db(lb.audit, rt.store, ledger.actor_of(request), "product_update", id=pid,
-                 old={"name": old["name"], "price": old["price_cents"], "active": bool(old["active"])},
-                 new={"name": p.name, "price": p.price_cents, "active": p.active})
+                 old={"name": old["name"], "price": old["price_cents"], "active": bool(old["active"]),
+                      **({"by_weight": bool(old["by_weight"])} if weight else {})},
+                 new={"name": p.name, "price": p.price_cents, "active": p.active,
+                      **({"by_weight": p.by_weight} if weight else {})})
     return {"ok": True}
 
 
@@ -297,6 +325,14 @@ DROP_UNUSED_IMAGES = ("DELETE FROM images WHERE id NOT IN (SELECT image_id FROM 
                       "AND id NOT IN (SELECT json_extract(j.value, '$.image') FROM settings s, "
                       "json_each(s.value, '$.ticket.blocks') j WHERE s.key='bon_design' AND json_valid(s.value) "
                       "AND json_extract(j.value, '$.image') IS NOT NULL) "
+                      # Abholbon, Ticket, Gutschein (T89)
+                      + "".join("AND id NOT IN (SELECT json_extract(j.value, '$.image') FROM settings s, "
+                                f"json_each(s.value, '$.{k}.blocks') j WHERE s.key='bon_design' AND json_valid(s.value) "
+                                "AND json_extract(j.value, '$.image') IS NOT NULL) " for k in ("pickup", "seat", "voucher")) +
+                      # Freibillette (T88): Bilder der Bausteine
+                      "AND id NOT IN (SELECT json_extract(j.value, '$.image') FROM settings s, "
+                      "json_each(s.value, '$.blocks') j WHERE s.key='free_design' AND json_valid(s.value) "
+                      "AND json_extract(j.value, '$.image') IS NOT NULL) "
                       "AND id NOT IN (SELECT json_extract(j.value, '$.image') FROM receipts r, "
                       "json_each(r.data, '$.design.blocks') j WHERE json_extract(j.value, '$.image') IS NOT NULL)", ())
 LOGO_BOX = (600, 240)   # Logo: höchstens so gross (Statusanzeige am TV, Handys mit hoher Pixeldichte)
@@ -351,9 +387,15 @@ async def delete_image(pid: int):
 
 # -- CSV / Bilder Import & Export ---------------------------------------------
 @admin_router.post("/import/products")
-async def import_products(request: Request, file: UploadFile = File(...), commit: bool = False,
-                          deactivate_missing: bool = False):
-    raw = await file.read(MAX_UPLOAD + 1)
+async def import_products(request: Request, file: UploadFile | None = File(None), commit: bool = False,
+                          deactivate_missing: bool = False, vorlage: str = Query("", max_length=30)):
+    if vorlage:                                            # T62: Vorlage statt eigener Datei (app/einstieg.py)
+        from . import einstieg
+        raw = await db(einstieg.template_csv, rt.store, vorlage)
+    elif file is None:
+        raise HTTPException(422, t("err.file.missing"))
+    else:
+        raw = await file.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(413, t("err.file.too_large"))
     plan = await db(csv_import.preview, rt.store, raw, deactivate_missing)
@@ -368,7 +410,8 @@ async def import_products(request: Request, file: UploadFile = File(...), commit
         body["committed"] = True
         await db(lb.audit, rt.store, ledger.actor_of(request), "import", **plan.summary(),
                  changes=[{"name": r.name, "action": r.action, "changes": r.changes} for r in plan.rows
-                          if r.action != "unchanged"][:200])
+                          if r.action != "unchanged"][:200],
+                 prices=csv_import.price_changes(plan))      # T48: vollständig, für den Preisverlauf
     return body
 
 

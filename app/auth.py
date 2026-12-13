@@ -84,6 +84,7 @@ POST /api/admin/me/passkeys base
 DELETE /api/admin/me/passkeys/{id} base
 POST /api/admin/me/confirm/passkey/options base
 GET /api/admin/stats base
+GET /api/admin/notice base
 GET /api/admin/lamp base
 GET /api/admin/netinfo base
 GET /api/admin/cluster base
@@ -95,10 +96,30 @@ GET /api/admin/uplink base
 GET /api/status base
 GET /status-einfach base
 GET /api/kds base
+GET /api/kunde base
 GET /api/kds/stations base
 POST /api/kds/done jobs
 POST /api/kds/undo jobs
+POST /api/kds/item jobs
 GET /api/admin/orders orders
+GET /api/admin/tickets tickets
+PUT /api/admin/tickets/settings tickets
+PUT /api/admin/tickets/template tickets
+GET /api/admin/tickets/template.xlsx tickets
+DELETE /api/admin/tickets/lock-note tickets
+POST /api/admin/tickets/shows tickets
+PUT /api/admin/tickets/shows/{id} tickets
+DELETE /api/admin/tickets/shows/{id} tickets
+POST /api/admin/tickets/shows/{id}/import tickets
+POST /api/admin/tickets/cleanup tickets
+GET /api/admin/tickets/free tickets
+POST /api/admin/tickets/free tickets
+POST /api/admin/tickets/free/{id}/block tickets
+PUT /api/admin/tickets/free/design tickets
+POST /api/admin/tickets/free/layout tickets
+POST /api/admin/tickets/free/pdf tickets
+GET /api/admin/tickets/free/list.xlsx tickets
+POST /api/admin/tickets/free/image tickets
 GET /api/admin/price-rules catalog
 GET /api/admin/helpers catalog
 GET /api/admin/vouchers catalog
@@ -147,10 +168,12 @@ POST /api/admin/closings closing
 GET /api/admin/closings/{id}/pdf closing
 GET /api/admin/closings/{id}/csv closing
 GET /api/admin/closings/{id}/verify closing
+GET /api/admin/closings/signing-key closing
 POST /api/admin/closings/{id}/paper closing
 POST /api/admin/closings/{id}/bon closing
 GET /api/admin/accounting closing
 GET /api/admin/accounting/journal closing
+GET /api/admin/vat/report closing
 GET /api/admin/analysis closing
 GET /api/admin/analysis/suggest.csv closing
 GET /api/admin/audit audit
@@ -173,9 +196,22 @@ POST /api/admin/catalog/sort-az catalog
 POST /api/admin/import/products catalog
 POST /api/admin/import/images catalog
 GET /api/admin/import/template.csv catalog
+GET /api/admin/import/vorlage/{key}.csv catalog
 GET /api/admin/export/products.csv catalog
 GET /api/admin/vat catalog
 PUT /api/admin/products/{id}/vat catalog
+PUT /api/admin/products/{id}/info catalog
+GET /api/admin/export/allergene.pdf catalog
+GET /api/admin/invoices closing
+POST /api/admin/invoices closing
+GET /api/admin/invoices/config closing
+GET /api/admin/invoices/{id}/pdf closing
+PUT /api/admin/invoices/{id}/paid closing
+PUT /api/admin/invoices/{id}/open closing
+PUT /api/admin/invoices/{id}/cancel closing
+POST /api/admin/invoices/{id}/reminder closing
+POST /api/admin/invoices/camt closing
+POST /api/admin/settlement closing
 PUT /api/admin/products/{id}/stock stock
 GET /api/admin/tables tables
 POST /api/admin/tables tables
@@ -192,6 +228,8 @@ PUT /api/admin/plan/settings tables
 POST /api/admin/printers printers
 PUT /api/admin/printers/{id} printers
 DELETE /api/admin/printers/{id} printers
+GET /api/admin/kds/{id} printers
+PUT /api/admin/kds/{id} printers
 GET /api/admin/printers/{id}/status printers
 POST /api/admin/printers/{id}/test printers
 POST /api/admin/printers/{id}/reroute printers
@@ -215,6 +253,7 @@ PUT /api/admin/devices/role devices
 PUT /api/admin/devices/phone devices
 POST /api/admin/devices/mac devices
 GET /api/admin/devices/wifi-qr devices
+GET /api/admin/devices/functions devices
 GET /api/admin/fully/provision devices
 GET /api/admin/fully/apk devices
 GET /api/admin/fully/template devices
@@ -234,6 +273,7 @@ POST /api/admin/uplink/check devices
 """
 # Kritische Aktionen (T-0-N/FestPOS#9): nur mit frischer Bestätigung (Passwort und ggf. Code, 5 Minuten, twofa.py).
 _CRITICAL = """
+POST /api/admin/handover
 DELETE /api/admin/me/passkeys/{id}
 POST /api/admin/update/upload
 POST /api/admin/update/start
@@ -280,7 +320,7 @@ def critical(method: str, path: str) -> bool:
 LEAD_SETTINGS = frozenset({"test_enabled", "test_pin", "test_print", "test_pin_required"})
 
 # Rechte, die eine Rolle haben kann (Reihenfolge = Anzeige in der Verwaltung). «admin» = alles Übrige, nur die Rolle Admin.
-PERMS = ("orders", "jobs", "orders_edit", "tabs", "closing", "audit", "catalog", "stock", "tables", "printers",
+PERMS = ("orders", "jobs", "orders_edit", "tabs", "closing", "audit", "catalog", "stock", "tables", "tickets", "printers",
          "devices", "system", "testmode")
 ADMIN_PERM = "admin"
 BUILTIN = {"view": frozenset({"orders", "jobs"}), "lead": frozenset(PERMS), "admin": frozenset((*PERMS, ADMIN_PERM))}

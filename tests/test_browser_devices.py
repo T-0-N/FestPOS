@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 
 from tests.test_api import make_device_ca  # noqa: E402
-from tests.test_browser_p4 import AUTH, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import AUTH, browser, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 
 
@@ -358,7 +358,7 @@ def test_mac_change_alarm_and_decision(server, browser, tmp_path_factory, width)
     page.reload()
     page.click("#maccfg >> xpath=ancestor::details/summary")
     page.select_option("#maccfg select", "30")
-    page.click("#maccfg .btn.pri")
+    _save(page, "#maccfg")
     _until(page, "!!document.querySelector('.toast')")
     assert c.get("/api/admin/settings", auth=AUTH).json()["mac_change_minutes"] == "30"
     c.put("/api/admin/settings", auth=AUTH, json={"mac_change_minutes": 10})
@@ -381,5 +381,22 @@ def test_time_card_only_for_android_handhelds(server, browser):  # noqa: F811
     _until(page, "!document.querySelector('#dev-time') || !document.querySelector('#dev-time .hint')")
     page.wait_for_timeout(500)
     assert page.locator("#dev-time").count() == 0                            # nur Zugang: keine Uhrzeit
+    assert not errs, errs
+    ctx.close()
+
+
+def test_rename_with_certificate_leaves_form_saved(server, browser):  # noqa: F811
+    """Gerät mit Zertifikat umbenennen: neues Zertifikat (QR), danach gilt das Formular als gespeichert – kein Balken,
+    ein zweites Speichern erstellt kein weiteres Zertifikat."""
+    base, c = server
+    assert c.post("/api/admin/devices/cert", auth=AUTH, json={"name": "Alt 7"}).status_code == 200
+    ctx, page, errs = _login(browser, base)
+    page.on("dialog", lambda d: d.accept())
+    _row(page, "Alt 7").locator("[data-open]").first.click()
+    page.wait_for_selector("#dev-data")
+    page.fill('#dev-data input[name="name"]', "Neu 7")
+    page.click("#dev-data + [data-savebar] [data-savebar-go], #dev-data [data-savebar] [data-savebar-go]")
+    page.wait_for_selector("#certout .qr-big svg")
+    _until(page, "[...document.querySelectorAll('#dev-data [data-savebar], #dev-data + [data-savebar]')].every((b) => b.hidden)")
     assert not errs, errs
     ctx.close()

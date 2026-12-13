@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.test_browser_p4 import AUTH, _confirm, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import AUTH, browser, _confirm, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 
 
@@ -103,11 +103,11 @@ def test_setting_on_users_page(server, browser):  # noqa: F811
     page.wait_for_selector("#idle-form")
     assert page.input_value("#idle-min") == "30"
     page.fill("#idle-min", "5")                                  # zu kurz: der Browser lässt nicht speichern
-    page.click("#idle-form button[type=submit]")
+    _save(page, "#idle-form")
     assert page.evaluate("document.getElementById('idle-min').checkValidity()") is False
     assert "admin_idle_minutes" not in c.get("/api/admin/settings", auth=AUTH).json()
     page.fill("#idle-min", "45")
-    page.click("#idle-form button[type=submit]")
+    _save(page, "#idle-form")
     _confirm(page)                                               # Zugriffs-Einstellung: kritisch (#9)
     page.wait_for_selector(".toast:not(.bad)")
     assert c.get("/api/admin/settings", auth=AUTH).json()["admin_idle_minutes"] == "45"

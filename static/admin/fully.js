@@ -2,6 +2,7 @@
    (Geräteansicht, devices.js), Einstellungen für alle (Einstellungen › Geräte) und der Ablauf «Neues Handy einrichten
    (Werksreset)» (device_add.js). */
 import { $, $$, api, esc, fmtDate, fmtTime, guard, piName, toast } from "./core.js";
+import { watchForm } from "./savebar.js";
 import { rerender } from "./shell.js";
 import { USB_ST, usbHow, waitUsb } from "./clock.js";
 
@@ -159,8 +160,9 @@ export function bindFullyCard() {
     e.preventDefault();
     const f = e.target, body = { fully_port: +f.port.value || 2323 };
     if (f.pw.value) body.fully_password = f.pw.value;
-    if (await guard(() => api("PUT", "/settings", body), t("admin.fully.saved"))) rerender();
+    if (await guard(() => api("PUT", "/settings", body), t("admin.fully.saved"))) { w?.saved([], e); rerender(); }
   });
+  const w = watchForm($("#fullyform"), $("#fullyform .btn.pri"));
 }
 
 // ------------------------------------------------------------------ Vorlage: gleiche Fully-Einstellungen auf allen Handys
@@ -205,6 +207,7 @@ export function bindTemplate() {
     toast(t("admin.fully.template_saved", { count: r.count, source: r.source }));
     rerender();
   });
+  const pinW = watchForm($("#ftpl-pin"), $("#ftpl-pin button:not([type=button])"));
   $("#ftpl-pin").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, body = { pin: f.pin.value.trim(), clear: !!f.clear?.checked };
@@ -212,6 +215,8 @@ export function bindTemplate() {
     const r = await guard(() => api("PUT", "/fully/template/pin", body));
     if (!r) return;
     f.pin.value = "";
+    if (f.clear) f.clear.checked = false;
+    pinW?.saved(["pin", "clear"], e);
     toast(t(r.pin_set ? "admin.fully.pin_saved" : "admin.fully.pin_cleared"));
   });
   $("#ftpl-down").addEventListener("click", async () => {
@@ -368,8 +373,9 @@ export function bindProvision() {
     if (body.apk_local === "1") Object.assign(body, { apk_url: "", checksum: "" });   // bleiben gespeichert
     if (f.volume_key.value) body.volume_key = f.volume_key.value.trim();
     if (f.volume_key_clear?.checked) body.volume_key_clear = true;
-    if (await guard(() => api("PUT", "/fully/provision", body), t("admin.common.saved"))) rerender();
+    if (await guard(() => api("PUT", "/fully/provision", body), t("admin.common.saved"))) { w?.saved([], e); rerender(); }
   });
+  const w = watchForm(f, $(".btn.pri", f));
 }
 // FestPOS-WLAN: steckt im Einrichtungs-QR (Werksreset) und im WLAN-QR der beiden anderen Arten
 export function wlanCard(p) {
@@ -391,8 +397,9 @@ export function bindWlan() {
     e.preventDefault();
     const body = provBody({ ssid: f.ssid.value.trim(), security: f.security.value });
     if (f.wifi_password.value) body.wifi_password = f.wifi_password.value;
-    if (await guard(() => api("PUT", "/fully/provision", body), t("admin.common.saved"))) rerender();
+    if (await guard(() => api("PUT", "/fully/provision", body), t("admin.common.saved"))) { w?.saved([], e); rerender(); }
   });
+  const w = watchForm(f, f && $(".btn.pri", f));
 }
 
 // ------------------------------------------------------------------ Neues Handy einrichten (Werksreset)
@@ -570,3 +577,54 @@ async function usbStep(list, mark, call, ip, stale) {
 
 // von anderen Modulen gesetzt (importierte Variablen sind dort nur lesbar)
 export function setFully(v) { FULLY = v; }
+
+// ------------------------------------------------------------------ Geräte & Netz › Einstellungen: eine Kachel (T81)
+// «Handhelds einrichten» in 4 Schritten: 1 WLAN · 2 Fully-App (APK, App «FestPOS Tap») · 3 Einstellungen & Passwort
+// (Fully-Passwort, gemeinsame Vorlage) · 4 QR-Code. Die bisherigen Karten stehen darin als Teile – mit ihren IDs,
+// Formularen und Prüfungen. Offen ist der gewählte Schritt, sonst der erste, der noch fehlt; alles erledigt: Kachel zu.
+// steps: [{ html, done }] × 4
+let FS_STEP = null;
+const FS_TITLES = ["admin.fsetup.s1", "admin.fsetup.s2", "admin.fsetup.s3", "admin.fsetup.s4"];
+// Hinweise anderswo (z.B. «Gerät hinzufügen»: Fully-Passwort fehlt) öffnen gleich den passenden Schritt (0–3)
+export function setSetupStep(i) { FS_STEP = i; }
+export function setupCard(steps) {
+  const done = steps.filter((s) => s.done).length, all = done === steps.length;
+  const first = steps.findIndex((s) => !s.done);
+  const cur = FS_STEP ?? (first < 0 ? steps.length - 1 : first);
+  const title = (i) => t(FS_TITLES[i]);
+  const part = (html) => html.replaceAll('<details class="card set-card"', '<details class="fs-part" open');
+  return `<details class="card set-card" id="fsetup" data-in="setup" ${all ? "" : "open"}><summary><h3>${th("admin.fsetup.title")}</h3>
+      <span class="status ${all ? "ok" : "pending"}">${th(all ? "admin.fsetup.ready" : "admin.fsetup.count", { done })}</span></summary>
+    <p class="hint">${th("admin.fsetup.hint")} <a href="#devices/list" data-page="devices/list">${th("admin.fsetup.hint_link")}</a></p>
+    <ol class="wsteps fs-steps" aria-label="${esc(t("admin.fsetup.steps"))}">${steps.map((s, i) => `<li class="${i === cur ? "on" : s.done ? "done" : ""}" data-done="${s.done ? 1 : 0}">
+      <button type="button" data-fs="${i}" ${i === cur ? 'aria-current="step"' : ""}>${i + 1} ${esc(title(i))}</button></li>`).join("")}</ol>
+    ${steps.map((s, i) => `<section class="fs-step" data-step="${i}" ${i === cur ? "" : "hidden"}>
+      <h4>${th("admin.fsetup.step", { n: i + 1, title: title(i) })}</h4>${part(s.html)}
+      <div class="fs-nav">${i ? `<button type="button" class="btn" data-fs="${i - 1}">${th("admin.fsetup.back", { n: i })}</button>` : "<span></span>"}
+        ${i < steps.length - 1 ? `<button type="button" class="btn" data-fs="${i + 1}">${th("admin.fsetup.next", { n: i + 2 })}</button>`
+          : `<a class="btn" href="#devices/list" data-page="devices/list">${th("admin.fsetup.to_add")}</a>`}</div></section>`).join("")}
+  </details>`;
+}
+export function bindSetupCard() {
+  const card = $("#fsetup");
+  if (!card) return;
+  // Teile bleiben offen (kein Auf- und Zuklappen im Schritt)
+  $$(".fs-part > summary", card).forEach((s) => s.addEventListener("click", (e) => e.preventDefault()));
+  card.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fs]");
+    if (!b) return;
+    const i = +b.dataset.fs;
+    FS_STEP = i;
+    $$(".fs-step", card).forEach((s) => { s.hidden = +s.dataset.step !== i; });
+    $$(".fs-steps li", card).forEach((li, j) => {
+      const btn = $("button", li);
+      li.classList.toggle("on", j === i);
+      li.classList.toggle("done", j !== i && li.dataset.done === "1");
+      if (j === i) btn.setAttribute("aria-current", "step"); else btn.removeAttribute("aria-current");
+    });
+    if (b.closest(".fs-nav")) {                         // Weiter/Zurück: der Knopf ist jetzt versteckt – Fokus auf den Schritt
+      card.scrollIntoView({ block: "start" });
+      $(`.fs-steps [data-fs="${i}"]`, card)?.focus({ preventScroll: true });
+    }
+  });
+}

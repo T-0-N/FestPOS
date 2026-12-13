@@ -179,3 +179,48 @@ def test_delivery_times_each_and_prices_for_all(server, browser):  # noqa: F811
     assert page.locator('dialog[open] [name="show_prices"]').count() == 0     # nicht mehr beim Drucker
     assert not [e for e in errs if "Failed to load resource" not in e], errs
     ctx.close()
+
+
+def test_builder_phone_preview_does_not_cover_next_card(server, browser):  # noqa: F811
+    """T76: Einspaltig (Handy) klebt die Vorschau nicht oben – beim Scrollen schob sie sich sonst über die Karte
+    darunter (Eigenschaften des Bausteins, z. B. «TEST / Umgeleitet»)."""
+    base, c = server
+    ctx, page, errs = _login(browser, base, 412, 892)
+    assert page.evaluate("getComputedStyle(document.querySelector('.bk-prev')).position") == "static"
+    page.evaluate("document.querySelector('.bk-props').scrollIntoView({block: 'start'})")
+    prev = page.locator(".bk-prev").bounding_box()
+    props = page.locator(".bk-props").bounding_box()
+    assert prev["y"] + prev["height"] <= props["y"] + 1, (prev, props)
+    assert errs == [], errs
+    ctx.close()
+
+
+@pytest.mark.parametrize("width", [1400, 360])
+def test_new_kinds_pickup_seat_voucher(server, browser, width):  # noqa: F811
+    """T89: Abholbon, Ticket und Gutschein im Baukasten – Knöpfe passen auch auf 360 px (umbrochen), Vorlage
+    wählen, Vorschau, Speichern nur dieser Art."""
+    base, c = server
+    ctx, page, errs = _login(browser, base, width, 900)
+    assert page.locator(".bk-kind button").count() == 5
+    over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert over <= 0, over
+    for kind, first in (("pickup", "TEST / NACHDRUCK"), ("seat", "TEST / NACHDRUCK"), ("voucher", "Logo")):
+        page.click(f'[data-kind="{kind}"]')
+        _until(page, "document.querySelectorAll('#bk-hits .bk-hit').length > 3")
+        assert _types(page)[0] == first, kind
+        assert page.locator("#bk-printer").count() == 0
+    # Gutschein: Vorlage «Mit Logo», speichern -> nur der Gutschein ändert sich
+    before = c.get("/api/admin/bon-design", auth=AUTH).json()
+    page.select_option("#bk-tpl", "logo")
+    page.wait_for_selector("#bk-bar:not([hidden])")
+    page.click('#bk-bar [data-act="save"]')
+    page.wait_for_selector("#bk-bar", state="hidden")
+    after = c.get("/api/admin/bon-design", auth=AUTH).json()
+    assert after["voucher"]["template"] == "logo" and next(b for b in after["voucher"]["blocks"] if b["type"] == "logo")["on"]
+    assert after["pickup"] == before["pickup"] and after["receipt"]["blocks"] == before["receipt"]["blocks"]
+    # zurück auf Standard, damit der zweite Lauf gleich beginnt
+    page.select_option("#bk-tpl", "standard")
+    page.click('#bk-bar [data-act="save"]')
+    page.wait_for_selector("#bk-bar", state="hidden")
+    assert errs == [], errs
+    ctx.close()

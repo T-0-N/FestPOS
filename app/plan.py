@@ -3,10 +3,13 @@
 Koordinaten: Jeder Plan ist 1000 Einheiten breit und plan_areas.ratio Einheiten hoch (mit Grundriss: wie das Bild).
 Ein Tisch hat Lage (px, py = linke obere Ecke), Grösse (pw, ph), Drehung (rot, Grad, um die Mitte) und Form
 (bench = Festbank, rect = eckig, round = rund). Ein Tisch ohne px ist nicht im Plan (am Handy nur über die Nummer).
-Beschriftungen (Bühne, Bar …) stehen als JSON in plan_areas.labels. Weil alles relativ zur Breite gilt, bleiben die
+Beschriftungen (Bühne, Bar …) stehen als JSON in plan_areas.labels (r = Drehung in Grad, fehlt = 0). Weil alles relativ zur Breite gilt, bleiben die
 Tische an ihrem Platz, wenn ein neuer Grundriss mit demselben Ausschnitt hochgeladen wird.
 
 Am Handy kommt der Plan mit /api/bootstrap (plan_for_phone); der Grundriss über /media/… (Service Worker: offline).
+
+Eigene Pläne fürs Ticketing (T69, kind='ticket'): gleiche Bereiche, aber mit Plätzen (ticket_plan_seats) statt Tischen;
+sie erscheinen nicht in der Tischwahl.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from pydantic import BaseModel, Field
 from .catalog import DROP_UNUSED_IMAGES, process_image
 from .core import admin, db, rt
 from .i18n import t
-from .store import Store
+from .store import Store, nocase
 
 admin_router = APIRouter(prefix="/api/admin/plan", dependencies=[Depends(admin)])
 
@@ -51,7 +54,8 @@ def _labels(raw: str | None) -> list[dict]:
 
 def _area_out(r: dict) -> dict:
     return {"id": r["id"], "name": r["name"], "sort": r["sort"], "ratio": r["ratio"], "opacity": r["opacity"],
-            "image": f"/media/{r['image_id']}" if r.get("image_id") else None, "labels": _labels(r.get("labels"))}
+            "image": f"/media/{r['image_id']}" if r.get("image_id") else None, "labels": _labels(r.get("labels")),
+            "kind": r.get("kind") or "table"}
 
 
 def _table_out(r: dict) -> dict:
@@ -64,14 +68,18 @@ def _table_out(r: dict) -> dict:
 def load(store: Store) -> dict:
     areas = store.query("SELECT * FROM plan_areas ORDER BY sort, name")
     tables = store.query("SELECT id, label, sort, area_id, px, py, pw, ph, rot, shape FROM tables ORDER BY sort, label")
-    return {"areas": [_area_out(a) for a in areas], "tables": [_table_out(x) for x in tables], "start": start_mode(store)}
+    seats = store.query("SELECT area_id, label, px, py, pw, ph, rot, shape FROM ticket_plan_seats ORDER BY area_id, py, px")
+    return {"areas": [_area_out(a) for a in areas], "tables": [_table_out(x) for x in tables], "start": start_mode(store),
+            "ticketing": store.setting("ticket_enabled", "0") == "1",
+            "seats": [{"area_id": r["area_id"], "label": r["label"], "x": r["px"], "y": r["py"], "w": r["pw"], "h": r["ph"],
+                       "rot": r["rot"] or 0, "shape": r["shape"] or "rect"} for r in seats]}
 
 
 def plan_for_phone(store: Store) -> dict | None:
     """Für /api/bootstrap: nur Bereiche mit mindestens einem Tisch im Plan; None = kein Plan (Tischwahl wie früher)."""
     if start_mode(store) == "off":
         return None
-    areas = {a["id"]: a for a in store.query("SELECT * FROM plan_areas ORDER BY sort, name")}
+    areas = {a["id"]: a for a in store.query("SELECT * FROM plan_areas WHERE kind='table' ORDER BY sort, name")}
     tables: dict[int, list] = {}
     for r in store.query("SELECT label, area_id, px, py, pw, ph, rot, shape FROM tables "
                          "WHERE px IS NOT NULL AND area_id IS NOT NULL ORDER BY sort, label"):
@@ -96,6 +104,7 @@ async def get_plan():
 
 class AreaIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
+    kind: str = Field(default="table", pattern="^(table|ticket)$")   # ticket = eigener Plan nur fürs Ticketing (T69)
 
 
 @admin_router.post("/areas")
@@ -104,8 +113,8 @@ async def add_area(a: AreaIn):
     if not name:
         raise HTTPException(422, t("err.plan.name"))
     base = await db(rt.store.scalar, "SELECT COALESCE(MAX(sort), 0) FROM plan_areas") or 0
-    await db(rt.store.execute, "INSERT INTO plan_areas(name, sort, ratio, opacity) VALUES (?,?,?,?)",
-             (name, base + 1, RATIO_DEFAULT, 50))
+    await db(rt.store.execute, "INSERT INTO plan_areas(name, sort, ratio, opacity, kind) VALUES (?,?,?,?,?)",
+             (name, base + 1, RATIO_DEFAULT, 50, a.kind))
     return await db(load, rt.store)
 
 
@@ -115,10 +124,22 @@ class LabelIn(BaseModel):
     y: int = Field(ge=-RATIO_MAX, le=2 * RATIO_MAX)
     w: int = Field(ge=10, le=WIDTH)
     h: int = Field(ge=10, le=RATIO_MAX)
+    r: int = Field(default=0, ge=-360, le=360)          # Drehung der Beschriftung (Grad, um die Mitte)
 
 
 class TablePosIn(BaseModel):
     id: int
+    x: int = Field(ge=-WIDTH, le=2 * WIDTH)
+    y: int = Field(ge=-RATIO_MAX, le=2 * RATIO_MAX)
+    w: int = Field(ge=10, le=WIDTH)
+    h: int = Field(ge=10, le=RATIO_MAX)
+    rot: int = Field(default=0, ge=-360, le=360)
+    shape: str = Field(default="rect", pattern="^(" + "|".join(SHAPES) + ")$")
+
+
+class SeatIn(BaseModel):
+    """Platz eines eigenen Plans (T69): Beschriftung wie im Export der Reservationen («C4»)."""
+    label: str = Field(min_length=1, max_length=20)
     x: int = Field(ge=-WIDTH, le=2 * WIDTH)
     y: int = Field(ge=-RATIO_MAX, le=2 * RATIO_MAX)
     w: int = Field(ge=10, le=WIDTH)
@@ -135,6 +156,7 @@ class AreaPut(BaseModel):
     labels: list[LabelIn] | None = Field(default=None, max_length=MAX_LABELS)
     tables: list[TablePosIn] | None = Field(default=None, max_length=1000)   # Lage dieser Tische (in diesem Bereich)
     remove: list[int] | None = Field(default=None, max_length=1000)          # diese Tische aus dem Plan nehmen
+    seats: list[SeatIn] | None = Field(default=None, max_length=3000)        # eigener Plan: alle Plätze (ersetzt)
 
 
 def _rot(v: int) -> int:
@@ -143,9 +165,25 @@ def _rot(v: int) -> int:
 
 
 def save_area(store: Store, aid: int, p: AreaPut) -> None:
-    if not store.query_one("SELECT id FROM plan_areas WHERE id=?", (aid,)):
+    area = store.query_one("SELECT id, kind FROM plan_areas WHERE id=?", (aid,))
+    if not area:
         raise HTTPException(404, t("err.plan.not_found"))
     stmts = []
+    if p.tables and area.get("kind") == "ticket":        # eigener Plan fürs Ticketing: nur Plätze, keine Tische
+        raise HTTPException(422, t("err.plan.tables_kind"))
+    if p.seats is not None:
+        if area.get("kind") != "ticket":
+            raise HTTPException(422, t("err.plan.seats_kind"))
+        labels = [" ".join(x.label.split()) for x in p.seats]
+        if any(not x for x in labels):
+            raise HTTPException(422, t("err.plan.seat_label"))
+        folded = [nocase(x) for x in labels]          # wie COLLATE NOCASE in ticket_seats
+        dup = {x for x in folded if folded.count(x) > 1}
+        if dup:
+            raise HTTPException(422, t("err.plan.seat_dup", seats=", ".join(sorted(dup))[:80]))
+        stmts.append(("DELETE FROM ticket_plan_seats WHERE area_id=?", (aid,)))
+        stmts += [("INSERT INTO ticket_plan_seats(area_id, label, px, py, pw, ph, rot, shape) VALUES (?,?,?,?,?,?,?,?)",
+                   (aid, lab, x.x, x.y, x.w, x.h, _rot(x.rot), x.shape)) for x, lab in zip(p.seats, labels)]
     sets, args = [], []
     if p.name is not None:
         name = " ".join(p.name.split())
@@ -157,8 +195,8 @@ def save_area(store: Store, aid: int, p: AreaPut) -> None:
             sets.append(f"{col}=?"), args.append(getattr(p, col))
     if p.labels is not None:
         sets.append("labels=?")
-        args.append(json.dumps([{"t": " ".join(x.t.split()), "x": x.x, "y": x.y, "w": x.w, "h": x.h} for x in p.labels],
-                               ensure_ascii=False))
+        args.append(json.dumps([{"t": " ".join(x.t.split()), "x": x.x, "y": x.y, "w": x.w, "h": x.h,
+                                 **({"r": _rot(x.r)} if _rot(x.r) else {})} for x in p.labels], ensure_ascii=False))
     if sets:
         stmts.append((f"UPDATE plan_areas SET {', '.join(sets)} WHERE id=?", (*args, aid)))
     for x in p.tables or []:
@@ -182,6 +220,8 @@ async def delete_area(aid: int):
     """Bereich weg: seine Tische bleiben (nur nicht mehr im Plan), der Grundriss wird gelöscht."""
     await db(rt.store.batch, [
         ("UPDATE tables SET area_id=NULL, px=NULL, py=NULL, pw=NULL, ph=NULL, rot=0 WHERE area_id=?", (aid,)),
+        ("DELETE FROM ticket_plan_seats WHERE area_id=?", (aid,)),
+        ("UPDATE ticket_shows SET area_id=NULL WHERE area_id=?", (aid,)),
         ("DELETE FROM plan_areas WHERE id=?", (aid,)), DROP_UNUSED_IMAGES], transaction=True)
     return await db(load, rt.store)
 

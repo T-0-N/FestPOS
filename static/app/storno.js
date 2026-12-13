@@ -104,7 +104,7 @@ const stornoStock = () => S.storno.d.items.some((i) => (S.storno.sel[i.line_no] 
 const stornoSum = () => S.storno.d.items.reduce((s, i) => s + (S.storno.sel[i.line_no] || 0) * i.price_cents, 0);
 function stornoHTML() {
   const E = S.storno, d = E.d, h = S.pay;
-  const head = `<h2 data-storno>${th("app.storno.title_table", { word: W().title, table: h.table })}</h2>${
+  const head = `<h2 data-storno>${(isPick(h.table) ? esc(tableTitle(h.table, h.pickup)) : th("app.storno.title_table", { word: W().title, table: h.table }))}</h2>${
     E.tab ? `<p class="muted">${th("app.storno.tab_hint")}</p>` : ""}`;
   const open = d.items.filter((i) => stornoLeft(i) > 0);
   if (d.closed || !open.length) {

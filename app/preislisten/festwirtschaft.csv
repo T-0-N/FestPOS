@@ -1,0 +1,13 @@
+name;preis;kategorie;drucker;einzelbon;sort;aktiv;optionen;freitext;farbe;lieferzeit;bestand;warnen_ab;ausverkauft;allergene;ab_alter
+Bier 5dl;6.50;Getränke;{bar};0;1;1;;0;#e0a800;;;;;;16
+Bier alkoholfrei 3.3dl;5.00;Getränke;{bar};0;2;1;;0;;;;;;;
+Mineral 5dl;4.00;Getränke;{bar};0;3;1;Sorte: mit Kohlensäure|ohne Kohlensäure;0;;;;;;;
+Süssgetränk 5dl;4.50;Getränke;{bar};0;4;1;;0;;;;;;;
+Wein 1dl;5.00;Getränke;{bar};0;5;1;Sorte: Weiss|Rot|Rosé;0;#a3245a;;;;;;16
+Kaffee;3.50;Getränke;{bar};0;6;1;"Zucker*: ohne|1 Zucker|2 Zucker; Milch: mit Milch|ohne Milch";1;#8a6d3b;ja;;;;;
+Bratwurst mit Bürli;8.00;Essen;{kueche};1;1;1;Sauce+: Senf|Ketchup|ohne Sauce;0;;Pflicht;;;;;
+Cervelat mit Brot;7.00;Essen;{kueche};1;2;1;;0;;;;;;;
+Pommes;5.00;Essen;{kueche};0;3;1;;1;;Pause|Schluss;;;;;
+Salat;6.00;Essen;{kueche};0;4;1;Sauce: French|Italienisch;0;#3c8d3c;;;;;;
+Kuchen;4.00;Dessert;{bar};0;1;1;;1;;Schluss;;;;;
+Glace;3.50;Dessert;{bar};0;2;1;Sorte: Vanille|Schoggi|Erdbeer;0;;Schluss;;;;;

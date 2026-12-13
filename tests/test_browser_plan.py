@@ -254,3 +254,175 @@ def test_status_hint_never_hides_the_table_number(server, browser):  # noqa: F81
     finally:
         c.put("/api/admin/settings", auth=AUTH, json={"table_word": "Tisch"})
         c.put("/api/admin/plan/settings", auth=AUTH, json={"start": "plan"})
+
+
+def test_editor_guides_last_size_and_label_rotation(server, browser):  # noqa: F811
+    """Hilfslinien rasten an der Kante eines anderen Tisches ein (auch neben dem Raster), neue Tische bekommen Form und
+    Grösse des zuletzt bearbeiteten, Beschriftungen lassen sich drehen (auch am Handy)."""
+    base, c = server
+    aid = _plan(c, {"1": (103, 100, 120, 80, "rect"), "2": (500, 600, 120, 80, "rect")})
+    c.put(f"/api/admin/plan/areas/{aid}", auth=AUTH, json={"remove": [_saved(c, "3")["id"]]})
+    ctx, page, errs = _admin(browser, base)
+    page.wait_for_selector(".pe-t")
+    page.click('.pe-areas [data-area]')
+    page.wait_for_selector('.pe-t[data-k]')
+    k2 = f"t{_saved(c, '2')['id']}"
+    t2 = page.locator(f'.pe-t[data-k="{k2}"]')
+    cv = page.locator("#pe-cv").bounding_box()
+    unit = cv["width"] / 1000
+    box = t2.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    dx = (106 - 500) * unit                                  # 3 Einheiten neben der linken Kante von Tisch 1
+    page.mouse.move(box["x"] + box["width"] / 2 + dx, box["y"] + box["height"] / 2 - 100, steps=8)
+    assert page.locator(".pe-guide.v").count() == 1          # Hilfslinie sichtbar, solange gezogen wird
+    page.mouse.up()
+    assert page.locator(".pe-guide").count() == 0
+    _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+    assert _saved(c, "2")["x"] == 103                        # eingerastet, nicht am Raster (100/110)
+    # Grösse ändern -> der nächste neue Tisch bekommt sie
+    page.fill("#pe-w", "200")
+    page.locator("#pe-w").dispatch_event("change")
+    _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+    page.click('[data-place]:has-text("3")')
+    _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+    t3 = _saved(c, "3")
+    assert t3["placed"] and t3["w"] == 200 and t3["h"] == 80 and t3["shape"] == "rect"
+    # Beschriftung: neu, Text drehen 90°
+    page.click('[data-act="label-add"]')
+    page.wait_for_selector(".pe-l.sel")
+    page.click('#pe-side [data-rot="90"]')
+    _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+    lab = c.get("/api/admin/plan", auth=AUTH).json()["areas"][0]["labels"]
+    assert lab[-1]["r"] == 90
+    assert "rotate(90deg)" in page.locator(".pe-l").last.get_attribute("style")
+    # die nächste Beschriftung übernimmt Grösse und Drehung
+    page.click('[data-act="label-add"]')
+    _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+    lab = c.get("/api/admin/plan", auth=AUTH).json()["areas"][0]["labels"]
+    assert lab[-1]["r"] == 90 and lab[-1]["w"] == lab[-2]["w"]
+    assert errs == [], errs
+    ctx.close()
+    # am Handy gedreht
+    ctx, page, errs = _phone(browser, base)
+    page.wait_for_selector("#plwrap .pl-fx")
+    assert "rotate(90deg)" in page.locator("#plwrap .pl-fx").first.get_attribute("style")
+    ctx.close()
+
+
+def test_editor_crowd_check_after_drag_without_guide(server, browser):  # noqa: F811
+    """Tisch nahe an einen anderen ziehen und loslassen, ohne dass eine Hilfslinie einrastet: der Hinweis «nahe
+    beieinander» erscheint sofort (die Prüfung ruht nur während des Ziehens)."""
+    base, c = server
+    aid = _plan(c, {"1": (100, 100, 120, 80, "rect"), "2": (500, 600, 120, 80, "rect")})
+    c.put(f"/api/admin/plan/areas/{aid}", auth=AUTH, json={"remove": [_saved(c, "3")["id"]]})
+    ctx, page, errs = _admin(browser, base)
+    try:
+        page.wait_for_selector(".pe-t")
+        page.click('.pe-areas [data-area]')
+        page.wait_for_selector('.pe-t[data-k]')
+        assert "gut antippen" in page.inner_text("#pe-side")
+        t2 = page.locator(f'.pe-t[data-k="t{_saved(c, "2")["id"]}"]')
+        cv = page.locator("#pe-cv").bounding_box()
+        unit = cv["width"] / 1000
+        box = t2.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        # Mitte auf (245, 195): keine Kante und keine Mitte von Tisch 1 in Reichweite einer Hilfslinie
+        page.mouse.move(cv["x"] + 245 * unit, cv["y"] + 195 * unit, steps=8)
+        assert page.locator(".pe-guide").count() == 0
+        page.mouse.up()
+        _until(page, "document.getElementById('pe-side').textContent.includes('nahe')")
+        _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+        assert [e for e in errs if "Failed to load resource" not in e] == []
+    finally:
+        ctx.close()
+
+
+def test_editor_area_switch_keeps_edit_made_while_saving(server, browser):  # noqa: F811
+    """Bereich wechseln, während ein Speichern unterwegs ist, und in dieser Zeit nochmals etwas ändern: auch diese
+    Änderung wird im bisherigen Bereich gespeichert, bevor der andere Bereich erscheint."""
+    base, c = server
+    aid = _plan(c, {"1": (100, 100, 120, 80, "rect"), "2": (500, 600, 120, 80, "rect")})
+    other = c.post("/api/admin/plan/areas", auth=AUTH, json={"name": "Garten"}).json()
+    oid = next(a["id"] for a in other["areas"] if a["id"] != aid)
+    ctx, page, errs = _admin(browser, base)
+    held: list = []
+    hold = {"on": True}
+
+    def gate(route):
+        if route.request.method == "PUT" and hold["on"]:
+            held.append(route)
+        else:
+            route.continue_()
+    page.route("**/api/admin/plan/areas/*", gate)
+    try:
+        page.click(f'.pe-areas [data-area="{aid}"]')
+        tid = _saved(c, "2")["id"]
+        page.click(f'.pe-t[data-k="t{tid}"]')
+        page.keyboard.press("Shift+ArrowRight")                 # 1. Änderung: Speichern startet, Antwort bleibt aus
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held
+        page.click(f'.pe-areas [data-area="{oid}"]')            # Wechsel wartet auf das laufende Speichern
+        page.keyboard.press("Shift+ArrowDown")                  # 2. Änderung während des Wartens: Zeitgeber läuft
+        hold["on"] = False                                      # 1. Speichern kommt zurück, bevor er abläuft
+        for r in held:
+            r.continue_()
+        _until(page, f"document.querySelector('.pe-areas [data-area=\"{oid}\"]').classList.contains('on')")
+        page.wait_for_timeout(700)                              # ein verspäteter Zeitgeber hätte jetzt gespeichert
+        t2 = _saved(c, "2")
+        assert (t2["x"], t2["y"], t2["area_id"]) == (510, 610, aid)
+        assert [e for e in errs if "Failed to load resource" not in e] == []
+    finally:
+        ctx.close()
+
+
+def test_editor_resize_rotated_table_keeps_opposite_corner(server, browser):  # noqa: F811
+    """T75: Gedrehter Tisch – der Anfasser sitzt an der gedrehten Ecke, und beim Vergrössern bleibt die
+    gegenüberliegende Ecke stehen (vorher sprang der Tisch, weil nur die Form gedreht war)."""
+    import math
+    base, c = server
+    aid = _plan(c, {"1": (300, 300, 200, 100, "rect"), "2": (600, 600, 120, 80, "rect")})
+    c.put(f"/api/admin/plan/areas/{aid}", auth=AUTH, json={"remove": [_saved(c, "3")["id"]]})
+
+    def corner(t: dict, sx: int, sy: int) -> tuple[float, float]:        # Ecke (sx, sy = ±1) nach der Drehung
+        a = math.radians(t["rot"] or 0)
+        u, v = sx * t["w"] / 2, sy * t["h"] / 2
+        return (t["x"] + t["w"] / 2 + u * math.cos(a) - v * math.sin(a),
+                t["y"] + t["h"] / 2 + u * math.sin(a) + v * math.cos(a))
+
+    ctx, page, errs = _admin(browser, base)
+    try:
+        page.wait_for_selector(".pe-t")
+        page.click('.pe-areas [data-area]')
+        page.wait_for_selector('.pe-t[data-k]')
+        t1 = page.locator(f'.pe-t[data-k="t{_saved(c, "1")["id"]}"]')
+        t1.click()
+        page.click('#pe-side [data-rot="90"]')
+        _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+        before = _saved(c, "1")
+        assert before["rot"] == 90
+        cv = page.locator("#pe-cv").bounding_box()
+        unit = cv["width"] / 1000
+        hd = t1.locator(".hd").bounding_box()
+        se = corner(before, 1, 1)
+        assert abs(hd["x"] + hd["width"] / 2 - (cv["x"] + se[0] * unit)) < 3
+        assert abs(hd["y"] + hd["height"] / 2 - (cv["y"] + se[1] * unit)) < 3
+        # Anfasser ziehen: 40 nach links, 60 nach unten = in Tischrichtung 60 länger, 40 breiter
+        x0, y0 = hd["x"] + hd["width"] / 2, hd["y"] + hd["height"] / 2
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        page.mouse.move(x0 - 40 * unit, y0 + 60 * unit, steps=8)
+        page.mouse.up()
+        _until(page, "document.getElementById('pe-state').textContent === 'gespeichert'")
+        after = _saved(c, "1")
+        assert (after["w"], after["h"], after["rot"]) == (260, 140, 90)
+        nw0, nw1 = corner(before, -1, -1), corner(after, -1, -1)
+        assert abs(nw0[0] - nw1[0]) <= 1 and abs(nw0[1] - nw1[1]) <= 1, (before, after)
+        assert "rotate(90deg)" in t1.get_attribute("style")
+        assert [e for e in errs if "Failed to load resource" not in e] == []
+    finally:
+        ctx.close()

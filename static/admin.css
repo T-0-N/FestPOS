@@ -106,7 +106,8 @@ body.admin { font-size: 16px; background: var(--surface); }
 .kpi span { color: var(--muted); }
 
 .form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
-.form label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+.form label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); max-width: 100%; grid-template-columns: minmax(0, 1fr); }
+.form select { max-width: 100%; }               /* lange Auswahl (z.B. «Tippen neben die Optionsauswahl») passt auch 360 px breit */
 .in, .form input:not([type=checkbox]):not([type=file]), .form select, .form textarea, table input:not([type=checkbox]), table select {
   font: 500 16px/1.2 var(--body); color: var(--ink); background: var(--paper);
   border: 1.5px solid var(--line); border-radius: 8px; padding: 9px 10px; min-height: 42px;
@@ -253,7 +254,7 @@ fieldset.plain legend { font-weight: 600; margin-bottom: 4px; }
 .muted { color: var(--muted); }
 .main h4, .dlg h4 { font: 700 20px/1.1 var(--display); margin: 14px 0 6px; }
 .ordbar { margin-bottom: 4px; }
-.ordbar .jobseg { margin-bottom: 0; min-width: 360px; }
+.ordbar .jobseg { margin-bottom: 0; min-width: min(360px, 100%); }
 .ordbar input[type=search] { width: 260px; }
 .tbl tr.rowlink { cursor: pointer; }
 .tbl tr.rowlink:hover td, .tbl tr.rowlink:focus-visible td { background: var(--surface); }
@@ -353,6 +354,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 /* Seite «Geräte» (T5): Liste, Geräteansicht, «Gerät hinzufügen», Einstellungen › Geräte */
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .card-head h3 { margin: 0; }
+.card-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }   /* T79: Knöpfe oben rechts in der Kachel */
 .head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 .main .head-row h2 { margin: 0; }
 .linklike { padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
@@ -399,6 +401,17 @@ details.hist > summary { cursor: pointer; color: var(--muted); }
 .wsteps li.on { background: var(--hi); color: var(--hi-ink); }
 .wsteps li.done { color: var(--hi-text); }
 .wsteps li.done::before { content: "✓ "; }
+/* Handhelds einrichten (T81): eine Kachel, 4 Schritte; die Karten von früher als Teile (immer offen) */
+#fsetup .fs-steps { margin: 4px 0 12px; }
+.fs-steps button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.fs-step { border-top: 1px solid var(--line); padding-top: 12px; }
+.fs-step > h4 { font: 700 22px/1.1 var(--display); margin: 0 0 6px; }
+.fs-part { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.fs-step > h4 + .fs-part { margin-top: 0; padding-top: 0; border-top: 0; }
+.fs-part > summary { list-style: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.fs-part > summary::-webkit-details-marker { display: none; }
+.main .fs-part > summary h3 { font: 700 18px/1.1 var(--display); margin: 0; }
+.fs-nav { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
 .choice { display: grid; gap: 10px; }
 .choice label { display: grid; grid-template-columns: 26px 1fr; gap: 4px 10px; padding: 14px 16px; border: 1.5px solid var(--line); border-radius: var(--r);
   cursor: pointer; background: var(--paper); }
@@ -434,16 +447,37 @@ details.hist > summary { cursor: pointer; color: var(--muted); }
   .devtbl thead { display: none; }
   .devtbl, .devtbl tbody { display: block; }
   .devtbl tr { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; padding: 12px 0; border-bottom: 1px solid var(--line);
-    grid-template-areas: "name edit" "ip ip" "cert cert" "role act"; align-items: center; }
+    grid-template-areas: "name edit" "ip ip" "fn fn" "cert cert" "role act"; align-items: center; }
   .devtbl td { display: block; padding: 0; border: 0; }
   .devtbl .d-name { grid-area: name; } .devtbl .d-edit { grid-area: edit; } .devtbl .d-ip { grid-area: ip; color: var(--muted); }
   .devtbl .d-ip.none { display: none; }
   .devtbl .d-cert { grid-area: cert; } .devtbl .d-role { grid-area: role; } .devtbl .d-act { grid-area: act; }
+  .devtbl .d-fn { grid-area: fn; } .devtbl .d-fn.none { display: none; }
   .devtbl .dev-link b { font: 700 22px/1.1 var(--display); }
   .devtbl select { width: 100%; max-width: 360px; font-size: 16px; padding: 8px; }
   .devtbl .sw-txt { position: static; width: auto; height: auto; clip: auto; }
 }
 .devtbl .d-name .status { margin-top: 4px; }
+/* T80: Gerätefunktionen – Marken in der Liste, Auswahl im Fenster */
+.fn-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fn-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 12px; font: 600 14px/1.2 var(--body);
+  background: var(--hi); color: var(--hi-ink); border: 1px solid var(--hi-edge); white-space: nowrap; }
+.fn-chip.none { background: var(--surface); color: var(--muted); border-color: var(--line); }
+.fn-edit { font: 600 14px var(--body); }
+.fn-dlg .fn-mode { display: grid; gap: 2px; padding: 8px 0 10px; border-bottom: 1px solid var(--line); }
+.fn-dlg .fn-mode > b { font: 700 19px/1.15 var(--display); }
+.fn-dlg .fn-mode .check { margin: 2px 0; }
+.fn-dlg .fn-list { display: grid; gap: 4px; margin: 8px 0 4px; }
+.fn-dlg .fn-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; padding: 10px 0;
+  border-bottom: 1px solid var(--line); }
+.fn-dlg .fn-row b { font: 700 19px/1.15 var(--display); }
+.fn-dlg .fn-row small { grid-column: 1; color: var(--muted); font-size: 14px; line-height: 1.3; }
+.fn-dlg .fn-row .sw { grid-row: 1 / span 2; grid-column: 2; }
+.fn-dlg .fn-row.off b, .fn-dlg .fn-row.off small { color: var(--faded); }
+.msg-roles { border: 0; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.msg-roles legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.fn-who { margin: 6px 0; }
+.fn-who .fn-chip { margin: 2px 4px 2px 0; }
 /* Seite «Internet» (T5) */
 .swrow { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
 .swrow:first-of-type { border-top: 0; }
@@ -607,6 +641,7 @@ tr.grp td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .savebar { position: sticky; bottom: 0; z-index: 8; margin: 16px 0 0; padding: 12px 18px; display: flex; flex-wrap: wrap; gap: 10px;
   align-items: center; justify-content: space-between; background: var(--ink); color: var(--paper); border-radius: var(--r); font-weight: 600; }
 .savebar[hidden] { display: none; }
+.sb-hide { display: none !important; }
 .savebar small { display: block; font-weight: 400; opacity: .75; }
 .savebar-btns { display: flex; gap: 8px; }
 .savebar .btn:not(.pri) { background: var(--ink); color: var(--paper); border-color: var(--paper); }
@@ -662,9 +697,13 @@ tr.grp td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .pe-l.sel { border-color: var(--hi); border-style: solid; }
 .pe-t .hd, .pe-l .hd { position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; background: var(--paper);
   border: 2px solid var(--hi); cursor: nwse-resize; z-index: 2; }
-.pe-t .rt { position: absolute; top: -30px; left: calc(50% - 8px); width: 16px; height: 16px; border-radius: 50%; background: var(--hi);
+.pe-t .rt, .pe-l .rt { position: absolute; top: -30px; left: calc(50% - 8px); width: 16px; height: 16px; border-radius: 50%; background: var(--hi);
   cursor: grab; z-index: 2; }
-.pe-t .rt::after { content: ""; position: absolute; left: 6px; top: 16px; width: 2px; height: 14px; background: var(--hi); }
+.pe-t .rt::after, .pe-l .rt::after { content: ""; position: absolute; left: 6px; top: 16px; width: 2px; height: 14px; background: var(--hi); }
+.pe-l span { white-space: nowrap; }
+.pe-guide { position: absolute; pointer-events: none; z-index: 3; background: var(--take); }  /* Hilfslinie beim Ziehen */
+.pe-guide.v { top: 0; bottom: 0; width: 1.5px; margin-left: -0.75px; }
+.pe-guide.h { left: 0; right: 0; height: 1.5px; margin-top: -0.75px; }
 .pe-lasso { position: absolute; border: 2px dashed var(--hi); background: color-mix(in srgb, var(--hi) 8%, transparent); pointer-events: none; }
 .pe-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
 .pe-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
@@ -688,6 +727,10 @@ tr.grp td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .bk-card h3 { font: 700 24px/1.1 var(--display); margin: 0 0 2px; }
 .bk-top { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: end; justify-content: space-between; margin-bottom: 14px; }
 .bk-kind button { padding: 10px 14px; font-size: 18px; }
+/* T89: fünf Bonarten – auf schmalen Bildschirmen umbrechen (Trennlinien als Lücke statt Rand) */
+.bk-kind { flex-wrap: wrap; gap: 1.5px; background: var(--ink); }
+.bk-kind button { flex: 1 1 auto; background: var(--paper); color: var(--ink); }
+.bk-kind button + button { border-left: 0; }
 .bk-opts { justify-content: flex-end; }
 .bk { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(280px, 400px) minmax(260px, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 1250px) { .bk { grid-template-columns: minmax(260px, 1fr) minmax(280px, 400px); } .bk-props { grid-column: 1; grid-row: 2; } .bk-prev { grid-row: 1 / span 2; grid-column: 2; } }
@@ -746,6 +789,8 @@ tr.grp td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
 .bk-addrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .bk-new { border-style: dashed; }
 .bk-prev { position: sticky; top: 12px; }
+/* T76: einspaltig (Handy) nicht kleben – sonst schiebt sich die Vorschau beim Scrollen über die nächste Karte */
+@media (max-width: 760px) { .bk-prev { position: static; } }
 .bk-prev .bd-paper { padding: 0; background: var(--surface); border-radius: 8px; max-height: 76vh; }
 .bk-sheet { position: relative; background: var(--print-paper); margin: 10px; }
 .bk-sheet img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
@@ -829,6 +874,8 @@ input[type="file"]::file-selector-button:hover { background: var(--surface); }
   .mon-table td { padding-right: 4px; }
 }
 .disp .form label { max-width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#defprncard .form label { max-width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); }   /* Standard-Drucker: 360 px */
+#defprncard select { max-width: 100%; }
 .disp select { max-width: 100%; }
 
 /* T30: Fully-Karte als Liste – Zustand, Apps, Installationssperren, Knöpfe in Gruppen */
@@ -875,7 +922,6 @@ input[type="file"]::file-selector-button:hover { background: var(--surface); }
 .perm-list .check { display: flex; gap: 8px; align-items: flex-start; }
 .perm-list .check span { display: grid; }
 .perm-list .check small { font-size: 13px; }
-#roles-card .head-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 /* Gateway, DNS & Zeitserver (gateway.js) – auch in Ersteinrichtung und Netz umziehen */
 .gw-choice { margin: 8px 0 12px; }
 .gw-choice b { font-size: 19px; }
@@ -887,3 +933,60 @@ input[type="file"]::file-selector-button:hover { background: var(--surface); }
 .gw-now td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .gw-now td:first-child { color: var(--muted); width: 42%; }
 .gw-nodes { margin: 0 0 10px; }
+.mono { font-family: ui-monospace, monospace; }
+/* T62: Auswahl der Vorlage mit langen Namen – bei 360 px nicht breiter als die Seite */
+#vorlage label, #vorlage select { max-width: 100%; min-width: 0; }
+
+/* T69 Ticketing: Vorschau beim Laden der Reservationen */
+.tk-report { margin-top: 10px; }
+#tk-shows tr.muted td { color: var(--muted); }
+/* T84: Kategorien wie die Vorlage oder eigene; Vorlage mit Reihenfolge; Rückfrage beim Speichern */
+.tk-mark { display: inline-block; padding: 2px 8px; border-radius: 10px; font: 600 13px/1.3 var(--body); white-space: nowrap;
+  background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
+.tk-mark.own { background: var(--hi); color: var(--hi-ink); border-color: var(--hi-edge); }
+.tk-types { display: block; color: var(--muted); margin-top: 2px; }
+.tk-cats { width: 100%; }
+.tk-cats td { vertical-align: middle; }
+.tk-cats .tk-cat-name { width: 100%; }
+.tk-cats .tk-cat-name input { width: 100%; min-width: 0; box-sizing: border-box; }
+.tk-cats input[name="tp"] { width: 84px; }
+.tk-cats .ord button { min-width: 34px; }
+.tk-cats .ord button + button { margin-left: 4px; }
+@media (max-width: 480px) {                     /* 360 px: Name, Preis und ✕ ohne Rollen */
+  .tk-cats th, .tk-cats td { padding-left: 2px; padding-right: 2px; }
+  .tk-cats .ord button { min-width: 30px; padding: 0 6px; }
+  .tk-cats .ord button + button { margin-left: 2px; }
+  .tk-cats input[name="tp"] { width: 68px; }
+  .tk-cats [data-del] { padding: 0 8px; }
+}
+.tk-ask ul { margin: 6px 0 10px; padding-left: 20px; }
+.tk-ask li { margin: 3px 0; }
+.tk-ask li.keep { color: var(--muted); }
+/* T85: Excel-Vorlage im Reiter Import */
+.tk-tplbox { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 4px 0 14px; background: var(--surface); }
+.tk-tplbox b { display: block; margin-bottom: 6px; }
+.tk-tplbox .hint { margin-bottom: 0; }
+/* T87: Vorstellung wechseln am Handheld */
+.tk-lock .check { align-items: flex-start; margin: 6px 0; }
+.tk-lock .check.off { color: var(--faded) !important; }
+.tk-lock .sub { display: block; color: var(--muted); font-size: 14px; }
+.tk-lock .check.off .sub { color: var(--faded); }
+.tk-lock-pin { margin: 0 0 6px 28px; }
+.tk-lock-pin[hidden] { display: none; }
+.pe-areas .pe-tk { border-style: dashed; }
+
+/* T88 Freibillette: Ausgeben, Gestaltung (wie der Bon-Baukasten, Vorschau als SVG in mm), Drucken */
+.fb-parts { margin: 4px 0 16px; }
+.fb-parts button { padding: 9px 14px; font-size: 17px; }
+.fb-opts { justify-content: flex-start; align-items: end; }
+.fb-names { display: grid; gap: 5px; max-width: 520px; margin: 6px 0; }
+.fb-names[hidden] { display: none; }
+.fb-tbl td.fb-st small { display: block; color: var(--muted); font-size: 13px; }
+.fb-tbl td.fb-st.blocked { color: var(--bad); font-weight: 600; }
+.fb-tbl td.fb-st.used { color: var(--muted); }
+.fb-paper { background: var(--surface); border-radius: 8px; padding: 12px; }
+.fb-svg { display: block; width: 100%; height: auto; background: var(--print-paper); border: 1px solid var(--line); border-radius: 2px; }
+.fb-hit { fill: transparent; stroke: none; cursor: pointer; }
+.fb-hit:hover { stroke: var(--hi); stroke-width: .35; stroke-dasharray: 1 .6; }
+.fb-hit.sel { stroke: var(--hi); stroke-width: .6; fill: color-mix(in srgb, var(--hi) 10%, transparent); }
+.fb-over { color: var(--bad); font-weight: 600; }

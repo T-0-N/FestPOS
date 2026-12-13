@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from . import i18n, options as options_mod
 from . import ledger_base as lb
+from . import ean as ean_mod, produktinfo
 from .orders import delivery_times
 from .store import Store, Stmt
 
@@ -41,6 +42,10 @@ ALIASES = {
     "bestand": "stock", "restmenge": "stock", "stock": "stock",
     "warnen_ab": "stock_warn", "warnen ab": "stock_warn", "warnschwelle": "stock_warn", "stock_warn": "stock_warn",
     "ausverkauft": "soldout", "soldout": "soldout",
+    "allergene": "allergens", "allergens": "allergens",                      # T56
+    "ab_alter": "min_age", "ab alter": "min_age", "altersgrenze": "min_age", "alter": "min_age", "min_age": "min_age",
+    "nach_gewicht": "by_weight", "nach gewicht": "by_weight", "pro_kg": "by_weight", "by_weight": "by_weight",   # T68
+    "ean": "ean", "strichcode": "ean", "barcode": "ean", "gtin": "ean",                              # T67
 }
 STOCK_MAX = 99_999
 # Grenzen wie in der Verwaltung (catalog.ProductIn / CategoryIn) – der Import darf nicht mehr zulassen (Review 2026-11, N2)
@@ -130,6 +135,9 @@ class Row:
     category: str | None = None
     printer: str | None = None
     single: bool | None = None
+    by_weight: bool | None = None                 # T68: Preis pro kg, None = unverändert
+    price_now: int | None = None                  # bisheriger Preis (Preisverlauf, wenn nur «pro kg» wechselt)
+    ean: str | None = None                        # T67: Strichcode, "" = keiner, None = unverändert
     sort: int | None = None
     active: bool | None = None
     options: str | None = None                    # Optionen als JSON (None = Spalte fehlt -> unverändert)
@@ -138,6 +146,8 @@ class Row:
     stock: int | str | None = None                # Restmenge, "" = ohne Bestand, None = Spalte fehlt -> unverändert
     stock_warn: int | str | None = None           # Warnschwelle, "" = keine Warnung, None = unverändert
     soldout: bool | None = None                   # ausverkauft, None = unverändert
+    allergens: str | None = None                  # T56: gespeicherter Text, "-" = Spalte leer (keine Angabe), None = unverändert
+    min_age: int | str | None = None              # T57: 16 | 18, "" = keine, None = unverändert
     action: str = ""                              # new | update | unchanged | error | deactivate
     changes: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -238,6 +248,8 @@ def preview(store: Store, raw: bytes, deactivate_missing: bool = False) -> Impor
 
     rows: list[Row] = []
     seen: set[str] = set()
+    ean_owner = {p["ean"]: key for key, p in products.items() if p.get("ean")}
+    file_eans: dict[str, str] = {}
     new_cats: dict[str, str] = {}
     for lineno, rec in enumerate(reader, start=2):
         if not any(c.strip() for c in rec):
@@ -261,6 +273,7 @@ def preview(store: Store, raw: bytes, deactivate_missing: bool = False) -> Impor
             r.errors.append(str(e))
         for key, fn in (("price", parse_price),
                         ("single", lambda s: parse_bool(s, False)),
+                        ("by_weight", lambda s: parse_bool(s, False)),
                         ("active", lambda s: parse_bool(s, True)),
                         ("sort", parse_sort)):
             if key in vals:
@@ -321,6 +334,30 @@ def preview(store: Store, raw: bytes, deactivate_missing: bool = False) -> Impor
             except ValueError as e:
                 r.errors.append(str(e))
 
+        if "allergens" in vals:                        # T56: Spalte vorhanden = überschreiben (leer = keine Angabe)
+            try:
+                a = produktinfo.parse_text(vals["allergens"])
+                r.allergens = "-" if a is None else a
+            except ValueError as e:
+                r.errors.append(str(e))
+        if "min_age" in vals:                          # T57
+            try:
+                r.min_age = produktinfo.parse_age(vals["min_age"]) or ""
+            except ValueError as e:
+                r.errors.append(str(e))
+        if "ean" in vals:                              # T67: Format, Prüfziffer, eindeutig (Datei und andere Produkte)
+            try:
+                code = ean_mod.clean(vals["ean"])
+                owner = ean_owner.get(code or "")
+                if code and (code in file_eans or (owner and owner != r.name.lower())):
+                    raise ValueError(i18n.t("err.product.ean_dup", value=code,
+                                            name=file_eans.get(code) or products[owner]["name"]))
+                if code:
+                    file_eans[code] = r.name
+                r.ean = code or ""
+            except ValueError as e:
+                r.errors.append(str(e))
+
         existing = products.get(r.name.lower())
         if existing is None and r.price_cents is None and not r.errors:
             r.errors.append(i18n.t("err.csv.price_missing"))
@@ -330,18 +367,22 @@ def preview(store: Store, raw: bytes, deactivate_missing: bool = False) -> Impor
             r.action = "new"
         else:
             r.product_id = existing["id"]
+            r.price_now = existing["price_cents"]
             cur = {"price_cents": existing["price_cents"], "category": cat_names.get(existing["category_id"]),
                    "printer": prn_names.get(existing["printer_id"]), "single": bool(existing["single_ticket"]),
+                   "by_weight": bool(existing.get("by_weight")), "ean": existing.get("ean") or "",
                    "sort": existing["sort"], "active": bool(existing["active"]),
                    "options": options_mod.dumps(options_mod.loads(existing["options"])) or "",
                    "color": existing["color"] or "", "delivery": delivery_text(existing, times),
                    "stock": "" if existing.get("stock") is None else existing["stock"],
                    "stock_warn": "" if existing.get("stock_warn") is None else existing["stock_warn"],
-                   "soldout": bool(existing.get("soldout"))}
+                   "soldout": bool(existing.get("soldout")),
+                   "allergens": "-" if existing.get("allergens") is None else existing["allergens"],
+                   "min_age": existing.get("min_age") or ""}
             new = {"price_cents": r.price_cents, "category": r.category, "printer": r.printer,
-                   "single": r.single, "sort": r.sort, "active": r.active, "options": r.options,
+                   "single": r.single, "by_weight": r.by_weight, "ean": r.ean, "sort": r.sort, "active": r.active, "options": r.options,
                    "color": r.color, "delivery": r.delivery, "stock": r.stock, "stock_warn": r.stock_warn,
-                   "soldout": r.soldout}
+                   "soldout": r.soldout, "allergens": r.allergens, "min_age": r.min_age}
             r.changes = {k: [cur[k], v] for k, v in new.items()
                          if v is not None and (cur[k] != v if k == "options" else
                                                (str(cur[k]).lower() if isinstance(v, str) else cur[k]) !=
@@ -359,6 +400,30 @@ def preview(store: Store, raw: bytes, deactivate_missing: bool = False) -> Impor
                       for key, p in products.items() if key not in seen and p["active"]]
     notes = [i18n.t("err.csv.columns_ignored", columns=", ".join(unknown))] if unknown else []
     return ImportPlan(rows, deactivate, list(new_cats.values()), [], notes)
+
+
+def price_changes(plan: ImportPlan) -> list[list]:
+    """T48: [Name, alter Preis, neuer Preis, aktiv, [pro kg alt, neu] | None] pro neuem oder im Preis, aktiv oder
+    «pro kg» (T68) geändertem Produkt – fürs Protokoll, ohne Obergrenze (der Preisverlauf im Prüfungs-Paket liest
+    sie). Wie in der Verwaltung steht ein unveränderter Preis als alter und neuer Preis; «pro kg» nur, wenn gesetzt
+    oder geändert (sonst None)."""
+    out: list[list] = []
+    for r in plan.rows:
+        if r.action == "new":
+            out.append([r.name, None, r.price_cents, True if r.active is None else bool(r.active),
+                        [None, True] if r.by_weight else None])
+        elif r.action == "update" and {"price_cents", "active", "by_weight"} & r.changes.keys():
+            old, new = r.changes.get("price_cents", [r.price_now, r.price_now])[:2]
+            kg = r.changes.get("by_weight")
+            out.append([r.name, old, new if new is not None else old,
+                        bool(r.changes["active"][1]) if "active" in r.changes else None,
+                        [bool(kg[0]), bool(kg[1])] if kg else None])
+    out += [[r.name, None, None, False, None] for r in plan.deactivate]
+    return out
+
+
+def _allergens(v: str | None) -> str | None:
+    return None if v in (None, "-") else v
 
 
 def _count(v: int | str | None) -> int | None:
@@ -379,12 +444,13 @@ def apply(store: Store, plan: ImportPlan) -> dict:
     for r in plan.rows:
         if r.action == "new":
             stmts.append((f"INSERT INTO products(name, price_cents, category_id, printer_id, single_ticket, sort, active, "
-                          f"options, color, delivery, delivery_allowed, delivery_required, stock, stock_warn, soldout) "
-                          f"VALUES (?,?,{cat},{prn},?,?,?,?,?,?,?,?,?,?,?)",
+                          f"options, color, delivery, delivery_allowed, delivery_required, stock, stock_warn, soldout, "
+                          f"allergens, min_age, by_weight, ean) VALUES (?,?,{cat},{prn},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                           (r.name, r.price_cents, r.category, r.printer, int(bool(r.single)), r.sort or 0,
                            int(r.active if r.active is not None else True), r.options or None, r.color or None,
                            *delivery_cols(r.delivery or "", times), _count(r.stock),
-                           _count(r.stock_warn) if _count(r.stock) is not None else None, int(bool(r.soldout)))))
+                           _count(r.stock_warn) if _count(r.stock) is not None else None, int(bool(r.soldout)),
+                           _allergens(r.allergens), r.min_age or None, int(bool(r.by_weight)), r.ean or None)))
         elif r.action == "update":
             sets, params = [], []
             for k, (_, v, *raw) in r.changes.items():
@@ -398,11 +464,16 @@ def apply(store: Store, plan: ImportPlan) -> dict:
                     v = v or None
                 if k in ("stock", "stock_warn"):
                     v = _count(v)
+                if k == "allergens":
+                    v = _allergens(v)
+                if k in ("min_age", "ean"):
+                    v = v or None
                 col, expr = {"price_cents": ("price_cents", "?"), "category": ("category_id", cat),
                              "printer": ("printer_id", prn), "single": ("single_ticket", "?"),
+                             "by_weight": ("by_weight", "?"), "ean": ("ean", "?"),
                              "sort": ("sort", "?"), "active": ("active", "?"), "options": ("options", "?"),
                              "color": ("color", "?"), "stock": ("stock", "?"), "stock_warn": ("stock_warn", "?"),
-                             "soldout": ("soldout", "?")}[k]
+                             "soldout": ("soldout", "?"), "allergens": ("allergens", "?"), "min_age": ("min_age", "?")}[k]
                 sets.append(f"{col}={expr}")
                 params.append(int(v) if isinstance(v, bool) else v)
             stmts.append((f"UPDATE products SET {', '.join(sets)} WHERE id=?", (*params, r.product_id)))
@@ -412,14 +483,15 @@ def apply(store: Store, plan: ImportPlan) -> dict:
 
 
 EXPORT_HEADER = ["name", "preis", "kategorie", "drucker", "einzelbon", "sort", "aktiv", "optionen", "freitext", "farbe",
-                 "lieferzeit", "bestand", "warnen_ab", "ausverkauft"]
+                 "lieferzeit", "bestand", "warnen_ab", "ausverkauft", "allergene", "ab_alter", "nach_gewicht", "ean"]
 
 
 def export_products(store: Store) -> bytes:
     times = delivery_times(store)
     rows = store.query("""
         SELECT p.name, p.price_cents, c.name AS category, pr.name AS printer, p.single_ticket, p.sort, p.active,
-               p.options, p.color, p.delivery, p.delivery_allowed, p.delivery_required, p.stock, p.stock_warn, p.soldout
+               p.options, p.color, p.delivery, p.delivery_allowed, p.delivery_required, p.stock, p.stock_warn, p.soldout,
+               p.allergens, p.min_age, p.by_weight, p.ean
         FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN printers pr ON pr.id=p.printer_id
         ORDER BY c.sort, c.name, p.sort, p.name""")
     buf = io.StringIO()
@@ -432,7 +504,8 @@ def export_products(store: Store) -> bytes:
             r["printer"] or "", r["single_ticket"], r["sort"], r["active"], options_mod.to_text(o),
             1 if o and o["free"] else 0, r["color"] or "", delivery_text(r, times),
             "" if r["stock"] is None else r["stock"], "" if r["stock_warn"] is None else r["stock_warn"],
-            "ja" if r["soldout"] else "")])
+            "ja" if r["soldout"] else "", produktinfo.to_text(r["allergens"]), r["min_age"] or "",
+            "ja" if r["by_weight"] else "", r["ean"] or "")])
     return ("﻿" + buf.getvalue()).encode("utf-8")      # BOM: Excel erkennt UTF-8 + Umlaute
 
 
@@ -467,12 +540,13 @@ def template(store: Store) -> bytes:
     bar, kitchen = printers[0], printers[-1]
     drinks, food = cats[0], cats[-1] if len(cats) > 1 else cats[0]
     rows = [
-        ["Bier 5dl", "6.50", drinks, bar, 0, 1, 1, "", 0, "#e0a800", "", "", "", ""],
-        ["Mineral 5dl", "4.00", drinks, bar, 0, 2, 1, "", 0, "", "", "", "", ""],
+        ["Bier 5dl", "6.50", drinks, bar, 0, 1, 1, "", 0, "#e0a800", "", "", "", "", "Gluten", 16, "", ""],
+        ["Mineral 5dl", "4.00", drinks, bar, 0, 2, 1, "", 0, "", "", "", "", "", "keine", "", "", "7610000123451"],   # T67
         ["Kaffee", "3.50", drinks, bar, 0, 3, 1, "Zucker*: ohne|1 Zucker|2 Zucker; Milch: mit Milch|ohne Milch", 1, "#8a6d3b", "ja",
-         "", "", ""],
-        ["Bratwurst mit Bürli", "8.00", food, kitchen, 1, 1, 1, "Sauce+: Senf|Ketchup|ohne Sauce", 0, "", "Pflicht", 120, 15, ""],
-        ["Pommes", "5.00", food, kitchen, 0, 2, 1, "", 1, "", "Pause|Schluss", "", "", ""],
+         "", "", "", "", "", "", ""],
+        ["Bratwurst mit Bürli", "8.00", food, kitchen, 1, 1, 1, "Sauce+: Senf|Ketchup|ohne Sauce", 0, "", "Pflicht", 120, 15, "", "Gluten, Senf", "", "", ""],
+        ["Pommes", "5.00", food, kitchen, 0, 2, 1, "", 1, "", "Pause|Schluss", "", "", "", "", "", "", ""],
+        ["Alpkäse (pro kg)", "32.00", food, kitchen, 0, 3, 0, "", 0, "", "", "", "", "", "Milch", "", "ja", ""],   # T68
     ]
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")

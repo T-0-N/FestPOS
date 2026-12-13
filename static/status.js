@@ -854,6 +854,12 @@ async function poll() {
     version = s.version;
     fails = 0;
     document.body.classList.remove("offline");
+    // Bildschirm am Pi: Küchen-Monitor oder Abholanzeige statt Statusanzeige (T65, Verwaltung › Pi › Bildschirm)
+    if (s.viewer === "kiosk" && s.screen && s.screen !== "status") {
+      const [kind, id] = s.screen.split(":");
+      location.replace(`kds.html?station=${encodeURIComponent(id)}&kiosk=1${kind === "pickup" ? "&ansicht=abholen" : ""}`);
+      return;
+    }
     LAST = s;
     render(s);
     Detail.refresh();

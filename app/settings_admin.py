@@ -47,6 +47,7 @@ class SettingsIn(BaseModel):
     staff_hours: int | None = Field(default=None, ge=1, le=24)       # Anmeldung gilt so viele Stunden
     staff_pin_len: int | None = Field(default=None, ge=4, le=6)      # 4 oder 6 Ziffern
     staff_logout_closing: bool | None = None  # beim Tagesabschluss alle abmelden
+    msg_roles: list[str] | None = Field(default=None, max_length=4)  # T91: diese Rollen senden Mitteilungen vom Handheld
     cert_days: int | None = Field(default=None, ge=7, le=3650)        # Gültigkeit neuer Gerätezertifikate
     cert_warn_days: int | None = Field(default=None, ge=1, le=1095)   # Warnung so viele Tage vor Ablauf
     cert_renew_days: int | None = Field(default=None, ge=0, le=1095)  # automatisch erneuern so viele Tage vor Ablauf (0 = aus, T3)
@@ -63,6 +64,10 @@ class SettingsIn(BaseModel):
     vouchers_enabled: bool | None = None      # Gutscheine einlösen (app/vouchers.py)
     depot_enabled: bool | None = None         # Depot auf Becher/Geschirr (app/depot.py)
     menus_enabled: bool | None = None         # Menüs aus Bestandteilen (app/menus.py)
+    age_check: bool | None = None             # T57: Altersgrenze am Handheld zuoberst, Rückfrage beim Senden
+    ticket_enabled: bool | None = None        # T83: Ticketing (app/tickets.py) – eingerichtet unter «Ticketing»
+    ticket_pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")   # T87: neue Ticketing-PIN (beim Ausschalten
+                                              # der persönlichen Anmeldung, wenn «Personal-PIN» gilt)
     tab_mode: str | None = Field(default=None, pattern=r"^(now|open)$")             # sofort abrechnen | Tisch offen lassen
     tab_who: str | None = Field(default=None, pattern=r"^(own|own_lead|any)$")      # wer einen offenen Tisch abrechnet
     tab_idle: int | None = Field(default=None, ge=0, le=600)    # Hinweis «lange nichts bestellt» nach Minuten (0 = nie)
@@ -91,8 +96,10 @@ class SettingsIn(BaseModel):
 
 
 HIDDEN_SETTINGS = {"pin_hash", "pin_salt", "pin_len", "require_pairing", "test_pin_hash", "test_pin_salt", "test_pin_len",
+                   "ticket_pin_hash", "ticket_pin_salt", "ticket_pin_len",   # T87: Ticketing-PIN (nur «gesetzt»)
                    "printer_state", "closing_head", "emergency_gen",    # intern (Druckerstand, Kassenbuch, Abmelden)
                    "staff_epoch",         # persönliche Anmeldung: Stand (Tagesabschluss meldet alle ab)
+                   "sign_epoch",          # T60: Schlüssel-Epoche der Signatur (zählt die Übergabe hoch)
                    "cert_renew_state",    # Zertifikate automatisch erneuern (T3): steht in der Geräteliste
                    "mac_change_state",    # MAC-Wechsel (T4): steht in der Geräteliste
                    "fully_password",      # Fully-Passwort: nur setzen, nie zurückgeben
@@ -121,6 +128,7 @@ async def get_settings():
     out = {k: v for k, v in rows.items() if k not in HIDDEN_SETTINGS and not k.startswith(HIDDEN_PREFIXES)}
     out["pin_set"] = bool(rows.get("pin_hash"))
     out["test_pin_set"] = bool(rows.get("test_pin_hash"))
+    out["ticket_pin_set"] = bool(rows.get("ticket_pin_hash"))
     out["fully_password_set"] = bool(rows.get("fully_password"))
     out["languages"] = i18n.available()
     out["language"] = i18n.normalize(rows.get("language")) or i18n.SOURCE
@@ -157,6 +165,9 @@ async def put_settings(s: SettingsIn, request: Request):
     from .core import session_confirmed
     if set(values) & auth.CRITICAL_SETTINGS and not session_confirmed(request, current_user(request) or {}):
         raise HTTPException(428, {"code": "confirm_needed", "text": t("err.login.confirm_needed")})   # (#9)
+    if "msg_roles" in values:                           # T91: nur Rollen der persönlichen Anmeldung, als JSON
+        from . import staff as staff_mod
+        values["msg_roles"] = json.dumps(sorted({r for r in values["msg_roles"] if r in staff_mod.ROLES}))
     if "totp_required_roles" in values:                 # nur bekannte Rollen, als JSON
         values["totp_required_roles"] = json.dumps(sorted({r for r in values["totp_required_roles"]
                                                            if await db(auth.known_role, r)}))
@@ -198,6 +209,13 @@ async def put_settings(s: SettingsIn, request: Request):
         n = await db(staff.open_staff_tabs, rt.store)
         if n:
             raise HTTPException(409, t("err.staff.off_has_tabs", count=n))
+    # T87: «Vorstellung wechseln mit Personal-PIN» geht ohne persönliche Anmeldung nicht – dann gilt die Ticketing-PIN.
+    # Gibt es noch keine, muss sie mit (sonst wird nicht ausgeschaltet).
+    from . import tickets as tickets_mod
+    ticket_pin = values.pop("ticket_pin", None)
+    lock_switch = staff_off and await db(tickets_mod.lock_mode, rt.store) == "lead"
+    if lock_switch and not ticket_pin and not await db(tickets_mod.pin_set, rt.store):
+        raise HTTPException(409, {"code": "ticket_pin_needed", "text": t("err.ticket.pin_needed")})
     pin = values.pop("pin", None)
     if pin:                                   # PIN nur als gesalzener Hash speichern
         values["pin_salt"], values["pin_hash"] = _pin_hash(pin)
@@ -220,6 +238,13 @@ async def put_settings(s: SettingsIn, request: Request):
     shown = {secret.get(k, k): ("***" if k in secret else (v if len(str(v)) <= 200 else f"{str(v)[:200]}…"))
              for k, v in values.items() if k not in ("pin_len", "test_pin_len", "pin_salt", "test_pin_salt")}
     stmts.append(lb.audit_stmt(ledger.actor_of(request), "settings", **shown))
+    if ticket_pin and staff_off:
+        stmts += tickets_mod.pin_stmts(ticket_pin)
+    lock_guard = None
+    if staff_off:                             # immer im Schreibbefehl: auch wenn «lead» inzwischen gesetzt wurde
+        fallback = tickets_mod.lock_fallback_stmts(ledger.actor_of(request), bool(ticket_pin))
+        lock_guard = fallback[0]
+        stmts += fallback
     if staff_off:                                       # … auch geprüft im Schreibbefehl (Tisch inzwischen eröffnet)
         from . import staff
         stmts.insert(0, staff.off_guard_stmt(ledger.actor_of(request)))
@@ -229,6 +254,8 @@ async def put_settings(s: SettingsIn, request: Request):
         from . import staff
         if staff.CHANGED not in str(e):
             raise
+        if lock_guard is not None and e.index == stmts.index(lock_guard):   # «lead» inzwischen gesetzt, keine PIN
+            raise HTTPException(409, {"code": "ticket_pin_needed", "text": t("err.ticket.pin_needed")}) from None
         raise HTTPException(409, t("err.staff.off_has_tabs", count=await db(staff.open_staff_tabs, rt.store))) from None
     await db(i18n.forget_default)
     from . import twofa

@@ -12,7 +12,7 @@ pytest.importorskip("playwright.sync_api")
 from app import release  # noqa: E402
 from tests.release_util import build_bundle, keypair  # noqa: E402
 from tests.test_api import AUTH  # noqa: E402
-from tests.test_browser_p4 import browser, _preconfirm, _start, _watch  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import browser, _preconfirm, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 from tests.test_update_net import FakeGitHub, FakeHelper  # noqa: E402
 
@@ -66,7 +66,7 @@ def test_search_download_and_offer_to_all_pis(env, browser):  # noqa: F811
     assert page.locator('.net-way[data-via="wlan"]').is_visible() and page.locator('.net-way[data-via="lan"]').is_hidden()
     page.fill('#net-form input[name="ssid"]', "Fest-Hotspot")
     page.fill('#net-form input[name="psk"]', "geheim-wlan-123")
-    page.click("#net-form button.pri")
+    _save(page, "#net-form")
     _until(page, "!!document.querySelector('.toast:not(.bad)')")
     assert page.input_value('#net-form input[name="psk"]') == ""
     assert "gespeichert" in (page.get_attribute('#net-form input[name="psk"]', "placeholder") or "")
@@ -145,5 +145,55 @@ def test_keep_line_shows_reason_and_next_try(env, browser):  # noqa: F811
     page.reload()
     page.wait_for_selector("#keep-why")
     assert "Uhrzeit" in page.inner_text("#keep-why") and "(1/3)" in page.inner_text("#keep-when")
+    assert not errs, errs
+    ctx.close()
+
+
+def test_edit_during_save_is_kept(env, browser):  # noqa: F811
+    """Quelle speichern und während der Anfrage eine andere eintippen (dazu ein neues Token): die Antwort überschreibt die
+    neuen Eingaben nicht, sie gelten weiter als geändert (Balken); gespeichert ist der erste Stand."""
+    ctx, page, errs = _admin(browser, env["base"])
+    held = []
+    page.route("**/api/admin/update/net", lambda r: held.append(r) if r.request.method == "PUT" else r.continue_())
+    page.fill('#net-form input[name="repo"]', "erst/quelle")
+    page.fill('#net-form input[name="token"]', "tok_eins_0123456789abcdef")
+    page.click("#net-form [data-savebar-go]")
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "keine Anfrage"
+    page.fill('#net-form input[name="repo"]', "dann/quelle")
+    page.fill('#net-form input[name="token"]', "tok_zwei_0123456789abcdef")
+    held.pop().continue_()
+    _until(page, "!!document.querySelector('.toast:not(.bad)')")
+    page.unroute("**/api/admin/update/net")
+    assert env["c"].get("/api/admin/update/net", auth=AUTH).json()["config"]["repo"] == "erst/quelle"
+    assert page.input_value('#net-form input[name="repo"]') == "dann/quelle"
+    assert page.input_value('#net-form input[name="token"]') == "tok_zwei_0123456789abcdef"
+    _until(page, "!document.querySelector('#net-form [data-savebar]').hidden")
+    assert not errs, errs
+    ctx.close()
+
+
+def test_edit_during_search_save_is_kept(env, browser):  # noqa: F811
+    """«Suchen» speichert zuerst – eine Quelle, die während dieser Anfrage eingetippt wird, gilt weiter als geändert."""
+    ctx, page, errs = _admin(browser, env["base"])
+    held = []
+    page.route("**/api/admin/update/net", lambda r: held.append(r) if r.request.method == "PUT" else r.continue_())
+    page.fill('#net-form input[name="repo"]', "such/eins")
+    page.click("#net-check")
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "keine Anfrage"
+    page.fill('#net-form input[name="repo"]', "such/zwei")
+    with page.expect_response(lambda r: r.url.endswith("/update/net/check")):   # dann ist saved() gelaufen
+        held.pop().continue_()
+    page.unroute("**/api/admin/update/net")
+    assert env["c"].get("/api/admin/update/net", auth=AUTH).json()["config"]["repo"] == "such/eins"
+    assert page.input_value('#net-form input[name="repo"]') == "such/zwei"
+    _until(page, "!document.querySelector('#net-form [data-savebar]').hidden")
     assert not errs, errs
     ctx.close()

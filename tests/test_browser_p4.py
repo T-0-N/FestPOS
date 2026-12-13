@@ -109,6 +109,16 @@ def _confirm(page, pw: str = "geheim", code: str | None = None) -> None:
     page.click(".confirm-dlg .btn.pri")
 
 
+def _save(page, card: str, own: str | None = None) -> None:
+    """Karte mit eigenem «Speichern» speichern: nach einer Änderung über den Balken «Geändert – Verwerfen · Speichern»
+    (T78, der Knopf der Karte weicht solange), sonst mit dem Knopf der Karte."""
+    bar = page.locator(f"{card} [data-savebar]:not([hidden]) [data-savebar-go], {card} + [data-savebar]:not([hidden]) [data-savebar-go]")
+    if bar.count():
+        bar.click()
+    else:
+        page.locator(own or f"{card} button.pri:not([data-savebar-go])").click()
+
+
 def _phone(browser, base, name=None):
     ctx = browser.new_context(viewport={"width": 412, "height": 900})
     if name:                                              # Gerätename schon gesetzt (keine Einführung)
@@ -134,12 +144,20 @@ def _open_table(page, n="3"):
 
 
 def _drag(page, x0, x1, y):
+    """Waagrecht wischen. Die App zählt nur Bewegungen unter 900 ms – unter Last (viele Browser parallel) dauern
+    viele Einzelschritte länger, darum nur drei Zwischenpunkte."""
     page.mouse.move(x0, y)
     page.mouse.down()
-    for k in range(1, 9):
-        page.mouse.move(x0 + (x1 - x0) * k / 8, y)
+    for k in range(1, 4):
+        page.mouse.move(x0 + (x1 - x0) * k / 3, y)
     page.mouse.up()
     page.wait_for_timeout(250)
+
+
+def _cat_is(page, name: str) -> None:
+    """Gewählte Kategorie abwarten (nach dem Wischen zeichnet die App die Kacheln neu)."""
+    from tests.test_browser_receipt import _until
+    _until(page, f"document.querySelector('.cat[aria-pressed=\"true\"]')?.textContent.trim() === {name!r}")
 
 
 def _cat(page) -> str:
@@ -155,10 +173,10 @@ def test_swipe_between_categories(server, browser):
     box = page.locator(".grid .tile").first.bounding_box()
     y = box["y"] + box["height"] / 2
     _drag(page, box["x"] + box["width"] - 10, box["x"] + 20, y)        # nach links wischen, innerhalb EINER Kachel
-    assert _cat(page) == "Essen"
+    _cat_is(page, "Essen")
     assert page.inner_text("#cnt") != page.evaluate("t('app.cart.show_n', {count: 1})"), "Wischen darf nichts bestellen"
     _drag(page, 40, 360, y)                                              # zurück
-    assert _cat(page) == "Getränke"
+    _cat_is(page, "Getränke")
     _drag(page, 40, 360, y)                                              # schon am Anfang: bleibt
     assert _cat(page) == "Getränke"
     page.wait_for_timeout(500)                                           # kurz nach dem Wischen zählt kein Tipp

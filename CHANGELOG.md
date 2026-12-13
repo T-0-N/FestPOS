@@ -8,7 +8,56 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+## [1.2.0]
+
 ### Neu
+- **Ticketing** (eigener Menüpunkt unter «Vorbereiten», ein- und ausschalten unter Kasse & App › Kasse ›
+  Zusatzfunktionen; Recht «Ticketing», bei der Festleitung schon dabei): Vorstellungen mit Ticketkategorien und Preisen, Reservationen aus CSV oder
+  Excel (überschreiben oder ergänzen), Saalplan aus dem Tischplan oder einem eigenen Plan. Am Handheld Vorstellung
+  wählen, suchen (Platz, Name, Telefon, E-Mail, Adresse), reservieren, Reservationen ändern oder von Hand freigeben
+  (Hinweis «nicht abgeholt» ab einstellbaren Minuten vor Beginn) und kassieren – nur die Anzahl ermässigter Tickets
+  angeben. Ticket-Bon pro Platz, wahlweise mit QR-Code für die Prüfung beim Einlass. Ticketkasse und
+  Ticketkontrolle pro Handheld (Gerätefunktionen); ein Handheld nur für den Einlass startet in der Ansicht «Einlass».
+  Reiter Einstellungen, Vorstellungen, Kategorien und Import. **Kategorien als Vorlage:** jede neue Vorstellung
+  übernimmt sie (Marke «Vorlage»), pro Vorstellung lassen sie sich anpassen («eigene»); ändert man die Vorlage, fragt
+  FestPOS, ob die künftigen Vorstellungen, die noch wie die Vorlage sind, mitgehen. **Excel-Vorlage** für den Import
+  mit allen erkannten Spalten und zwei Beispielzeilen. **Vorstellung wechseln** am Handheld: frei, mit
+  Ticketing-PIN (prüft das Handheld auch ohne Verbindung) oder mit der PIN einer Person der Festleitung; jeder Wechsel
+  mit PIN steht im Protokoll. Wird die persönliche Anmeldung ausgeschaltet, gilt die Ticketing-PIN (wird bei Bedarf
+  gleich abgefragt) – mit Hinweis in der Übersicht.
+- **Freibillette** (Ticketing › Freibillette), z.B. für Gönnerinnen und Gönner: meist ohne Namen ausgeben, mit der
+  Anzahl Eintritte gross auf dem Billett, gültig für alle oder eine Vorstellung. Frei gestaltet wie die Bons
+  (Bausteine, Vorlagen, Akzentfarbe) im Format A6 quer, A6 hoch oder als Etikette 105 × 48 mm; als PDF einzeln,
+  4 × A6 auf A4 mit Schnittmarken oder 12 Etiketten pro Bogen (mit Testseite und Verschiebung in mm). Jedes
+  Freibillett hat einen QR-Code, der sich nicht erraten lässt; am Eingang gilt ein Scan für alle Eintritte, eine
+  Kopie zeigt «Bereits eingelöst», verlorene lassen sich sperren. Liste als Excel.
+- **Rolle «Einlass»** (persönliche Anmeldung): darf nur Tickets und Freibillette prüfen. Die Ansicht **Einlass** zeigt
+  die laufende Vorstellung, wie viele eingelassen sind, die Eintritte mit Freibillett und die letzten Scans.
+- **Ticketkasse auf dem Tablet quer:** Saalplan links über die ganze Höhe, rechts Suche, gewählte Plätze (✕),
+  Kategorien, Total und «Bezahlen» – ohne Blatt, das den Plan verdeckt.
+- **Funktionen pro Handheld** (Geräte & Netz › Handhelds & PC, Spalte «Funktionen»): Bestellen am Tisch, an der
+  Theke oder nicht, Ticketkasse, Ticketkontrolle, Gästeanzeige und Mitteilungen senden – an einer Stelle statt
+  verteilt auf Kasse, Gästeanzeige und Tickets. Frühere Zuordnungen gelten weiter.
+- **Mitteilung vom Handheld:** ☰ › «Mitteilung senden» an alle oder ein Handheld (15 Min, 1 Std, bis Schluss); beim
+  Empfang steht, wer von welchem Gerät gesendet hat. Wer darf: mit persönlicher Anmeldung die gewählten Rollen
+  (Kasse & App › Bestell-App, Standard Festleitung), sonst die Handhelds mit der Funktion «Mitteilungen senden».
+- **Handhelds einrichten** (Geräte & Netz › Einstellungen): eine Kachel mit 4 Schritten – WLAN, Fully-App,
+  Einstellungen & Passwort, QR-Code – mit ✓ pro Schritt statt sechs einzelner Karten.
+- **Tischplan-Editor:** Hilfslinien beim Ziehen, neue Tische mit Form und Grösse des zuletzt bearbeiteten,
+  Beschriftungen drehbar; eigene Pläne mit frei platzierten Plätzen fürs Ticketing.
+- **Strichcode pro Produkt** (Produkt › «Strichcode (EAN)», CSV-Spalte `ean`): am Handheld Knopf «EAN» in der
+  Bestellung, jeder gescannte Code legt das Produkt in die Bestellung, die Kamera bleibt offen; unbekannte Codes rot.
+  Prüfziffer und Eindeutigkeit werden geprüft. Braucht die Strichcode-Erkennung von Chrome (Android).
+- **Gästeanzeige** (pro Handheld über die Gerätefunktionen, Link unter Kasse & App › Kasse › Gästeanzeige):
+  zweiter Bildschirm (`kunde.html`) zeigt dem Gast «Zu bezahlen» mit Positionen, nach «Gegeben» Total, Erhalten und
+  Rückgeld, sonst Logo und Willkommen.
+- **Verkauf nach Gewicht** (Produkt › «Nach Gewicht (Preis pro kg)»): am Handheld Gewicht in Gramm eintippen
+  oder Schnellwahl, Betrag auf 5 Rappen gerundet; Gewicht und Preis pro kg auf Bon, Quittung, Journal und CSV. Keine
+  Waage angeschlossen – ob eine geeichte Waage nötig ist, prüft der Betreiber.
+- **Theke** (pro Handheld über die Gerätefunktionen; Abholbon unter Kasse & App › Kasse › Mitnehmen und
+  Theke): ohne Tischeingabe gleich zu den Produkten, jede Bestellung mit Abholnummer («Theke 17», MWST wie vor Ort).
+  Mit eingeschaltetem «Mitnehmen» oben in der Bestellung «Hier essen | Mitnehmen»; der Standard für neue Bestellungen
+  wird am Handheld eingestellt.
 - **Persönliche Anmeldung am Handheld** (Verwaltung › Kasse & App › Bestell-App, statt PIN fürs Gerät): jede Person
   meldet sich mit Namen bzw. Kürzel und eigener PIN an; der Server prüft die PIN, ohne Verbindung kommt nur wieder
   hinein, wer schon an diesem Gerät angemeldet war. Personal direkt am Handheld erfassen: «Neu hier?» mit Freigabe
@@ -69,7 +118,82 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 - **Menüs aus Bestandteilen** (freiwillig, Produkte › Menüs): feste Bestandteile und Auswahl («Getränk»); jeder
   Bestandteil auf den Bon seiner Station, Umsatz und MWST auf dem Menü, Restmenge bei den Bestandteilen.
 
+- **Hinweis zur Verantwortung des Betreibers in der Verwaltung**: Übersicht, bis ein Admin ihn bestätigt
+  (Protokoll); kurz bei MWST, Quittung, Tagesabschluss, Saison-Archiv, Vorlagen der QR-Bestellung, Ersteinrichtung,
+  im Abschluss-PDF und im Archiv.
+- **Küchen-Monitor, Einstellungen und Auswertung**: pro Station die Minuten bis orange und rot sowie «Tisch auf
+  der Abholanzeige» (Drucker › Bearbeiten); Hinweis am Monitor, wenn die Bons der Station umgeleitet sind; der
+  Bildschirm am Pi zeigt wahlweise Küchen-Monitor oder Abholanzeige statt der Statusanzeige; Zeit bis «Fertig» pro
+  Station im Tagesabschluss und in der Auswertung der Saison. Am Monitor: Position antippen = abhaken, Leiste «Offen»
+  mit den Mengen pro Produkt (pro Monitor ein/aus), Filter und Zwischenzeilen nach Lieferzeit, Ton und grüner Rand bei
+  neuer Bestellung. Station «Nur Monitor (ohne Bon)»: Papier nur als Ersatz, wenn kein Monitor offen ist. «Meldung ans
+  Handheld»: bei «Fertig» vibriert das Handheld, das bestellt hat, und zeigt «Tisch 7 – Küche».
+- **Paket für die Steuerprüfung** (Verwaltung › Tagesabschluss, nur Admin): alle Aufzeichnungen eines Zeitraums
+  als ZIP mit offenen CSV-Dateien, Tagesabschlüssen, Stammdaten, Protokoll und Inhaltsangabe mit SHA-256; ohne PIN,
+  Schlüssel und Zahlungslinks; `tools/archiv.py` prüft es am PC. Das Saison-Archiv enthält neu auch das Protokoll.
+  Mit Preisverlauf (`stammdaten/preisverlauf.csv`): jede Änderung von Preis oder «aktiv» aus Verwaltung und CSV-Import.
+- **Verfahrensdokumentation als Vorlage** (Verwaltung › Tagesabschluss, nur Admin): PDF aus dem Stand der
+  Anlage (Version, Updates, Drucker, Geräte mit Namen, Einstellungen, Quittungen, Benutzer, Abläufe) mit Zeilen für Ergänzungen und
+  Seite zum Unterschreiben – der Betreiber prüft und ergänzt sie.
+- **MWST-Nummer prüfen** (Kasse › MWST): Warnung bei falscher Form oder Prüfziffer der UID und ohne Zusatz
+  «MWST» – speichern geht trotzdem; Hinweis zur Umsatzgrenze der MWST-Pflicht als Orientierung ohne Gewähr.
+- **Hilfe für die MWST-Abrechnung** (Verwaltung › Tagesabschluss): Umsatz und MWST pro Quartal, Semester, Jahr
+  oder frei gewählter Periode aus den Tagesabschlüssen, effektiv oder mit Saldosteuersätzen, Ziffern des
+  ESTV-Formulars zur Orientierung, als CSV – ohne Gewähr. Umsätze ausserhalb FestPOS und Vorsteuer lassen sich für die
+  Berechnung eintippen (nicht gespeichert).
+- **Abschlüsse signiert**: jeder neue Tagesabschluss mit Ed25519, verkettet; öffentlicher Prüfschlüssel mit
+  Fingerabdruck in der Verwaltung, im Abschluss-PDF und in der Verfahrensdokumentation; `tools/archiv.py --schluessel`
+  prüft Saison-Archiv und Prüfungs-Paket ohne Pi.
+- **Aufbewahrung**: Passwort-Blatt zum Saison-Archiv, Hinweis auf zwei Kopien an verschiedenen Orten, Datum der
+  letzten Prüfung eines Archivs und Erinnerung in der Übersicht, wenn ein Jahr lang keines geprüft wurde.
+- **Prüfliste für den Betreiber** (Tagesabschluss › Paket für die Steuerprüfung): PDF mit 14 Punkten zum Abhaken
+  und dem Stand dieser Anlage pro Punkt – für Kassier und Revisionsstelle, ohne Bestätigung durch FestPOS.
+- **Allergene und Altersgrenze am Handheld**: «i» auf der Kachel, lange drücken zeigt die Allergene unter
+  den Optionen (auch bei Produkten ohne Optionen). Neue Einstellung «Altersprüfung am Handheld» (Kasse › Zusatzfunktionen,
+  Standard aus): Altersgrenze zuoberst im Blatt und Rückfrage «Alter geprüft – senden» beim Senden. Nur Erinnerung.
+- **Allergene und Altersgrenze pro Produkt**: 14 Hauptallergene und «ab 16 / ab 18» in der Verwaltung,
+  CSV-Spalten `allergene` und `ab_alter`, Aushang als PDF. In der QR-Bestellung: «i» beim Produkt zeigt die Allergene,
+  mit Altersprüfung «Ab 16 Jahren» beim Produkt und ein Hinweis im Warenkorb.
+- **Mitnehmen mit Abholnummer** (Kasse & App › Kasse › Mitnehmen, Standard aus): Knopf «Mitnehmen» bei der
+  Tischeingabe; der Pi vergibt pro Festtag eine Abholnummer (über alle Handhelds eindeutig), die Kasse zeigt sie gross,
+  Küchenbon, Monitor und Abholanzeige zeigen «Mitnehmen 17»; nie offener Tisch. Freiwillig ein Abholbon für den Gast,
+  mit eigenem Drucker pro Handheld möglich. MWST: pro Kategorie und Produkt ein Satz beim Mitnehmen; Journal und
+  Bestell-CSV (neue Spalte `mitnehmen` am Schluss) zeigen es. Welche Sätze gelten, entscheidet der Betreiber (ohne Gewähr).
+- **Auf Rechnung mit QR-Rechnung** (Tagesabschluss › Rechnungen): Rechnung zu einer Bestellung mit fortlaufender
+  Nummer und Zahlteil (Swiss QR Code, QR- oder RF-Referenz), Zahlart «Rechnung» (kein Bargeld im Kassensturz),
+  offene Posten, bezahlt von Hand oder per camt.054-Datei der Bank, Konto «Forderungen» im Buchhaltungs-Export.
+  Am Handheld: Zahlart «Rechnung» mit «Rechnung an (Name oder Firma)», der Name steht im Dialog «Rechnung erstellen».
+  Offener Tisch auf Rechnung (Offene Tische › Abrechnen › «Auf Rechnung …»): Sammelrechnung mit allen Positionen,
+  bereits Bezahltes abgezogen. Zahlungserinnerung als PDF (gleiche Referenz, ohne Gebühren), Anzahl in der Liste.
+
+- **Andere Geräte**: Anleitung nennt 58-mm-Drucker, Drucker anderer Hersteller, USB über Druckserver,
+  Tablets und kleine Handys; automatische Tests dafür.
+
+- **Anlage übergeben** (Wartung › Sicherung, nur Admin): für den Verleih an einen anderen Veranstalter – erst
+  wenn alles abgeschlossen, archiviert und exportiert ist; löscht die Daten des bisherigen Veranstalters in einem
+  Schritt und erstellt ein Übergabeprotokoll (PDF) zum Unterschreiben. Der neue Betreiber signiert seine Abschlüsse
+  mit einem eigenen Prüfschlüssel (neuer Fingerabdruck im Protokoll).
+
+- **Abrechnung von Karte und TWINT einlesen** (Tagesabschluss › Kassensturz): CSV-Export des Anbieters wählen,
+  FestPOS erkennt die Spalten, zeigt die Zahlungen pro Tag und die Abweichung zur Kasse und übernimmt den Betrag auf
+  Wunsch in den Kassensturz. Jede Zahlung wird einer Buchung der Kasse zugeordnet; was nur auf einer Seite steht,
+  ist aufgelistet.
+
+- **Einstieg für neue Veranstalter**: Karte «Erster Anlass» in der Übersicht mit den Schritten bis zum ersten
+  Fest; vier Vorlagen der Preisliste (Festwirtschaft, Bar, Kuchenstand, Hofladen) mit Beispielpreisen; Abschnitte
+  «Erster Anlass» und «Für den Kassier» in der Anleitung.
+
 ### Geändert
+- **Bons & Quittung:** auch **Abholbon**, **Ticket** und **Gutschein** lassen sich im Bon-Baukasten gestalten
+  (Bausteine, Vorlagen «Standard», «Mit Logo», «Kompakt», Freitext, Bild, QR-Code, gemeinsames Bon-Logo). Ohne
+  Änderung drucken sie wie bisher; TEST und NACHDRUCK stehen jetzt immer zuoberst.
+- **Gästeanzeige:** zeigt schon beim Aufnehmen jede angetippte Position mit Total, Vermerk «noch nicht bestellt».
+- **Auswertung:** Abschnitte lassen sich zuklappen (bleibt gemerkt); neu **Als PDF** mit den Kennzahlen und den
+  aufgeklappten Abschnitten.
+- **Verwaltung:** Knöpfe zum Erstellen (Gerät, Drucker, Produkt, Person, Benutzer, Rolle) stehen überall oben rechts
+  in der Kachel ihrer Liste statt mal im Seitenkopf, mal in der Kachel.
+- Doku: **Verantwortung des Betreibers** im README und in der Anleitung – FestPOS gibt keine Gewähr, dass ein
+  Einsatz dem geltenden Recht entspricht; dafür ist allein der Betreiber verantwortlich.
 - **Swap nur im Arbeitsspeicher (zram):** Raspberry Pi OS schreibt sonst ab und zu Seiten nach `/var/swap` auf die
   SD-Karte («zram+file»). Jetzt nur noch zram, die Datei wird gelöscht; gilt ab dem nächsten Neustart.
 - **Speicher knapp:** Der Kernel beendet zuerst Statusanzeige und Gästedienst, die Datenbank und die Kasse zuletzt.
@@ -84,6 +208,77 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   sind auf dem neuesten Stand. An der Bedienung ändert sich nichts.
 
 ### Behoben
+- Anleitung «Logo»: das Logo lässt sich mit dem Baustein «Logo» auf Bons und Quittungen drucken; die Übergabe
+  der Anlage löscht auch das Bon-Logo.
+- Verwaltung › Bestellungen: der Umschalter «Seit letztem Abschluss / Alle» war bei 360 px breiter als der Bildschirm.
+- Nach einer Durchsicht der neuen Funktionen: Einlass-Prüfung und Verkauf gegen gleichzeitige Änderungen gesichert;
+  Nachdruck eines stornierten Tickets als «STORNO» ohne QR-Code; Excel-Import mit Datumssystem 1904, mehreren
+  Blättern und Grössengrenze, unlesbare Daten werden gemeldet; «Überschreiben» ohne Reservation in der Datei wird
+  abgelehnt; freie Plätze zählen nur im aktuellen Saalplan; Personendaten vergangener Vorstellungen lassen sich auch
+  ohne Saisonabschluss löschen; Tischplan-Editor speichert vor dem Bereichswechsel; Gästeanzeige ohne stornierte
+  Positionen, meldet sich alle 5 Minuten neu und zeigt bei hängender Verbindung «offline»; Strichcode-Scan meldet
+  nur Erfolg, wenn das Produkt dazukam, und nimmt nur Ziffern 0–9 an; Gewichtsprodukte zeigen Allergene und
+  Alterscheck und lassen sich nicht über die QR-Bestellung bezahlen; Theke fragt bei ungesendeten Produkten eines
+  Tisches nach; Kartenabgleich führt Zahlung und Rückzahlung getrennt; MWST-Bericht lehnt weitere Umsätze ohne Satz
+  ab und exportiert CSV nur mit gültigen Ergänzungen; Preisverlauf enthält Wechsel auf «pro kg» aus dem CSV-Import;
+  Rechnung: Mahnungstext bleibt über dem Zahlteil, Dateiname passt zum Inhalt; Sammelrechnung offener Tische in
+  einem Schritt; Verfahrensdoku bricht lange Gerätelisten auf die nächste Seite um; Übergabe löscht auch Tickets.
+- Zweite Durchsicht Tickets und Saalplan: Plätze unabhängig von Gross-/Kleinschreibung bei A–Z («a1» = «A1», wie die Datenbank); ein stornierter
+  QR-Code zeigt beim Einlass «storniert», auch wenn der Platz neu verkauft ist; Reservationen nur für Vorstellungen,
+  die weder vorbei noch geschlossen sind; gleichzeitige Änderungen derselben Reservation werden erkannt (die zweite
+  bekommt «inzwischen geändert»); ein Verkauf mit derselben Nummer gilt auch nach einer Änderung des Plans als schon
+  gebucht; Import: Plätze mit Leerzeichen oder Strich im Namen, Datumsangaben, Trennzeichen und dünn besetzte
+  Excel-Blätter robuster; «Überschreiben» nur mit bekannten Plätzen. Saalplan-Editor: lange Reihen werden
+  umgebrochen, Speichern nacheinander. Handheld: «Nochmals laden», wenn die Vorstellungen nicht geladen werden
+  konnten; die gewählte Vorstellung gilt nur bis Mitternacht, auch wenn die App offen bleibt; der Verkauf meldet das
+  gezeigte Total (Preisänderung wird vermerkt); Strichcode-Scan nimmt zuerst den genauen Code; ein geschlossener
+  Scanner wertet kein Bild mehr aus; Gewichtsprodukte mit Lieferzeit fragen die Lieferzeit. Verwaltung: Ticket-MWST
+  auch «Beherbergung», keine negativen Ticketpreise, keine doppelte Vorstellung bei Doppelklick, MWST-Bericht zeigt
+  eingegebene Beträge auch ohne Abschluss. Sammelrechnung eines Tisches: Rechnung, Zahlung und Schliessen in einer
+  Transaktion; ändert sich der Tisch inzwischen, wird nichts gebucht. Kartenabgleich: Storno einer Bestellung mit
+  mehreren Zahlarten steht anteilig pro Zahlart; schneller bei vielen gleichen Beträgen. Übergabe: zwei gleichzeitige
+  Übergaben erkennen den neuen Prüfschlüssel. Preisverlauf mit Spalten «pro kg» alt/neu. Excel-Import lehnt Einträge
+  nach Spalte 200 ab, statt sie wegzulassen; Saalplan speichert beim Bereichswechsel auch, was während des Speicherns
+  geändert wurde.
+- Prüfung der Tagesabschlüsse: neue Signaturen (`v2:`) decken auch Wechselgeld und Kartenbeträge ab; eine entfernte
+  Signatur nach dem ersten signierten Abschluss gilt als falsch; beschädigte Bestell-CSV ergeben «falsch» statt eines
+  Abbruchs. `tools/archiv.py` meldet einen Fehler, wenn signierte Abschlüsse ohne Prüfschlüssel vorliegen oder
+  `abschluesse.json` beschädigt ist; mit `--schluessel` muss jeder Abschluss ab `--signiert-ab` (Vorgabe 1, Nummer
+  in der Verfahrensdokumentation) signiert sein, die Archiv-Prüfung auf dem Pi nimmt den Beginn aus der eigenen
+  Datenbank; `--abschluesse VON-BIS` meldet fehlende Abschlüsse, ein Paket ohne Abschlüsse gilt mit `--schluessel`
+  als Fehler; ohne eigenen Beginn der Signaturen (nach der Übergabe) meldet die Archiv-Prüfung auf dem Pi Abschlüsse
+  ohne Signatur als «nicht prüfbar». Der Tagesabschluss erkennt auch gleichzeitig getauschte Zahlarten. Ältere Signaturen bleiben gültig.
+- Rechnungen: nur für Bestellungen, die noch in keinem Abschluss stehen und nicht über Payrexx bezahlt sind; die
+  Zahlart einer Bestellung mit offener Rechnung lässt sich nicht mehr ändern; die Angaben des Vereins werden pro Rechnung
+  festgehalten (spätere Änderungen betreffen nur neue Rechnungen); camt.054 in anderer Währung bleibt offen. «Rechnung»
+  am Handheld prüft in derselben Änderung, ob inzwischen über Payrexx bezahlt wurde. Wird eine Kartenzahlung erst
+  nach der Rechnung bestätigt, meldet die Rechnungsliste das zum Prüfen (nicht bei voller Rückerstattung). Ist eine
+  Payrexx-Zahlung ganz zurückerstattet (ausgeführt), lässt sich nach dem Ändern der Zahlart wieder eine Rechnung erstellen. Eine wiederholte Bestätigung einer ganz zurückerstatteten Zahlung setzt die Zahlart nicht mehr auf Payrexx zurück.
+- Abgleich Karte/TWINT: Status wie «nicht bezahlt», «unsuccessful», «abgelehnt» oder «ausstehend» zählen nicht als
+  Zahlung, auch bei Rückerstattungen; Trinkgeld wird auf beiden Seiten gleich gerechnet, auch bei «Betrag inkl.
+  Trinkgeld» oder «pourboire compris» (nicht aber bei «excluding tip»; «including tip (excluding fees)» zählt als
+  inklusive) und bei negativen Beträgen. Allergene: «aucun», «nessuno»
+  und «ingüns» gelten wie «keine».
+- Übergabe: das Protokoll entsteht vor dem Löschen; ändert sich in der Zwischenzeit etwas, wird nichts gelöscht.
+- Der Tischname «@M» ist reserviert (Mitnehmen); ein bestehender Tisch dieses Namens heisst nach dem Update «M»
+  (vergeben: `M-2`, `M-3` …), ein offener Tisch geht mit (auch ohne Tisch in der Liste; dann wird er eingetragen). Saison abschliessen löscht nur, wenn Rechnungen, Quittungen und
+  Kopien seit dem Archiv unverändert sind – der Stand wird vor der Prüfung festgehalten und beim Löschen verglichen. Paket für die Steuerprüfung: Abschlüsse über Mitternacht gehören zu beiden Tagen.
+- Küchen-Monitor: Einstellungen mehrerer Stationen überschreiben sich nicht mehr; ausgeblendete Positionen verhindern
+  «ganzes Ticket fertig»; Positionen per Tastatur abhakbar. Abholbon ohne Menü-Bestandteile.
+- **Nicht gespeicherte Einstellungen:** Auf Seiten mit eigenem «Speichern» pro Karte (z.B. Tickets, MWST, Rechnungen,
+  Geräte › Einstellungen, Netz, Drucker-Netz, Zugang) fehlte der Hinweis, dass noch nicht gespeichert ist, und beim
+  Verlassen kam keine Rückfrage. Jetzt erscheint überall derselbe Balken «Geändert – Verwerfen · Speichern»; speichert
+  eine andere Karte und zeichnet die Seite neu, bleiben die Eingaben der übrigen Karten stehen.
+- **Mitteilung an die Handhelds:** In der Übersicht liess sich kein Text eingeben – die Seite frischt alle 5 Sekunden
+  auf und löschte dabei das Feld. Solange etwas eingetippt und noch nicht gesendet ist, wartet das Auffrischen jetzt.
+- **Mitteilung am Handheld:** Tippen neben das Fenster verwies auf «Abbrechen», den es dort nicht gibt. Der Hinweis
+  nennt jetzt den Knopf, der das Fenster schliesst («OK, gelesen»), und hebt ihn hervor.
+- **Tischplan:** Einen gedrehten Tisch vergrössern oder verkleinern verschob ihn, und der Anfasser sass nicht an der
+  Ecke. Jetzt dreht der ganze Tisch samt Anfassern (die Nummer bleibt gerade), die gegenüberliegende Ecke bleibt stehen.
+- **Bons gestalten am Handy:** Die Vorschau schob sich beim Scrollen über die Karte darunter (z. B. «TEST /
+  Umgeleitet»); einspaltig scrollt sie jetzt normal mit.
+- **Fehlermeldungen in Fenstern der Verwaltung** (z. B. Import der Reservationen) lagen hinter dem Fenster; sie
+  erscheinen jetzt darin und bleiben nach dem Schliessen noch kurz stehen.
 - **Drucker-Netz:** Nach dem Speichern konnte für einige Sekunden noch die vorherige Einstellung gelten.
 - **Teilen pro Person:** Wurde die nächste Person kassiert, während die vorherige Zahlung noch zum Server unterwegs war, kam die neue Zahlung nie an – in der Abrechnung fehlte sie bei ihrer Zahlart (z.B. TWINT).
 - **Sicherung:** Nach «Ausgedruckt und aufbewahrt» fragte «Einspielen» doppelt nach und schickte die Sicherung zweimal; dabei konnte das eben eingetippte Passwort wieder verschwinden.
@@ -91,6 +286,11 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   (bisher erst nach dem Neuladen).
 - **«Zugangsdaten fehlen: GitHub-Token»** nach dem Einspielen einer Sicherung auch bei einem öffentlichen Repo. Das
   Projekt-Repo braucht keinen Token, ebenso ein Repo, das schon einmal ohne Token geantwortet hat.
+
+### Bekannte Einschränkungen
+- **Payrexx ist weiterhin ungetestet.** Alles mit Payrexx (Karte/TWINT mit NFC samt App «FestPOS Tap»,
+  QR-Bestellung am Tisch, Rückerstattungen) lief noch nie gegen ein echtes Payrexx-Konto. Vor dem Einsatz:
+  `docs/testplan-payrexx.md`.
 
 ## [1.1.3]
 

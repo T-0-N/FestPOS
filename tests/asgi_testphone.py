@@ -7,6 +7,7 @@ anderen Rechner im Netz (nicht vom Pi selbst). Gestartet mit «uvicorn tests.asg
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 from functools import lru_cache
 
 from cryptography import x509
@@ -17,13 +18,18 @@ from cryptography.x509.oid import NameOID
 from app.main import app as festpos
 
 
+def serial_of(name: str) -> int:
+    """Seriennummer des Test-Zertifikats: aus dem Namen, damit Tests das Gerät eintragen können (hex wie app/certs.py)."""
+    return int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") | 1
+
+
 @lru_cache(maxsize=16)
 def _der(name: str) -> bytes:
     key = ec.generate_private_key(ec.SECP256R1())
     subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
     now = dt.datetime.now(dt.timezone.utc)
     cert = (x509.CertificateBuilder().subject_name(subj).issuer_name(subj).public_key(key.public_key())
-            .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(days=1))
+            .serial_number(serial_of(name)).not_valid_before(now - dt.timedelta(days=1))
             .not_valid_after(now + dt.timedelta(days=900)).sign(key, hashes.SHA256()))
     return cert.public_bytes(serialization.Encoding.DER)
 

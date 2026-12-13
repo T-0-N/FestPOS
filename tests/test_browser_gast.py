@@ -224,3 +224,38 @@ def test_same_choice_in_two_groups(shop, browser):  # noqa: F811
     assert cart[0]["picks"] == [[0, "Beilage", "Reis"], [1, "Extra", "Pommes"]] and cart[0]["options"] == ["Reis", "Extra: Pommes"], json.dumps(cart)
     assert not [e for e in errs if "Failed to load resource" not in e], errs
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [412, 360])
+def test_allergens_and_age(shop, browser, width):  # noqa: F811
+    """T56/T57 in der QR-Bestellung: «i» öffnet Allergene, Altersgrenze (nur mit Altersprüfung) und Hinweis im Warenkorb."""
+    base, gbase, c, fake = shop
+    prods = c.get("/api/admin/products", auth=AUTH).json()
+    beer = next(p for p in prods if not p.get("options"))
+    assert c.put(f"/api/admin/products/{beer['id']}/info", auth=AUTH,
+                 json={"allergens": ["gluten", "sulphites"], "min_age": 16}).status_code == 200
+    c.put("/api/admin/settings", auth=AUTH, json={"age_check": True})
+    try:
+        ctx = browser.new_context(viewport={"width": width, "height": 892}, has_touch=True, locale="de-CH")
+        page = ctx.new_page()
+        errs = _watch(page)
+        page.goto(gbase + _url("7"))
+        row = page.locator(".g-p", has_text=beer["name"])
+        row.wait_for()
+        assert "Ab 16 Jahren" in row.inner_text()
+        row.locator(".g-i").click()
+        page.wait_for_selector(".sheet .pinfo")
+        info = page.inner_text(".sheet")
+        assert "Gluten" in info and "Ausweis" in info and page.locator(".sheet [data-act=sheet-add]").count() == 0
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        page.click(".sheet [data-act=sheet-close]")
+        row.locator("[data-act=plus]").click()
+        page.click(".g-foot .go")
+        page.wait_for_selector(".g-age")
+        assert "ab 16 Jahren" in page.inner_text(".g-age") and _greens(page) == 1
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        assert not [e for e in errs if "Failed to load resource" not in e], errs
+        ctx.close()
+    finally:
+        c.put("/api/admin/settings", auth=AUTH, json={"age_check": False})
+        c.put(f"/api/admin/products/{beer['id']}/info", auth=AUTH, json={"allergens": None, "min_age": None})

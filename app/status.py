@@ -104,7 +104,7 @@ def lamp() -> dict:
     bad: list[dict] = []
     wait: list[dict] = []
     for r in ps.queue_status_cached(rt.store):
-        if not r["enabled"]:                    # ausgeschaltet = nicht im Einsatz (wie die Statusanzeige)
+        if not r["enabled"] or r.get("monitor_only"):   # ausgeschaltet bzw. nur Monitor (T65 E4): kein Papier
             continue
         chk, name = rt.monitor.printers.get(r["id"], {}), r["name"]
         if rt.spooler.is_down(r["id"]) or chk.get("online") is False:
@@ -133,7 +133,7 @@ def lamp() -> dict:
 
 def _monitor_printers() -> list[dict]:
     rows = ps.queue_status(rt.store)
-    return [{"id": r["id"], "host": r["host"], "port": r["port"], "enabled": bool(r["enabled"]),
+    return [{"id": r["id"], "host": r["host"], "port": r["port"], "enabled": bool(r["enabled"]) and not r.get("monitor_only"),
              "busy": bool(r["pending"] or r["printing"]),     # nur abfragen, wenn nichts zu drucken
              "status_seen": bool(r.get("status_seen"))} for r in rows]
 
@@ -291,7 +291,7 @@ def _status_data(local: bool = False, user: dict | None = None) -> dict:
     _with_print(recent)
     printers = []
     for r in ps.queue_status_cached(rt.store):
-        if not r["enabled"]:                    # ausgeschaltet = nicht im Einsatz: nicht auf der Statusanzeige
+        if not r["enabled"] or r.get("monitor_only"):   # ausgeschaltet / nur Monitor: nicht auf der Statusanzeige
             continue
         chk = rt.monitor.printers.get(r["id"], {})
         printers.append({"name": r["name"], "enabled": bool(r["enabled"]), "down": rt.spooler.is_down(r["id"]),
@@ -391,6 +391,9 @@ async def status(request: Request):
     data = await db(_status_data, local, user)
     # Links zu Bestell-App und Verwaltung – nie am Bildschirm des Pi (dort gibt es kein Zurück)
     data["viewer"] = "user" if user else ("kiosk" if local else "device")
+    if local and not user:                          # Bildschirm am Pi: Küchen-Monitor oder Abholanzeige statt Status (T65)
+        from . import display
+        data["screen"] = await db(display.view)
     # (auch nicht, wenn sich jemand am Pi anmeldet)
     # Handheld mit Rolle «Nur Statusanzeige»: kein Weg zur Bestell-App
     info = devices.client_cert(request) if not local and devices.via_phone(request) else None

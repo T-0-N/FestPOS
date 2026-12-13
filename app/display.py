@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import time
 
@@ -46,6 +47,22 @@ def _display_cfg(node: str) -> dict:
     c.update(_load("display_cfg").get(node) or {})
     c.update(_load(f"display_cfg.{node}"))
     return c
+
+
+VIEW_RE = r"^(status|kds:\d{1,9}|pickup:\d{1,9})$"
+
+
+def view() -> str:
+    """Was der Bildschirm dieses Pi zeigt (T65 E2): «status» (Statusanzeige), «kds:<Station>» (Küchen-Monitor) oder
+    «pickup:<Station>» (Abholanzeige). Der Kiosk lädt immer die Statusanzeige; die leitet weiter (status.js, kds.js)."""
+    v = str(_display_cfg(Config.node).get("view") or "status")
+    if not re.match(VIEW_RE, v):
+        return "status"
+    kind, _, sid = v.partition(":")
+    if kind in ("kds", "pickup") and not (sid.isdigit() and rt.store.scalar("SELECT 1 FROM printers WHERE id=?",
+                                                                            (int(sid),))):
+        return "status"                                # Station gelöscht: sonst leitet der Monitor endlos um
+    return v
 
 
 def screen_in_use(node: str) -> bool:
@@ -138,6 +155,7 @@ class DisplayIn(BaseModel):
     rotate: int = Field(default=0)
     size: str = Field(default="", pattern=SIZE_RE)
     cursor: str = Field(default="auto", pattern="^(auto|on|off)$")   # Mauszeiger: auto = nur bei HDMI
+    view: str | None = Field(default=None, pattern=VIEW_RE)          # T65: Inhalt (None = unverändert)
 
 
 class DisplayActionIn(BaseModel):
@@ -158,7 +176,8 @@ async def get_display():
             # ram_small: weniger als 4 GB – die Verwaltung warnt, sobald ein Bildschirm gewählt oder angeschlossen ist
             out.append({"node": n, "here": n == Config.node, "cfg": _display_cfg(n), "status": st,
                         "ram_small": system.ram_small(system._info_of(n, now)[0])})
-        return {"types": {k: i18n.t(v) for k, v in DISPLAY_TYPES.items()}, "nodes": out}
+        stations = rt.store.query("SELECT id, name FROM printers WHERE enabled=1 ORDER BY id")
+        return {"types": {k: i18n.t(v) for k, v in DISPLAY_TYPES.items()}, "nodes": out, "stations": stations}
     return await db(run)
 
 
@@ -172,7 +191,8 @@ async def put_display(node: str, d: DisplayIn):
     if d.rotate not in (0, 90, 180, 270):
         raise HTTPException(422, i18n.t("err.display.rotate"))
     await db(_check_node, node)
-    return await db(_display_update, node, type=d.type, rotate=d.rotate, size=d.size, cursor=d.cursor)
+    extra = {"view": d.view} if d.view else {}
+    return await db(_display_update, node, type=d.type, rotate=d.rotate, size=d.size, cursor=d.cursor, **extra)
 
 
 @admin_router.post("/display/{node}/touch")

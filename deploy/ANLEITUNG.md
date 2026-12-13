@@ -3,6 +3,12 @@
 Start mit **einem Raspberry Pi**. Später lässt sich das System ohne Neuinstallation auf
 **drei Pis** erweitern (ausfallsicher). Alle Daten bleiben dabei erhalten.
 
+> **Verantwortung des Betreibers:** FestPOS wird ohne Gewähr zur Verfügung gestellt und macht keine Zusage, dass ein
+> Einsatz dem geltenden Recht entspricht (Buchführung, Aufbewahrung, MWST, Datenschutz, Lebensmittel- und
+> Jugendschutzrecht). Dafür ist allein der Betreiber verantwortlich. Hinweise auf Gesetze in dieser Anleitung sind
+> keine Rechtsberatung. Mehr dazu im README, Abschnitt «Verantwortung des Betreibers». Die Verwaltung zeigt den
+> Hinweis in der Übersicht, bis ein Admin ihn mit «Gelesen und verstanden» bestätigt (steht im Protokoll).
+
 ## Schnellstart
 
 **Was es braucht:** Raspberry Pi 5 (2 GB genügen ohne Bildschirm am Pi; mit Bildschirm am Pi 4 GB oder mehr) mit Netzteil und SD-Karte (32 GB, «High Endurance»), Bondrucker
@@ -19,7 +25,8 @@ Internet braucht der Pi nicht.
    oder `https://192.168.55.10/` öffnen, den Einrichtungscode vom Bildschirm des Pi eingeben, «Weiter, Weiter,
    Fertig» (Kapitel 2). `ca.key` auf einen USB-Stick legen, Pi neu starten.
 3. **Anmelden:** am Festplatz `https://192.168.55.10:8443/admin.html`, Benutzer `admin` mit dem Notfall-Passwort aus
-   Schritt 2. Drucker, Produkte und Tische einrichten (Kapitel 3).
+   Schritt 2. Drucker, Produkte und Tische einrichten (Kapitel 3); die Karte **«Erster Anlass»** in der Übersicht
+   führt durch die Schritte (Abschnitt «Erster Anlass»).
 4. **Handhelds:** pro Gerät einmal über die Verwaltung einrichten (Kapitel 4).
 5. **Später auf 3 Pi:** Verwaltung › Geräte & Netz › Pi › «Auf 3 Pi erweitern» – Pi A schreibt die Karten für
    Pi B und C selbst (USB-Kartenleser), Kapitel «Später: Erweitern auf 3 Pis».
@@ -417,6 +424,24 @@ Mit Papier: `2 0x12` und `4 0x12`. Papier heraus, **Deckel zu**: `2 0x32` und `4
 Papier `TimeoutError`, ist «Quittungsbetrieb (Zustand BUSY)» noch falsch. In der Verwaltung › Geräte & Netz › Drucker › **Status**
 und auf der Statusanzeige steht dann innert etwa 20 Sekunden «Papier leer».
 
+### Andere Drucker, andere Geräte, kleine Anlage (T59)
+Was FestPOS unterstützt – geprüft mit automatischen Tests, an echten Geräten nur mit Pi 5, TM-T20III und XCover 7;
+alles andere vor dem ersten Anlass selbst ausprobieren (Testmodus):
+- **58-mm-Drucker:** Verwaltung › Geräte & Netz › Drucker › Bearbeiten › **Zeichen pro Zeile 32** (80 mm mit
+  kleiner Schrift: 42). Texte werden auf diese Breite umbrochen, Logo und Bilder auf 384 Punkte verkleinert.
+- **Drucker anderer Hersteller:** nötig sind ESC/POS über das Netz (Port 9100, «Raw»/«JetDirect») und Zeichensatz
+  PC858 (Umlaute, €). Beantwortet der Drucker die Statusabfrage (DLE EOT) nicht, druckt FestPOS trotzdem – meldet
+  aber leeres Papier oder offenen Deckel nicht. Den Signalton und den Schnitt kennen nicht alle Modelle.
+- **USB-Drucker:** nicht direkt am Pi (Entscheid: kein zusätzlicher Dienst mit eigener Freigabe in der Firewall);
+  stattdessen einen kleinen **USB-zu-LAN-Druckserver** mit «Raw»-Port 9100 davor schalten – für FestPOS ist der Drucker
+  dann ein Netzdrucker.
+- **Handhelds und Tablets:** die Bestell-App läuft in Chrome auf Android (als App auf dem Startbildschirm), auch auf
+  Tablets hoch und quer und auf kleinen Handys ab 360 px Breite. Fully Kiosk Browser braucht es nur für Kiosk-Betrieb,
+  Akkustand, Helligkeit und automatisches Erneuern. Das Gerätezertifikat (Abschnitt 4) muss sich installieren
+  lassen; iPhone und iPad sind nicht geprüft.
+- **Kleine Anlage:** ein Pi genügt (Abschnitt 1, später auf 3 Pi erweiterbar). Betrieb ganz **ohne Pi** (nur ein
+  Tablet) ist nicht vorgesehen: Kassenbuch, Druck und Prüfsummen laufen auf dem Pi.
+
 ## 3. Am Festplatz anschliessen und einrichten
 
 Pi an den Switch, Strom an. Nach ca. 1 Minute ist er unter **https://192.168.55.10** erreichbar.
@@ -438,12 +463,22 @@ Die Leiste bleibt beim Scrollen stehen; die Gruppen lassen sich mit einem Klick 
 oben nur die aktuelle Seite mit dem Menü-Knopf ☰. Manche Seiten haben oben Reiter (am Handheld eine Zeile zum
 Wischen), seit T34 vor allem:
 - **Kasse & App:** Veranstalter (Name, Währung, Sprache, Tisch/Platz, Logo) · Kasse · Bestell-App · Bons & Quittung
-- **Geräte & Netz:** Pi · Handhelds & PC · Einstellungen (Fully, Einrichtungs-QR, WLAN, Gültigkeit, feste IP) · Drucker ·
+- **Geräte & Netz:** Pi · Handhelds & PC (mit den Funktionen pro Handheld) · Einstellungen (Handhelds einrichten in
+  4 Schritten, Gültigkeit, feste IP) · Drucker ·
   Netz & Internet
 - **Produkte:** Produkte · Kategorien · Lieferzeiten · Import & Export
 
 Die Adresse im Browser zeigt Seite und Reiter, z.B. `…/admin.html#devices/printers`. Eine unbekannte Adresse führt auf die
 Übersicht.
+
+Knöpfe zum Erstellen (**Gerät hinzufügen**, **+ Drucker**, **+ Produkt**, **+ Person**, **+ Benutzer**, **+ Rolle**)
+stehen immer oben rechts in der Kachel der jeweiligen Liste.
+
+**Einstellungen speichern:** Sobald auf einer Einstellungsseite etwas geändert und noch nicht gespeichert ist, steht
+unter der Karte der schwarze Balken **Geändert – noch nicht gespeichert** mit den geänderten Feldern, **Verwerfen** und
+**Speichern**; die geänderten Felder sind hervorgehoben. Das gilt überall, auch für Karten mit eigenem Speichern (z.B.
+Tickets, MWST, Rechnungen, Geräte › Einstellungen, Netz, Zugang). Wer die Seite verlässt, wird gefragt. Speichert man
+eine andere Karte derselben Seite, bleiben die Eingaben in den übrigen Karten stehen.
 
 1. **Drucker:** beide anlegen (IP .20 und .21, Port 9100). Ob Preise auf den Küchen- und Getränkebons stehen, gilt
    für alle Drucker gemeinsam: Kasse & App › Bons & Quittung › Küchen- und Getränkebon › Baustein **Positionen** ›
@@ -475,13 +510,21 @@ Die Adresse im Browser zeigt Seite und Reiter, z.B. `…/admin.html#devices/prin
    auf 2000 Pixel verkleinert und ist in der Sicherung). Ohne Grundriss geht es auch: Bühne, Bar usw. mit
    **+ Beschriftung** als Flächen einzeichnen. Tische unter **Nicht im Plan** antippen (setzt sie in die Mitte) oder
    **Reihe einfügen** (z.B. 5 Festbänke ab Nummer 13 – fehlende Tische werden angelegt). Dann ziehen, an der Ecke
-   unten rechts grösser machen, am Punkt oben drehen (in 15°-Schritten, mit Umschalt frei); Form *Festbank*,
+   unten rechts grösser machen (auch gedreht: die gegenüberliegende Ecke bleibt stehen), am Punkt oben drehen (in
+   15°-Schritten, mit Umschalt frei); Form *Festbank*,
    *eckig* oder *rund*. Mehrere mit einem Rahmen oder Umschalt-Klick wählen und **Ausrichten**; Pfeiltasten
    verschieben fein, **Entf** nimmt aus dem Plan, **Strg+Z** macht rückgängig. Gespeichert wird sofort.
    **Am Handheld** prüft, ob Tischnummern auf einem kleinen Handheld übereinanderliegen (dann zoomt die Bedienung oder
    wählt aus einer Liste; liegen sie auch gezoomt übereinander: etwas auseinanderziehen oder Bereich teilen).
+   Beim Ziehen erscheinen **Hilfslinien**, sobald eine Kante oder die Mitte auf einen anderen Tisch passt (rastet
+   ein). Ein neuer Tisch bekommt Form und Grösse des zuletzt bearbeiteten; Beschriftungen lassen sich drehen.
+   Ist das Ticketing eingeschaltet, legt **+ Plan fürs Ticketing** einen Saalplan nur für Tickets an: Plätze mit **Reihe
+   einfügen** (z.B. 12 Plätze ab A1) setzen – eine lange Reihe wird auf mehrere Zeilen umgebrochen, passt sie nicht
+   in den Plan, kommt eine Meldung –, frei ziehen, drehen und umbenennen (jede Beschriftung einmal pro Plan,
+   Gross-/Kleinschreibung zählt bei A–Z nicht: «a1» ist derselbe Platz wie «A1», «ä1» und «Ä1» sind zwei Plätze).
    **Tischwahl am Handheld beginnt mit** *Plan*, *Nummer* oder *Kein Plan* (nur Nummer, ohne Umschalter).
-4. **Geräte & Netz › Einstellungen:** FestPOS-WLAN, Fully-Passwort und Einrichtungs-QR einstellen (Admin). Danach jedes
+4. **Geräte & Netz › Einstellungen › Handhelds einrichten:** die 4 Schritte WLAN, Fully-App, Einstellungen & Passwort
+   und QR-Code durchgehen (Admin; erledigte Schritte haben ein ✓, die Kachel zeigt «bereit»). Danach jedes
    XCover unter **Handhelds & PC › Gerät hinzufügen** einrichten (siehe Schritt 4); unter **Netz & Internet** Switch und
    Access Point.
 5. **Kasse & App › Veranstalter:** Anlassname (steht auf jedem Bon), Bezeichnung **Tisch oder Platz** (App, Bon, Tischkarten und in der
@@ -634,9 +677,11 @@ Verwaltung › Offene Tische übergeben); sonst könnte ihn kein Handheld mehr a
   ihrem Handheld (oben auf den Namen › **Personal**) oder in der Verwaltung › **Personal**. Unbeantwortete Anfragen
   verfallen nach 24 Stunden. Die angemeldete Festleitung kann unter **Personal › Person hinzufügen** auch selbst
   erfassen: Name, Kürzel, Rolle, dann tippt die neue Person ihre PIN zweimal.
-- **Rollen:** Bedienung, Bedienung + Storno, Festleitung. Die Rolle der Person gilt, nicht mehr die des Geräts (nur
-  «Nur Statusanzeige» bleibt am Gerät). Am Handheld vergibt die Festleitung höchstens «Bedienung + Storno»; die Rolle
-  Festleitung vergibt nur ein Admin in der Verwaltung.
+- **Rollen:** Bedienung, Bedienung + Storno, Festleitung, **Einlass**. Die Rolle der Person gilt, nicht mehr die des
+  Geräts (nur «Nur Statusanzeige» bleibt am Gerät). Am Handheld vergibt die Festleitung «Bedienung», «Bedienung +
+  Storno» oder «Einlass»; die Rolle Festleitung vergibt nur ein Admin in der Verwaltung. **Einlass** darf nur Tickets
+  und Freibillette prüfen: an jedem Handheld mit Ticketing startet die Ansicht «Einlass»; Bestellen, Kassieren,
+  Ticketkasse und Lager sind gesperrt.
 - **Anmelden:** Namen antippen (zuoberst, wer zuletzt an diesem Gerät war; bei vielen Personen das Kürzel
   eintippen) und die PIN eingeben. Die PIN prüft der Server. Nach 5 falschen PINs 30 Sekunden warten, nach 10 ist die
   Person gesperrt (Festleitung oder Verwaltung gibt frei). **Ohne Verbindung** kommt nur wieder hinein, wer innerhalb
@@ -920,10 +965,185 @@ der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden
   `ausverkauft` (ja/leer). Der Export enthält sie. Beim Import überschreiben sie den Bestand, sobald die Spalte in der
   Datei steht; fehlt sie, bleibt der Bestand. Die Vorschau zeigt „Bratwurst jetzt 37 → 120“. **Achtung:** eine alte
   Exportdatei setzt die Zähler auf ihren damaligen Stand zurück.
+
+**Allergene und Altersgrenze** (T56, T57) – Verwaltung › Produkte › Produkt bearbeiten › **Allergene & Alter**
+(ab Festleitung):
+- Allergene: *keine Angabe* (Standard), *keine Allergene* oder die enthaltenen der 14 Hauptallergene (Gluten,
+  Krebstiere, Eier, Fisch, Erdnüsse, Soja, Milch, Schalenfrüchte, Sellerie, Senf, Sesam, Sulfite, Lupinen, Weichtiere).
+- Altersgrenze: keine, ab 16 (z.B. Bier, Wein) oder ab 18 (z.B. Spirituosen, Alcopops).
+- **Aushang Allergene (PDF)** unter Produkte › Import & Export: alle aktiven Produkte nach Kategorie mit Allergenen und
+  Altersgrenze, zum Aufhängen am Stand.
+- **CSV:** Spalten `allergene` (Namen mit Komma, «keine» oder leer = keine Angabe) und `ab_alter` (16, 18 oder leer).
+- Die Angaben pflegt und verantwortet der Veranstalter; FestPOS zeigt sie nur an. Die Altersgrenze erinnert das
+  Personal – die Kontrolle des Alters bleibt beim Personal.
+- **In der QR-Bestellung** (Gäste am eigenen Handy): Produkte mit Angaben tragen neben dem Namen ein «i», das die
+  Allergene zeigt. Mit eingeschalteter Altersprüfung (unten) steht «Ab 16 Jahren» beim Produkt, und der Warenkorb
+  sagt, dass das Personal beim Bringen einen Ausweis verlangen kann. Ausgeblendet wird nichts – die Kontrolle bleibt
+  beim Personal, das die Bestellung an den Tisch bringt. «Mitnehmen» gibt es in der QR-Bestellung nicht (der Gast
+  sitzt am Tisch, Entscheid: immer vor Ort).
+- **Am Handheld:** Produkte mit Angaben tragen auf der Kachel ein kleines «i». **Lange drücken** öffnet das Blatt der
+  Optionen (bei Produkten ohne Optionen nur mit Anzahl): unter den Optionen stehen die Allergene und der Hinweis
+  «Angaben des Veranstalters».
+- **Altersprüfung am Handheld** (Kasse & App › Kasse › Zusatzfunktionen, Standard aus): eingeschaltet steht
+  «Ab 16 Jahren – Alter prüfen» im Blatt zuoberst, und beim Senden fragt das Handheld «Alter prüfen» mit den
+  betroffenen Positionen («Ab 16: 2× Bier 5dl»). «Alter geprüft – senden» sendet, «Zurück» lässt die Bestellung
+  zum Anpassen offen. Ausgeschaltet steht die Altersgrenze nur unten bei den Allergenen.
 - Übungen im Testmodus zählen nicht. Ein **Storno bucht nicht zurück** (die Küche hat vielleicht schon gekocht):
   Restmenge bei Bedarf von Hand richtigstellen. Nachschub: neue Restmenge eintragen.
 - Am Handheld: Rolle **Festleitung** (Verwaltung › Geräte & Netz › Handhelds & PC › Rolle, ab Festleitung) – darf stornieren und
   ausverkauft melden (☰ › Ausverkauft melden). Wieder freigeben setzt eine Restmenge 0 auf „ohne Bestand“.
+
+### Verkauf nach Gewicht (Käse, Fleisch, Hofladen)
+Verwaltung › Produkte › Produkt bearbeiten › **Nach Gewicht (Preis pro kg)** – der Preis des Produkts gilt dann pro kg.
+- Am Handheld zeigt die Kachel «32.00/kg». Antippen öffnet die Gewichtseingabe: Gewicht von der Waage ablesen und in
+  Gramm eintippen oder 100 g / 250 g / 500 g / 1 kg wählen; «Hinzufügen · 11.20» legt die Position in den Warenkorb.
+  Jede Wägung ist eine eigene Position («350 g à 32.00/kg»); gleich schwere Stücke zählen zusammen (2×). Hat das
+  Produkt eine Lieferzeit zur Wahl, steht sie im selben Blatt (bei «Pflicht» erst nach der Wahl hinzufügen).
+- Betrag = Preis pro kg × Gewicht, auf 5 Rappen gerundet; der Pi rechnet nach. Gewicht und Preis pro kg stehen auf
+  Bon, Quittung, im Journal und in den CSV-Dateien. Restmenge zählt Stücke (Positionen), nicht Gramm.
+- In der QR-Bestellung erscheinen Produkte nach Gewicht nicht.
+- **CSV:** Spalte `nach_gewicht` (ja / leer).
+- Es ist **keine Waage angeschlossen**. Ob für den Verkauf nach Gewicht eine geeichte Waage nötig ist und wie sie
+  aufgestellt sein muss, prüft der Betreiber selbst.
+
+### Strichcode pro Produkt (EAN)
+Verwaltung › Produkte › Produkt bearbeiten › **Strichcode (EAN)** – die Nummer unter dem Strichcode eintippen
+(EAN-13, EAN-8 oder UPC; Leerzeichen sind egal). FestPOS prüft die Prüfziffer und dass kein anderes Produkt denselben
+Code hat. Leer = kein Strichcode. **CSV:** Spalte `ean`.
+- Am Handheld erscheint in der Bestellung unten rechts der runde Knopf **EAN**, sobald ein Produkt einen Strichcode
+  hat. Antippen öffnet die Kamera: jeder erkannte Code legt das Produkt in die Bestellung und meldet es oben grün
+  («jetzt 3×»); die Kamera bleibt offen für das nächste Produkt. **Fertig** schliesst sie.
+- Unbekannter Code: rot mit der Nummer, nichts wird hinzugefügt – die Nummer in der Verwaltung beim Produkt eintragen.
+- Produkte mit Pflicht-Optionen, Lieferzeit oder nach Gewicht: der Scanner schliesst und das Blatt des Produkts öffnet
+  sich wie beim Antippen der Kachel.
+- Die Erkennung von Strichcodes macht Chrome bzw. Fully (Android) selbst. Erkennt ein Gerät keine Strichcodes, fehlt
+  der Knopf; Produkte lassen sich wie immer über die Kacheln wählen. Am besten einmal mit ein paar echten Produkten
+  am Handheld ausprobieren (Licht und Zoom helfen bei kleinen Codes).
+
+### Mitnehmen mit Abholnummer
+Für Bestellungen ohne Tisch (Imbiss, Kuchen zum Mitnehmen). Einschalten: Verwaltung › Kasse & App › Kasse › Karte
+**Mitnehmen und Theke** › «Knopf «Mitnehmen» bei der Tischeingabe» › Speichern.
+- Am Handheld steht dann unter der Tastatur (und im Tischplan) der orange Knopf **Mitnehmen**. Antippen = Bestellung
+  ohne Tisch; der Kopf zeigt «Mitnehmen». Bestellen und senden wie gewohnt.
+- Beim Senden vergibt der Pi die **Abholnummer**: pro Festtag ab 1 (der Festtag wechselt wie beim Eigenverbrauch am
+  Morgen), über alle Handhelds und Pi eindeutig. Die Kasse zeigt sie gross («Abholnummer für den Gast»), der Kopf
+  «Mitnehmen 17». Ohne Verbindung erscheint die Nummer, sobald die Bestellung angekommen ist. Übungen im Testmodus
+  haben eigene Nummern.
+- Eine Bestellung zum Mitnehmen kommt **nie auf einen offenen Tisch** – sie wird gleich kassiert.
+- Küchenbon, Storno-Bon, Küchen-Monitor und Abholanzeige zeigen «Mitnehmen 17» statt eines Tisches; in der Verwaltung
+  heisst die Bestellung «M17».
+- **Abholbon für den Gast** (freiwillig): in derselben Karte einschalten und einen Drucker wählen. Gedruckt werden
+  «ZUM MITNEHMEN», die Abholnummer gross und die Produkte (ohne Preise). In der Tabelle darunter kann ein Handheld einen
+  anderen Drucker haben (z.B. der Kuchenstand), «wie oben» = der Drucker der Karte. Kein Abholbon bei Übungen ohne
+  Testdruck und bei «Nachbuchen ohne Bon».
+- MWST: Bestellungen zum Mitnehmen rechnen mit dem Satz **beim Mitnehmen** (siehe MWST). Ausnahme: Wird «Mitnehmen»
+  ausgeschaltet, während noch Bestellungen ohne Verbindung im Ausgang eines Handhelds warten, bekommen sie beim
+  Senden trotzdem eine Abholnummer, aber den Satz **wie vor Ort** – solche Bestellungen bei der MWST-Abrechnung
+  prüfen.
+- Der Tischname «@M» ist dafür reserviert. Ein Tisch dieses Namens aus einer älteren Version heisst nach dem Update
+  «M» (ist «M» vergeben: `M-2`, `M-3` …); ein offener Tisch geht mit, auch wenn der Tisch selbst nicht mehr in der Liste steht (dann kommt
+  der neue Name in die Tischliste, damit «nur erfasste Tische» ihn annimmt; ist die Liste leer, bleibt sie leer –
+  ohne erfasste Tische prüft «nur erfasste Tische» nicht).
+
+### Funktionen pro Handheld
+Was ein Handheld kann, steht an einer Stelle: Verwaltung › Geräte & Netz › **Handhelds & PC**, Spalte **Funktionen**
+(Marken wie «Am Tisch», «Theke», «Ticketkasse»). **ändern** (nur Admin) öffnet die Auswahl:
+- **Bestellen:** am Tisch (mit Tischnummer), an der Theke (ohne Tisch, mit Abholnummer) oder **nicht bestellen** – das
+  geht nur mit Ticketkasse oder Ticketkontrolle.
+- **Ticketkasse** und **Ticketkontrolle** (nur, wenn das Ticketing eingeschaltet ist): verkaufen bzw. beim Einlass
+  den QR-Code prüfen. «Nicht bestellen» mit Ticketkontrolle ergibt ein Handheld nur für den Einlass.
+- **Gästeanzeige** (braucht Bestellen) und **Mitteilungen senden** (ohne persönliche Anmeldung; mit Anmeldung
+  entscheidet die Rolle, siehe «Mitteilungen an die Handhelds»).
+Die Funktionen gelten für das Gerät, auch nach einem neuen Zertifikat. Kasse › Theke, Gästeanzeige und Tickets zeigen
+nur noch, welche Handhelds die Funktion haben, mit einem Link hierher. Zuordnungen aus früheren Versionen gelten
+weiter; «Ticketing auf allen Handhelds» wird beim ersten Ändern zu «alle Handhelds mit Ticketkasse».
+
+### Theke (Handheld ohne Tischnummer)
+Für einen Stand, an dem die Gäste selbst bestellen und abholen (Bar, Kuchenstand, Imbiss). Einstellen: Verwaltung ›
+Geräte & Netz › Handhelds & PC › beim Handheld **Funktionen ändern** › Bestellen **An der Theke** › Speichern.
+Gilt auch, wenn der Knopf «Mitnehmen» aus ist; Abholbon und Drucker stehen weiter unter Kasse & App › Kasse ›
+**Mitnehmen und Theke**.
+- Das Handheld zeigt keine Tischeingabe, sondern gleich die Produkte; der Kopf heisst «Theke», links ☰ für die
+  Einstellungen. Bestellen, senden und kassieren wie gewohnt.
+- Jede Bestellung bekommt eine **Abholnummer** (dieselbe Nummernfolge wie «Mitnehmen»). Die Kasse zeigt sie gross,
+  Küchenbon, Monitor und Abholanzeige zeigen «Theke 17», in der Verwaltung heisst die Bestellung «T17». Abholbon und
+  Drucker wie bei «Mitnehmen». Nie offener Tisch.
+- MWST wie **vor Ort**. Ist «Mitnehmen» eingeschaltet, steht oben in der Bestellung **Hier essen | Mitnehmen**;
+  «Mitnehmen» rechnet mit dem Satz beim Mitnehmen und heisst «Mitnehmen 17». Was bei einer neuen Bestellung gewählt
+  ist, stellt man am Handheld ein: ☰ › Erweiterte Einstellungen › «Theke: Standard für neue Bestellungen» (Standard: Hier essen).
+
+### Tickets (Theater, Konzert)
+Für Anlässe mit nummerierten Plätzen. Einschalten: Verwaltung › Kasse & App › Kasse › **Zusatzfunktionen** ›
+«Ticketing». Danach steht im Menü unter «Vorbereiten» der Punkt **Ticketing** mit den Reitern Einstellungen,
+Vorstellungen, Kategorien, Freibillette und Import. Wer ihn sieht, regelt das Recht «Ticketing» (Verwaltung › Benutzer; die
+Festleitung hat es); ein- und ausschalten kann nur, wer Kasse & App ändern darf.
+- **Geräte:** bei den Funktionen pro Handheld (siehe oben): **Ticketkasse** mit Bestellen gibt den Knopf **Tickets**
+  in der Tischwahl, ohne Bestellen startet das Handheld gleich im Ticketing. **Ticketkontrolle** allein gibt den Knopf
+  **Prüfen**; ohne Bestellen startet das Handheld in der Ansicht **Einlass** mit einem grünen Knopf zum Scannen.
+- **Freigabe-Hinweis:** «Reservationen gelten bis X Minuten vor Beginn». Danach zeigt das Handheld nicht abgeholte
+  Reservationen gestrichelt mit «nicht abgeholt» – freigegeben werden sie **nur von Hand** (Reservation öffnen ›
+  «Plätze freigeben»).
+- **Drucker, MWST, QR:** Drucker für die Ticket-Bons (sonst der Standarddrucker), MWST-Satz der Tickets (oder ohne
+  MWST) und «QR-Code auf dem Ticket» für die Prüfung beim Einlass.
+- **Vorstellungen:** Datum (Pflicht), Zeit und Titel; Plan *ohne Plan* (alle Tische/Plätze), ein Bereich des
+  Tischplans oder ein **eigener Plan** (Tische › Tischplan › + Plan fürs Ticketing).
+- **Kategorien** (Reiter Kategorien): die Vorlage mit Name, Preis und Reihenfolge (↑ ↓) – die erste ist der Normalpreis
+  (z.B. Erwachsene), danach Kinder, AHV/IV, Freikarte … Jede neue Vorstellung übernimmt eine Kopie und ist in der
+  Liste mit **Vorlage** markiert; ohne Vorlage (nach dem Update ist sie leer) übernimmt sie die Kategorien der zuletzt
+  bearbeiteten, «Aus … übernehmen» füllt die Vorlage damit. Pro Vorstellung (Bearbeiten) **Wie Vorlage** oder **Eigene
+  für diese Vorstellung**. Ändert man die Vorlage, fragt FestPOS, ob die künftigen Vorstellungen «wie Vorlage»
+  mitgehen (**Auf N übertragen**) oder nicht (**Nur Vorlage**); Vorstellungen mit eigenen Kategorien, vergangene und
+  schon verkaufte Tickets bleiben, wie sie sind.
+- **Reservationen laden** (Reiter Import; **Excel-Vorlage herunterladen** gibt eine Tabelle mit allen erkannten
+  Spalten und zwei Beispielzeilen): pro Vorstellung eine CSV- oder Excel-Datei (Spalten Name, Plätze, wahlweise Vorname,
+  Telefon, E-Mail, Adresse, Bemerkung, Tag). Die Vorschau zeigt unbekannte Plätze und Konflikte; **Überschreiben**
+  (Standard) ersetzt die Reservationen, verkaufte Plätze bleiben; **Ergänzen** fügt hinzu. Excel: höchstens 200
+  Spalten – steht etwas weiter rechts, lehnt FestPOS die Datei mit einer Meldung ab, statt es wegzulassen.
+- **Vorstellung wechseln** (Reiter Einstellungen): **Frei**; **Mit Ticketing-PIN** (4–8 Ziffern, unabhängig von der
+  Person – das Handheld prüft sie selbst, also auch ohne Verbindung; nach 5 Fehlversuchen 30 Sekunden warten); **Mit
+  Personal-PIN** (nur mit persönlicher Anmeldung: eine Person der Festleitung gibt mit ihrer PIN frei, der Pi prüft;
+  ist die angemeldete Person selbst Festleitung, wechselt sie ohne PIN). Die erste Wahl am Tag bleibt frei. Jeder
+  Wechsel mit PIN steht im Protokoll (Gerät, wer, von – nach). Schaltet man die persönliche Anmeldung aus, während
+  «Mit Personal-PIN» gilt, stellt FestPOS auf die Ticketing-PIN um – ist noch keine gesetzt, fragt die Bestell-App
+  gleich danach (ohne PIN wird nicht ausgeschaltet); die Übersicht zeigt den Hinweis, bis jemand «Gesehen» drückt.
+- **Am Handheld:** Tickets › Vorstellung wählen (gilt bis zum nächsten Tag; «Wechseln» oben, je nach Einstellung mit PIN). Plätze antippen =
+  wählen, dann **Reservieren** (Name nötig) oder **Tickets verkaufen**: nur angeben, wie viele davon Kinder, AHV/IV
+  oder Freikarten sind – der Rest ist die erste Art; danach die gewohnte Kasse. Ein reservierter Platz öffnet die
+  Reservation: alle kassieren, Plätze entfernen (✕) oder dazu, Angaben ändern, freigeben. Die Suche findet Platz,
+  Name, Telefon, E-Mail und Adresse.
+- **Tablet quer** (ab 900 px Breite): der Saalplan steht links über die ganze Höhe, rechts eine feste Spalte mit
+  Suche, den gewählten Plätzen (✕ entfernt einen), den Kategorien, dem Total und **Bezahlen CHF …**; «Reservieren statt
+  verkaufen» darunter. Eine angetippte Reservation erscheint ebenfalls rechts, der Plan bleibt sichtbar. Hochkant und
+  am Handy wie gewohnt mit Blättern von unten; beim Drehen bleiben Auswahl und Anzahl. Kommt nach **Bezahlen** keine
+  Antwort, bleibt derselbe Verkauf mit fester Anzahl stehen: nochmals tippen bucht nicht doppelt. «Zurück» verwirft ihn
+  erst nach Nachfrage (war er schon gebucht, zeigt der Plan die Plätze als verkauft).
+- **Einlass:** «Prüfen» öffnet die Kamera und bleibt offen; jedes Ticket ist einmal gültig (grün), ein zweites Mal rot
+  mit der Uhrzeit des ersten Einlasses. Die Ansicht **Einlass** (Handheld nur für den Einlass oder Person mit der Rolle
+  «Einlass») zeigt die laufende Vorstellung mit «eingelassen von verkauft», die Eintritte mit Freibillett und die
+  letzten Scans dieses Handhelds.
+- **Freibillette** (Reiter Freibillette, z.B. für Gönnerinnen und Gönner): **Ausgeben** – Anzahl, Eintritte pro
+  Freibillett (1–20), gültig für alle Vorstellungen oder eine; Namen nur, wenn nötig (Häkchen «Mit Namen», eine Zeile
+  pro Freibillett). Jedes Freibillett hat eine fortlaufende Nummer (nur zum Wiederfinden) und einen zufälligen QR-Code,
+  der sich nicht erraten lässt. Die Liste zeigt offen, eingelöst (wann, welches Gerät) oder gesperrt; **Sperren** z.B.
+  bei Verlust; als Excel herunterladen. **Gestaltung** – wie der Bon-Baukasten: Bausteine (QR-Code mit Nummer,
+  Eintritte und «Gültig für» immer drauf; Logo, Freitexte, Name, Bild, Linie, Leerraum frei), Format **A6 quer**,
+  A6 hoch oder Etikette 105 × 48 mm, QR-Code links, rechts oder unten, Akzentfarbe und Farbstreifen, Vorlagen; die
+  Vorschau ist genau das PDF. Was nicht auf die Karte passt, wird verkleinert. **Drucken** als PDF: A6 einzeln oder
+  4 × A6 auf A4 (mit Schnittmarken), Etiketten 12 pro A4-Bogen; für vorgestanzte Bogen zuerst die **Testseite**
+  (nur Rahmen), dann um einige mm verschieben, im Druckdialog «Tatsächliche Grösse». **Am Eingang** mit demselben
+  Scanner wie die Tickets: ein Scan gilt für alle Eintritte («Freibillett gültig – 2 Eintritte»), danach ist es
+  entwertet; eine Kopie zeigt «Bereits eingelöst um …», ein gesperrtes «gesperrt», eines für eine andere Vorstellung
+  «Gilt nur für …». Ist heute keine Vorstellung, bleibt ein Freibillett «für alle» unentwertet. Geprüft wird immer
+  online. Wird eine Vorstellung gelöscht, gelten ihre Freibillette nicht mehr. Freibillette vergangener Vorstellungen
+  (und nach der letzten Vorstellung alle) löscht der Saisonabschluss.
+- **Storno** einer Ticket-Zeile gibt den Platz frei bzw. zurück an die Reservation; der QR-Code gilt nicht mehr –
+  beim Einlass zeigt er «storniert» (bis zum Saisonabschluss), auch wenn der Platz inzwischen neu verkauft ist.
+- Reservationen und Verkauf nur für Vorstellungen, die weder vorbei noch geschlossen sind. Ändern zwei Geräte
+  dieselbe Reservation gleichzeitig, gilt die erste Änderung; die zweite meldet «inzwischen geändert – bitte neu
+  öffnen».
+- Nur mit Verbindung zum Pi – ein Platz darf nie zweimal verkauft werden. Personendaten der Reservationen werden mit
+  dem Saisonabschluss gelöscht. Gibt es keinen neuen Tagesabschluss zu archivieren, löscht sie der Knopf
+  **Personendaten löschen** unter den Vorstellungen (nur vergangene oder geschlossene; verkaufte Plätze bleiben).
 
 ### Optionen beim Bestellen
 - Produkt mit **Pflicht-Optionen** (grünes Symbol): Antippen öffnet die Auswahl, Anzahl wählen, „Hinzufügen“.
@@ -1309,10 +1529,16 @@ jede kritische Aktion im Protokoll.
 
 ## Kassenbuch: Zahlart, Storno, Tagesabschluss, MWST, Protokoll
 
-Dieser Abschnitt beschreibt, wie FestPOS Bestellungen und Geld festhält (Verfahrensdokumentation). FestPOS ist
+Dieser Abschnitt beschreibt, wie FestPOS Bestellungen und Geld festhält (allgemeine Verfahrensdokumentation; eine
+Vorlage für die eigene Anlage erstellt Verwaltung › Tagesabschluss › **Verfahrensdokumentation (PDF)**). FestPOS ist
 **keine zertifizierte Registrierkasse** und wickelt keine Zahlungen ab: Karte und TWINT laufen weiter über die
 eigenen Geräte (z.B. SumUp, TWINT-QR). FestPOS hält fest, was bestellt, storniert und wie bezahlt wurde, und
 gleicht das beim Tagesabschluss mit dem gezählten Bargeld und den Abrechnungen ab.
+
+**Wichtig:** Dieser Abschnitt beschreibt, wie FestPOS arbeitet – nicht, ob das für einen bestimmten Betreiber genügt.
+Ob Kassenbuch, Quittungen und Aufbewahrung den Anforderungen von OR, GeBüV und MWSTG entsprechen, muss der Betreiber
+selbst prüfen (am besten mit Kassier, Revisionsstelle oder Treuhand) und verantworten. FestPOS gibt dafür keine
+Gewähr.
 
 **Was gespeichert wird**
 - Jede Bestellung mit fortlaufender Nummer, Zeit, Tisch, Handheld, Positionen, Preisen (zum Zeitpunkt der Bestellung),
@@ -1418,7 +1644,22 @@ gleicht das beim Tagesabschluss mit dem gezählten Bargeld und den Abrechnungen 
    (zählen nirgends mit). Jeweils mit Anzahl, Betrag und Bestellnummern; sie stehen auch im PDF.
 2. **Kassensturz:** Wechselgeld zu Beginn und gezähltes Bargeld eintragen. Karte und TWINT sind mit den an der
    Kasse erfassten Beträgen vorausgefüllt (mit Trinkgeld, so wie es auf deren Abrechnung steht) – mit den
-   Abrechnungen von SumUp und TWINT vergleichen und korrigieren. Mit Trinkgeld zusätzlich **„Trinkgeld ausbezahlt
+   Abrechnungen von SumUp und TWINT vergleichen und korrigieren. Statt von Hand geht das auch mit der Datei
+   (T61): beim Anbieter die Transaktionen als **CSV** exportieren (aus Excel: «Speichern unter» › CSV), unter
+   «Abrechnung von» Karte oder TWINT wählen, **Abrechnung einlesen (CSV) …**. FestPOS erkennt Datum, Betrag, Status
+   und – wenn die Datei sie hat – die Zahlungsart (TWINT bzw. Visa, Mastercard … werden dann getrennt), zählt
+   erfolgreiche Zahlungen in CHF (Rückerstattungen negativ) und zeigt pro Tag, ab der ersten offenen Bestellung und
+   im Vergleich zur Kasse die **Abweichung**. Zahlungen vor der ersten offenen Bestellung gehören zu einem früheren
+   Abschluss und zählen nicht. **Betrag in den Kassensturz übernehmen** trägt ihn ins Feld ein (wahlweise mit der
+   Spalte Trinkgeld, wenn der Anbieter es getrennt ausweist). Gespeichert wird nur ein Eintrag im Protokoll; die
+   Abrechnung selbst aufbewahren. Ob die erkannten Spalten stimmen, steht oben im Ergebnis – bitte prüfen, ohne
+   Gewähr. Darunter ordnet FestPOS **jede Zahlung** einer Buchung der Kasse zu (gleicher Betrag, mit oder ohne
+   Trinkgeld der Datei, höchstens 20 Minuten auseinander) und listet, was **nur in der Datei** bzw. **nur in der
+   Kasse** steht – z.B. an der Kasse mit einer anderen Zahlart erfasst, am Terminal geteilt, Storno nach der Zahlung
+   oder falsche Uhr am Terminal. Ein Storno steht als eigene Rückzahlung (minus); bei einer Bestellung mit mehreren
+   Zahlarten (Teilen/Einzeln) anteilig pro Zahlart wie in der Auswertung – am Terminal kann die Rückzahlung anders
+   aufgeteilt sein. Das sind Hinweise zum Nachschauen, keine Fehler. Eine Schnittstelle ins Internet
+   gibt es dafür nicht. Mit Trinkgeld zusätzlich **„Trinkgeld ausbezahlt
    (bar)“**: was am Abend bar aus der Kasse ans Personal geht (auch das Trinkgeld, das per Karte/TWINT/Payrexx kam).
    FestPOS rechnet **Bargeld laut Kasse = Wechselgeld + Umsatz + Trinkgeld − Karte − TWINT − Andere − Payrexx −
    Trinkgeld ausbezahlt − Eigenverbrauch − Gutscheine + Depot-Saldo** (die letzten drei nur, wenn eingeschaltet) und die
@@ -1440,6 +1681,23 @@ gleicht das beim Tagesabschluss mit dem gezählten Bargeld und den Abrechnungen 
   sind dieser und alle früheren Abschlüsse unverändert. Das hält auch gegenüber jemandem, der den Schlüssel der Kette
   hat (Admin, Sicherung) und alles neu rechnen könnte – das Papier lässt sich nicht nachträglich ändern. Gross- und
   Kleinschreibung, Leerzeichen und 0/O sind beim Abtippen egal; jede Prüfung steht im Protokoll.
+- **Signatur:** Jeder neue Abschluss wird beim Erstellen zusätzlich mit Ed25519 signiert (Kopf samt Wechselgeld und
+  Kartenbeträgen, Auswertung, Bestell-CSV und die Signatur des vorherigen – eine zweite Kette). Fehlt nach dem ersten
+  signierten Abschluss bei einem späteren die Signatur, meldet die Prüfung «Signatur stimmt nicht». Den **öffentlichen Prüfschlüssel** zeigt Verwaltung ›
+  Tagesabschluss › Paket für die Steuerprüfung › «Prüfschlüssel für Revision und Treuhand» (nur Admin, mit
+  Fingerabdruck und Download als PEM); er steht auch in der Verfahrensdokumentation, der Fingerabdruck unten im
+  Abschluss-PDF. Damit prüft die Revisionsstelle Saison-Archiv und Prüfungs-Paket **ohne Pi**:
+  `python3 tools/archiv.py <datei> --schluessel festpos-pruefschluessel.pem`. Mit eigenem Schlüssel muss jeder
+  Abschluss signiert sein; Abschlüsse aus der Zeit vor den Signaturen mit `--signiert-ab <Nr>` zulassen (die Nummer
+  steht als «Signiert ab Tagesabschluss» in der Verfahrensdokumentation). Ein entfernter Abschluss am Anfang oder Ende
+  fällt an keiner Signatur auf: die Nummern des Zeitraums (Liste der Tagesabschlüsse, Papiere) mit
+  `--abschluesse 12-40` angeben – fehlt einer, meldet das Werkzeug einen Fehler; ein Paket ganz ohne Abschlüsse gilt
+  mit `--schluessel` als Fehler. Fehlt auf dem Pi der eigene Beginn der Signaturen (z.B. nach der Übergabe), meldet
+  die Archiv-Prüfung Abschlüsse ohne Signatur als «nicht prüfbar» – dann mit dem Werkzeug wie oben prüfen.
+  «Prüfen» in der Liste meldet
+  «Signatur gültig» bzw. «Signatur stimmt nicht». Der Schlüssel folgt aus `CLUSTER_SECRET`: wer dieses Geheimnis hat,
+  kann auch signieren – den Fingerabdruck darum auf Papier festhalten (z.B. auf der unterschriebenen
+  Verfahrensdokumentation), wie den Kontrollcode. Abschlüsse aus früheren Versionen haben keine Signatur.
 - **Buchhaltung** (Karte unter der Liste, ab Festleitung): **Buchungen herunterladen** für die Abschlüsse von … bis …
   als Buchungsjournal – **Banana** (Text mit Tabulator: Date, Doc, Description, AccountDebit, AccountCredit, Amount,
   VatCode) oder **CSV mit Semikolon** (Datum, Beleg, Text, Soll, Haben, Betrag, MWST-Code; z.B. für ClubDesk oder
@@ -1461,13 +1719,35 @@ gleicht das beim Tagesabschluss mit dem gezählten Bargeld und den Abrechnungen 
 **MWST** (nur für Vereine mit MWST-Pflicht) – Verwaltung › Kasse & App › Kasse › **MWST** (nur Admin):
 - **MWST ausweisen** einschalten, MWST-Nummer eintragen. Vorgegeben sind Normalsatz 8.1 %, reduzierter Satz 2.6 %
   und Beherbergung 3.8 % (gültig ab 1.1.2024).
+- Die **MWST-Nummer** prüft FestPOS beim Tippen auf die Form `CHE-123.456.789 MWST` (auch `TVA`/`IVA`) und die
+  Prüfziffer der UID. Stimmt etwas nicht, erscheint ein gelber Hinweis – gespeichert wird trotzdem (nur eine Warnung;
+  ob die Nummer im UID-Register eingetragen ist, prüft FestPOS nicht). Darunter steht zur Orientierung, ab welchem
+  Umsatz in der Regel MWST-Pflicht besteht (Art. 10 MWSTG, ohne Gewähr) – das klärt der Betreiber mit ESTV oder Treuhand.
 - Den Satz legt die Kategorie fest, ein Produkt kann abweichen: Verwaltung › Produkte, Spalte **MWST**.
+- **Mitnehmen** (Standard aus, eingeschaltet unter Kasse & App › Kasse › **Mitnehmen und Theke**, siehe «Mitnehmen mit
+  Abholnummer»): Eingeschaltet gibt es pro Kategorie und Produkt zusätzlich den Satz **beim Mitnehmen** (Produkte › Kategorien, Spalte «MWST beim Mitnehmen»; im Produkt «Bearbeiten»). Nicht
+  festgelegt gilt beim Mitnehmen derselbe Satz wie vor Ort; das Produkt geht vor der Kategorie. Eine Bestellung «zum
+  Mitnehmen» speichert die Sätze beim Mitnehmen; im Journal steht «Mitnehmen», in der Bestell-CSV des Abschlusses die
+  Spalte `mitnehmen`. Wann eine Abgabe als «mitnehmen» gilt
+  (z.B. bei Festbänken) und welche Produkte immer den Normalsatz haben (z.B. alkoholische Getränke), entscheidet der
+  Betreiber mit der Treuhand – FestPOS rechnet nur mit den eingetragenen Sätzen, ohne Gewähr.
 - Ändert ein Satz, den neuen mit **Gültig ab** im Voraus eintragen. Jede Bestellung speichert den Satz, der an
   ihrem Tag galt – alte Bestellungen bleiben richtig. Löschen lassen sich nur künftige Sätze.
 - Der Tagesabschluss weist pro Satz Brutto, MWST und Netto aus. Ausgeschaltet speichert FestPOS keine Sätze.
+- **MWST-Abrechnung (Hilfe)** – Verwaltung › Tagesabschluss (ab Festleitung): Periode wählen (Quartal, Semester,
+  Jahr oder frei von–bis) › **Berechnen**. Gezählt werden die Tagesabschlüsse, die in der Periode enden: Umsatz inkl.
+  MWST, MWST und Umsatz exkl. MWST pro Satz, mit den Ziffern des ESTV-Formulars ab 2024 zur Orientierung (303, 313,
+  343, Total 200). Mit **Saldosteuersatz** rechnet FestPOS Umsatz inkl. MWST × Satz; die von der ESTV bewilligten
+  Sätze trägt ein Admin unter «Methode und Saldosteuersätze» ein (Protokoll). Hinweise erscheinen, wenn Bestellungen der
+  Periode noch in keinem Abschluss sind oder ein Abschluss vor der Periode beginnt. **Als CSV** für Kassier oder
+  Treuhand. Unter **Ergänzen: Umsätze ausserhalb FestPOS, Vorsteuer** lassen sich weitere Umsätze pro Satz (inkl.
+  MWST, z.B. Eintritte, Sponsoring) und die Vorsteuer eintippen: sie zählen nur in dieser Berechnung und in der CSV
+  (Satz am Ende der Periode, Vorsteuer nur bei der effektiven Methode) und werden nicht gespeichert. Es fehlen weiterhin
+  Bezugsteuer und Korrekturen – die Abrechnung macht und verantwortet der Betreiber; FestPOS gibt für die Zahlen und
+  Ziffern keine Gewähr.
 
-**Bons & Quittung** – Verwaltung › Kasse & App › **Bons & Quittung** (nur Admin, T24). Oben wählen: **Quittung**
-oder **Küchen- und Getränkebon**, dazu **Vorlage** und **Papier** (80 oder 58 mm – nur für die Vorschau; die Breite
+**Bons & Quittung** – Verwaltung › Kasse & App › **Bons & Quittung** (nur Admin, T24). Oben wählen: **Quittung**,
+**Küchen- und Getränkebon**, **Abholbon**, **Ticket** oder **Gutschein**, dazu **Vorlage** und **Papier** (80 oder 58 mm – nur für die Vorschau; die Breite
 gehört zum Drucker unter Geräte › Drucker). Darunter drei Spalten:
 - **Bausteine** in Druckreihenfolge. Am **⋮⋮** ziehen (Maus oder Finger): die Zeile löst sich und schwebt, die anderen
   gleiten zur Seite, eine gestrichelte Lücke zeigt, wo sie landet; am oberen oder unteren Rand scrollt die Seite mit.
@@ -1488,6 +1768,15 @@ gehört zum Drucker unter Geräte › Drucker). Darunter drei Spalten:
   Bon; ohne Häkchen bei „Pause“ steht PAUSE nicht drauf. Lange Namen werden umgebrochen, nicht abgeschnitten.
 - Die Gestaltung der Küchen- und Getränkebons gilt für alle Drucker. Der **Storno-Bon** bleibt fest; er übernimmt nur
   Logo und Tischnummer.
+- **Abholbon** (Mitnehmen und Theke), **Ticket** (ein Bon pro Platz) und **Gutschein** werden gleich gestaltet: Vorlage
+  «Standard» druckt wie bisher, «Mit Logo» setzt das Bon-Logo statt des Anlass-Namens, «Kompakt» spart Papier.
+  Pflicht sind beim Abholbon Titel, Abholnummer und Produkte; beim Ticket Titel, Vorstellung, Platz, Ticketart mit
+  Preis und der QR-Code (erscheint nur mit «QR-Code auf dem Ticket» unter Ticketing, nie auf einem stornierten
+  Ticket); beim Gutschein Titel, Wert, QR-Code mit Code, «gültig bis» und der Hinweis zum Einlösen. Beim Abholbon
+  und beim Ticket stehen TEST und NACHDRUCK immer zuoberst (der Gutschein kennt beides nicht), STORNO beim Ticket
+  immer unter dem Titel. Abholnummer und Platz lassen sich
+  kleiner stellen und ohne «Ihre Abholnummer» bzw. «Platz» darüber drucken; ein zu langer Platz wird kleiner
+  gedruckt statt umbrochen.
 - **PFLICHT**-Bausteine lassen sich verschieben und gestalten, aber nicht ausblenden. KOPIE/TEST steht immer zuoberst,
   die Prüfnummer immer zuletzt (beim Küchenbon TEST, NACHDRUCK, „Umgeleitet“ zuoberst, der Signalton am Schluss).
 - Solange etwas nicht gespeichert ist, steht unten der schwarze Balken **Geändert – noch nicht gespeichert** mit
@@ -1495,6 +1784,46 @@ gehört zum Drucker unter Geräte › Drucker). Darunter drei Spalten:
   Original, auch nach einer späteren Änderung oder mit einem früheren Logo (dieses bleibt dafür gespeichert).
 - Nach dem Update übernimmt FestPOS die bisherigen Einstellungen (Bon-Design und Kasse › Quittung) – die Bons sehen
   gleich aus. Die Abstände druckt der TM-T20III so, wie die Vorschau sie zeigt.
+
+**Auf Rechnung (QR-Rechnung)** – Verwaltung › Tagesabschluss › **Rechnungen** (ab Festleitung; Konto nur Admin):
+- Einmal **Konto und Adresse für Rechnungen** eintragen: IBAN oder QR-IBAN (Prüfziffer wird geprüft), Name und Adresse
+  des Vereins, zahlbar innert Tagen, Text auf der Rechnung. Mit einer QR-IBAN erhält jede Rechnung eine QR-Referenz,
+  mit einer normalen IBAN eine RF-Referenz. Die **Kunden-Identifikation** nur eintragen, wenn die Bank sie verlangt.
+- Rechnung erstellen: Verwaltung › **Bestellungen** › Bestellung öffnen › **Rechnung erstellen** – Name und Adresse des
+  Empfängers, Mitteilung (z.B. Anlass). Es entsteht ein A4-PDF mit fortlaufender Nummer, den Positionen (nach Storno),
+  MWST pro Satz (falls eingeschaltet) und dem Zahlteil mit Swiss QR Code. Die Zahlart der Bestellung wird **Rechnung**:
+  im Kassensturz kein Bargeld, im Buchhaltungs-Export auf das Konto «Forderungen aus Rechnungen» (Vorgabe 1100).
+  Nur für Bestellungen, die noch in keinem Tagesabschluss stehen und nicht über Payrexx bezahlt sind (ist die
+  Payrexx-Zahlung ganz zurückerstattet – ausgeführt, nicht nur beauftragt: zuerst die Zahlart der Bestellung ändern, dann geht es); solange die
+  Rechnung nicht storniert ist, bleibt die Zahlart «Rechnung». Name, Adresse und Konto des Vereins werden mit der
+  Rechnung gespeichert – spätere Änderungen gelten nur für neue Rechnungen. Bestätigt Payrexx eine schon laufende
+  Kartenzahlung erst nach dem Erstellen der Rechnung, bleibt die Zahlung bezahlt; die Rechnungsliste zeigt «Auch mit
+  Karte/TWINT bezahlt – Zahlung im Payrexx-Konto prüfen …» (nicht mehr, sobald sie ganz zurückerstattet ist), das
+  Protokoll einen Eintrag zum Klären. Je nach Ergebnis die Rechnung stornieren oder die Zahlung zurückerstatten.
+- **Am Handheld** (sobald das Konto eingetragen ist): in der Kasse unter Zahlart **Rechnung** antippen, «Rechnung an
+  (Name oder Firma)» eintragen › **Auf Rechnung · Nächste**. Die Zahlart der Bestellung wird «Rechnung», der Name steht
+  bei der Bestellung (nicht im Protokoll). Adresse und QR-Rechnung erstellt danach der Kassier wie oben – der Name ist
+  im Dialog schon eingetragen. Nur mit Verbindung, nur für ganze Bestellungen (nicht «Teilen»/«Einzeln», nicht offene
+  Tische, keine Übungen).
+- **Offener Tisch auf Rechnung (Sammelrechnung):** Verwaltung › Betrieb › **Offene Tische** › **Abrechnen** ›
+  **Auf Rechnung …** – Name und Adresse eintragen. FestPOS bucht den offenen Rest als Zahlung «Rechnung», schliesst den
+  Tisch und erstellt eine Rechnung mit allen Positionen des Tisches; was schon bezahlt ist (z.B. bar), steht als
+  «Bereits bezahlt» abgezogen. Hat sich am Tisch inzwischen etwas geändert, wird keine Rechnung erstellt (nochmals
+  versuchen).
+- Nicht möglich: für Bestellungen mit Teilzahlungen, Übungsbestellungen und für Bestellungen, die schon in einem
+  Tagesabschluss sind.
+- **Offene Posten:** die Karte zeigt offene (überfällige rot), bezahlte und stornierte Rechnungen. **Bezahlt** markieren
+  von Hand (Datum, Betrag, Bemerkung) oder mit **Zahlungen abgleichen (camt.054)**: die XML-Datei der Gutschriften aus
+  dem E-Banking hochladen – FestPOS findet die Rechnung über die Referenz; ist der Betrag zu tief, bleibt sie offen.
+  **Stornieren** behält die Nummer (danach ist eine neue Rechnung möglich). **Erinnerung** erstellt eine
+  Zahlungserinnerung als PDF (derselbe Betrag und dieselbe Referenz, Datum der Rechnung und Fälligkeit; Gebühren oder
+  Verzugszins setzt FestPOS keine – das entscheidet der Betreiber); die Liste zeigt, wie oft und wann zuletzt erinnert
+  wurde. Alles steht im Protokoll.
+- Die Rechnung speichert ihre Positionen: sie bleibt auch nach «Bestellungen löschen» lesbar. Empfänger sind
+  Personendaten: sie stehen im Paket für die Steuerprüfung (`rechnungen.csv`); bezahlte und stornierte Rechnungen
+  kommen mit «Saison abschliessen» ins Archiv und werden danach auf dem Pi gelöscht.
+- Ob Rechnung und Zahlteil den Vorgaben von Bank, MWST und Datenschutz genügen, prüft der Betreiber; den Zahlteil vor
+  dem ersten Versand mit der Bank oder einer Test-Zahlung prüfen. FestPOS gibt keine Gewähr.
 
 **Quittung für den Gast** – Verwaltung › Kasse & App › **Bons & Quittung** › **Quittung** (nur Admin):
 - Oben den **Drucker für Quittungen** wählen (z.B. Getränkeausgabe). „Keine Quittungen“ blendet den Knopf in der Kasse
@@ -1519,20 +1848,51 @@ gehört zum Drucker unter Geräte › Drucker). Darunter drei Spalten:
   Quittungen älter als 3 Monate sind): Belege 10 Jahre beim Verein aufbewahren (OR, MWSTG – Kassier, Treuhand oder
   Revisor), die Gastdaten aber nicht unbegrenzt auf dem Pi (Datenschutzgesetz). In drei Schritten:
   1. **Archiv erstellen** mit eigenem Passwort (mindestens 12 Zeichen, gut aufschreiben): alle Tagesabschlüsse seit der
-     letzten Saison, alle ihre Quittungen und Kopien – unverändert, mit Prüfsummen –, jeder Abschluss als PDF.
-     Verschlüsselt wie eine Sicherung.
+     letzten Saison, alle ihre Quittungen und Kopien – unverändert, mit Prüfsummen –, jeder Abschluss als PDF, dazu
+     bezahlte und stornierte Rechnungen (`rechnungen.json`, offene bleiben auf dem Pi). Verschlüsselt wie eine Sicherung.
   2. **Sichern und bestätigen:** «Auf den USB-Stick» (FestPOS schreibt es in den Ordner `festpos-archiv` und liest es
      zur Kontrolle zurück) oder «Herunterladen» und die Datei zur Kontrolle wieder hochladen.
   3. **Gastdaten der Saison löschen** (Passwort nochmals): erst jetzt löscht FestPOS die Quittungen dieser Abschlüsse
-     samt Name und Ort der Gäste auf dem Pi. Ohne bestätigtes Archiv geht das nicht.
-  Die Quittungsnummern laufen weiter, die Tagesabschlüsse bleiben auf dem Pi (ohne Gastdaten) und ihre Prüfsummenkette
+     samt Name und Ort der Gäste auf dem Pi, ebenso die archivierten Rechnungen. Ohne bestätigtes Archiv geht das nicht.
+  Quittungs- und Rechnungsnummern laufen weiter, die Tagesabschlüsse bleiben auf dem Pi (ohne Gastdaten) und ihre Prüfsummenkette
   läuft weiter. Ein Archiv lässt sich jederzeit auf derselben Karte wieder hochladen und prüfen; am PC öffnet es
   `python3 tools/archiv.py <datei>` (Passwort, prüft die Dateien und legt PDF und Daten in einen Ordner).
+  Das Archiv enthält auch das **Protokoll** der Saison (`protokoll.json`).
+  Gleich nach dem Erstellen druckt **Passwort-Blatt drucken** ein A4-Blatt mit dem Passwort, dem Namen und der
+  Kennung des Archivs (FestPOS speichert das Passwort nicht – später geht das nicht mehr). Das Blatt getrennt vom
+  Archiv aufbewahren. Die Karte erinnert daran, **mindestens zwei Kopien an verschiedenen Orten** aufzubewahren, und
+  zeigt, wann zuletzt ein Archiv hochgeladen und geprüft wurde; liegt der letzte Saison-Abschluss bzw. die letzte
+  Prüfung über ein Jahr zurück, erinnert die Übersicht daran, ein Archiv auf Lesbarkeit zu prüfen (jede Prüfung steht
+  im Protokoll). Die PDF der Abschlüsse sind gewöhnliche PDF, kein PDF/A.
+- **Paket für die Steuerprüfung** (Verwaltung › Tagesabschluss, nur Admin): Zeitraum **Von**–**Bis** wählen ›
+  **Paket herunterladen**. Ein gewöhnliches ZIP ohne Passwort mit offenen CSV-Dateien (Semikolon, UTF-8): Bestellungen
+  und Positionen, Stornos, Korrekturen, Teil- und Tischzahlungen, Trinkgeld, Quittungen und Kopien, Gutscheine, Depot,
+  Eigenverbrauch, Kartenzahlungen und Bestellungen der Gäste, das Protokoll, jeder Tagesabschluss des Zeitraums mit
+  seiner Bestell-CSV und Auswertung (auch für Bestellungen, die danach gelöscht wurden), die Stammdaten beim Erstellen,
+  der **Preisverlauf** (`stammdaten/preisverlauf.csv`: jede Änderung von Preis, «aktiv» oder «pro kg» aus Verwaltung
+  und CSV-Import, auch vor dem Zeitraum – welcher Preis galt wann) und `LIESMICH.txt` mit dem Aufbau. `inhalt.json` nennt Zeilenzahl und SHA-256 jeder Datei; am PC prüft
+  `python3 tools/archiv.py <paket.zip>`, ob alles vollständig und unverändert ist. Nicht enthalten sind PIN, Passwörter,
+  Schlüssel, Zahlungslinks und IP-Adressen. Personendaten stehen auf Quittungen über CHF 400 (Name und Ort des Gastes)
+  und bei den Rechnungen (Name und Adresse der Empfänger, in `rechnungen.csv`) – das Paket deshalb nur an die
+  prüfende Stelle geben. Das Herunterladen steht im Protokoll. Ob das Paket für eine bestimmte
+  Prüfung genügt, entscheidet der Betreiber.
+- **Verfahrensdokumentation (PDF)** (gleiche Karte, nur Admin): eine **Vorlage** aus dem Stand dieser Anlage – Version
+  und Updates, Pi und Drucker, Geräte mit Namen pro Rolle, Einstellungen zu MWST, Zahlart, Tisch, Trinkgeld, Gutscheinen,
+  Depot und Eigenverbrauch, Quittungen und Tagesabschlüsse, Benutzer der Verwaltung und Personal (ohne Passwörter, PIN
+  und Schlüssel), die Abläufe, leere Zeilen für eigene Ergänzungen (Bargeld zählen, Vier-Augen-Prinzip, Sicherung,
+  Aufbewahrungsort) und eine Seite zum Unterschreiben für Vorstand und Kassier. Der Betreiber prüft und ergänzt sie;
+  FestPOS bestätigt damit nichts. Bei Änderungen an der Anlage neu erstellen.
+- **Prüfliste für den Betreiber (PDF)** (gleiche Karte, nur Admin): 14 Punkte zum Abhaken von Hand – Verantwortung,
+  MWST-Pflicht, MWST-Nummer und Sätze, Quittung, täglicher Abschluss, Kassensturz, Sicherung, Aufbewahrung,
+  Personendaten, Benutzer, Prüfschlüssel auf Papier, Verfahrensdokumentation, QR-Bestellung und Webseite, Fachleute.
+  Wo FestPOS den Stand kennt, steht er darunter (z.B. «Form oder Prüfziffer der Nummer stimmt nicht – bitte
+  ansehen»). Abgehakt wird von Hand; FestPOS bestätigt damit nichts.
 - In der Verwaltung › Bestellungen zeigt jede Bestellung ihre Quittungen (Nummer, Zeit, wer, Kopien) mit
   **Kopie drucken**. Der **Tagesabschluss** (und sein PDF) nennt Anzahl, Nummern von–bis, Betrag, Kopien und Lücken.
   Übungsbestellungen aus dem Testmodus ergeben „TEST“-Quittungen ohne Nummer.
-- In der Schweiz gibt es keine Pflicht zu einer zertifizierten Registrierkasse. Die Quittung enthält die Angaben
-  eines Kassenzettels nach Art. 26 MWSTG; im Zweifel beim Kassier oder Treuhänder nachfragen.
+- FestPOS ist von keiner Stelle geprüft oder zugelassen. Die Quittung ist darauf ausgelegt, die Angaben nach
+  Art. 26 MWSTG zu enthalten, sofern MWST, MWST-Nummer, Sätze sowie Kopf (Name und Ort des Veranstalters) richtig
+  eingerichtet sind. Ob das im Einzelfall genügt, prüft und verantwortet der Betreiber (Kassier, Treuhand).
 
 **Protokoll** – Verwaltung › Tagesabschluss › Reiter **Protokoll**: wer wann was geändert hat (Preise und Produkte, Kategorien,
 Einstellungen, Import, Sicherung eingespielt, Zahlart geändert, Stornos, Quittungen und Kopien, Abschlüsse, MWST,
@@ -1555,7 +1915,9 @@ Sicherung, und die Handhelds haben es auch offline.
 - **Weisser Hintergrund hinter dem Logo** (Standard: ein): die Statusanzeige und die Leiste der Verwaltung sind
   dunkel, ein dunkles Logo wäre dort unsichtbar. Für ein helles Logo (z.B. weisse Schrift) ausschalten.
 - **Anderes Logo hochladen** ersetzt es, **Logo entfernen** bringt das grüne Zeichen zurück.
-- Auf die Bons wird das Logo (noch) nicht gedruckt.
+- Auf **Bons und Quittungen** druckt FestPOS ein Logo mit dem Baustein «Logo» (Kasse & App › Bons & Quittung,
+  Abschnitt «Bons und Quittung gestalten»); dort lässt sich ein eigenes, einfarbiges Bon-Logo hochladen – ohne gilt
+  dieses Logo.
 
 ## Herunterfahren und Neu starten
 
@@ -1673,13 +2035,46 @@ neben dem Drucker, oder direkt `https://192.168.55.10/kds.html?station=<Nummer>`
 wechseln). Sehen und «Fertig» antippen dürfen: ein Tablet oder Handheld mit Gerätezertifikat (z.B. «Tablet Küche», Rolle
 «Nur Statusanzeige» ist dafür gut), der Bildschirm am Pi oder die angemeldete Verwaltung mit dem Recht
 «Druckaufträge».
-- Pro Bestellung eine Karte: Nummer, Tisch, Alter (oben grün, ab 10 Minuten orange, ab 20 Minuten rot), Positionen
-  dieser Station mit Optionen, Bemerkung und Lieferzeit, wer bestellt hat. Stornierte Positionen verschwinden.
+- Pro Bestellung eine Karte: Nummer, Tisch, Alter (oben grün, ab 10 Minuten orange, ab 20 Minuten rot – pro Station
+  einstellbar, siehe unten), Positionen dieser Station mit Optionen und Bemerkung, wer bestellt hat. Stornierte
+  Positionen verschwinden. Positionen mit späterer Lieferzeit stehen unter einer Zwischenzeile «PAUSE» bzw. «SCHLUSS».
+- **Position antippen = abhaken** (durchgestrichen mit ✓), nochmals antippen = wieder offen. Nur Anzeige: Bon,
+  Bestellung und «Fertig» ändern sich nicht.
+- **Leiste «Offen»** über den Karten: wie viele von jedem Produkt noch zu machen sind (abgehakte zählen nicht).
+- **Filter** oben (nur mit mehreren Lieferzeiten): «Alle», «Sofort», «Pause», «Schluss» – zeigt nur die Positionen
+  dieses Zeitpunkts. Das Gerät merkt sich die Wahl pro Station.
+- **Leiste «Offen»** lässt sich pro Monitor mit dem Knopf «Offen» oben aus- und wieder einschalten (das Gerät merkt es sich).
+- **Ton** (Knopf «🔕 Ton aus» / «🔔 Ton ein», Standard aus, das Gerät merkt es sich): kurzer Doppelton bei jeder neuen
+  Bestellung; neue Karten haben einige Sekunden einen grünen Rand. Der Browser spielt Töne erst, nachdem einmal auf den
+  Bildschirm getippt wurde – nach dem Einschalten des Tablets also einmal antippen.
 - **Fertig** nimmt die Karte weg; unten «Zuletzt fertig» – antippen macht sie wieder offen (aus Versehen getippt).
 - **Abholanzeige** (Knopf oben, oder `&ansicht=abholen`): grosse Nummern der Bestellungen, die in den letzten
   15 Minuten fertig wurden – für Gäste an der Selbstbedienung (die Nummer steht auf dem Bon).
 - Farben folgen dem Gerät; `&farbe=hell` oder `&farbe=dunkel` übersteuert. Übungsbestellungen erscheinen nur, wenn
   sie gedruckt werden («TEST»). Gezeigt werden die letzten 12 Stunden.
+- **Einstellungen pro Station** (Verwaltung › Geräte & Netz › Drucker › Bearbeiten, Abschnitt «Küchen-Monitor dieser
+  Station»): ab wie vielen Minuten eine Karte orange bzw. rot wird (Standard 10 und 20) und ob die Abholanzeige den
+  Tisch zeigt (aus: nur die Nummer, grösser, z.B. bei Selbstbedienung an der Theke).
+- **Meldung ans Handheld** (gleicher Abschnitt, Standard aus): Holt die Bedienung das Essen an der Küche ab, vibriert
+  bei «Fertig» das Handheld, das bestellt hat, und zeigt «Fertig zum Abholen – Tisch 7 – Küche» mit «OK». Die Meldung
+  wartet, solange die Kasse oder ein anderes Fenster offen ist, und kommt bis 10 Minuten nach «Fertig» (Statuszeile,
+  alle 10 Sekunden). Jede Meldung erscheint einmal pro Handheld.
+- **Station nur Monitor, ohne Bon** (Drucker › Bearbeiten › «Nur Monitor (ohne Bon)»; auch beim Anlegen): Die
+  Bestellungen der Station erscheinen nur am Monitor, die Adresse ist freiwillig. **Papier nur als Ersatz:** Ist seit
+  45 Sekunden kein Monitor dieser Station offen (Tablet aus, Akku leer, Seite zu), gehen die Bons an den Drucker unter
+  «Wenn nicht erreichbar» – dafür dort einen Drucker wählen. Quittungen, Abholbons und Testbons an diese Station gehen
+  immer an den Ersatzdrucker; ohne Ersatzdrucker scheitern sie sichtbar unter Druckaufträge. Die Abholanzeige zählt
+  nicht als Monitor. Die Station steht nicht auf der Statusanzeige (kein Papier zu prüfen); in der Liste der Drucker
+  steht «Nur Monitor». Wichtig: Fällt der Monitor aus und ist kein Ersatzdrucker gewählt, sieht die Küche neue
+  Bestellungen erst, wenn der Monitor wieder läuft.
+- **Umgeleitet:** Gehen die Bons einer Station auf einen anderen Drucker (Umleiten von Hand oder automatisch), bleiben
+  die Karten am Monitor dieser Station – gekocht wird weiter dort. Der Monitor meldet dann, auf welchem Drucker das
+  Papier herauskommt.
+- **Bildschirm am Pi:** Unter Geräte & Netz › Pi › Bildschirm › **Inhalt** zeigt der Bildschirm statt der
+  Statusanzeige den Küchen-Monitor oder die Abholanzeige einer Station (z.B. ein Fernseher für die Gäste). Er wechselt
+  innert weniger Sekunden, ohne Neustart.
+- **Auswertung:** Verwaltung › Auswertung zeigt pro Station, wie lange es von der Bestellung bis «Fertig» dauerte
+  (Mittel und längste Zeit, pro Festtag und Stunde) – aus den Tagesabschlüssen ab dieser Version.
 
 ## Mitteilungen an die Handhelds
 
@@ -1687,10 +2082,42 @@ Verwaltung › **Übersicht** › **Mitteilung an die Handhelds** (ab Festleitun
 oder «Bestellungen ändern»): kurzer Text (höchstens 200 Zeichen, z.B. «Raclette ist aus», «Tisch 12 reklamiert»), an
 **alle Handhelds** oder an eines, gültig 15 Minuten bis 4 Stunden (Standard 60 Minuten).
 - Die Handhelds zeigen sie innert 10 Sekunden als Fenster mit «OK, gelesen» und vibrieren – nicht mitten im
-  Kassieren, dann gleich danach. Jedes Handheld zeigt eine Mitteilung einmal.
+  Kassieren, dann gleich danach. Jedes Handheld zeigt eine Mitteilung einmal. Tippen neben das Fenster schliesst es
+  nicht; der Hinweis zeigt auf «OK, gelesen».
+- Solange im Feld etwas steht, das noch nicht gesendet ist, frischt die Übersicht nicht auf (sonst wäre der Text weg).
 - Eine Mitteilung an alle steht zusätzlich orange auf der **Statusanzeige**, solange sie gilt.
-- Die Liste darunter zeigt pro Mitteilung, wer «OK» getippt hat («gelesen: XCover101 (Anna) …»); **Zurückziehen**
-  beendet sie sofort. Senden und Zurückziehen stehen im Protokoll.
+- Die Liste darunter zeigt pro Mitteilung, wer «OK» getippt hat («gelesen: XCover101 (Anna) …») und bei Mitteilungen
+  vom Handheld, wer von welchem Gerät gesendet hat; **Zurückziehen** beendet sie sofort. Senden und Zurückziehen
+  stehen im Protokoll.
+
+**Vom Handheld senden:** ☰ › **Mitteilung senden** (zuoberst; nur, wer darf) – Text, **An** Alle oder ein Gerät,
+**Gilt** 15 Min, 1 Std oder bis Schluss (höchstens 12 Stunden), **Senden**. Die anderen Handhelds zeigen sie wie eine
+Mitteilung aus der Verwaltung, mit «von Lea · Festleitung (Handheld «XCover 2»)»; das sendende bekommt sie nicht.
+Ohne Verbindung zum Pi geht nichts weg (Meldung). Wer darf:
+- mit **persönlicher Anmeldung:** die Rollen, die unter Kasse & App › Bestell-App › «Mitteilungen vom Handheld senden
+  dürfen» angehakt sind (Bedienung, Bedienung + Storno, Festleitung; Standard nur Festleitung);
+- ohne Anmeldung: die Handhelds mit der Funktion **Mitteilungen senden** (Handhelds & PC › Funktionen).
+
+## Gästeanzeige (Bestellung, Betrag und Rückgeld für den Gast)
+
+Ein zweiter Bildschirm, dem Gast zugewandt – ein altes Handy oder Tablet auf einem Ständer (z.B. an der Theke), oder
+der Bildschirm am Pi. Er zeigt, was ein bestimmtes Handheld gerade kassiert.
+1. Verwaltung › Geräte & Netz › Handhelds & PC › beim Handheld **Funktionen ändern** › **Gästeanzeige** › Speichern.
+2. Kasse & App › Kasse › Karte **Gästeanzeige** › beim Handheld **Anzeige öffnen**: diesen Link (`kunde.html?g=…`) auf dem Gerät beim Gast öffnen, z.B. in Fully
+   als Startseite. Zugang wie die Statusanzeige: am Pi selbst, auf einem Gerät mit Gerätezertifikat oder nach der
+   Anmeldung in der Verwaltung.
+- **Ruhe:** Logo, «Willkommen!» und der Name des Festes.
+- **Beim Aufnehmen:** Jede angetippte Position erscheint sofort (Menge, Optionen, Betrag, Depot) mit dem Total und dem
+  Vermerk **«Ihre Bestellung – noch nicht bestellt»** – so sieht der Gast, was eingetippt ist, bevor es gesendet wird.
+  Ein leerer Warenkorb zeigt Ruhe.
+- Sobald das Handheld die Bezahlseite zeigt: **Zu bezahlen** mit dem Betrag gross, darunter die Positionen (mit
+  Optionen, z.B. Gewicht). Bei «Einzeln» oder «Teilen» der Betrag der aktuellen Person.
+- Nach dem Eintippen von **Gegeben**: Total, Erhalten und **Rückgeld** (grün). Mit «Bezahlt · weiter» bzw.
+  «Nächste Bestellung» zurück in Ruhe.
+- Die Anzeige fragt alle 1,5 Sekunden. Das Handheld meldet Änderungen sofort und wiederholt einen unveränderten
+  Stand alle 5 Minuten. Gespeichert wird nur der letzte Stand pro Handheld (zählt nirgends mit). Ruhe zeigt die
+  Anzeige, sobald das Handheld die Bezahlseite bzw. die Bestellung verlässt, oder nach 15 Minuten ohne Meldung (z.B. Handheld aus). Hell oder dunkel wie
+  das Gerät (`&farbe=hell|dunkel` übersteuert).
 
 ## Statusanzeige (Bildschirm am Pi)
 
@@ -1868,8 +2295,9 @@ der Rolle Festleitung: App neu starten, Handheld neu starten, Handheld ausschalt
 ein/aus, Helligkeit, Seite neu laden, Cache leeren, in den Vordergrund
 (siehe „Herunterfahren und Neu starten“ und „Statusanzeige“).
 
-Einmal vorbereiten (Admin): Verwaltung › Geräte & Netz › **Einstellungen** › „Fully Kiosk Browser“ – das Fully-Passwort
-(Remote Admin Password) für alle Handhelds eintragen, Port 2323 lassen, speichern; dazu „FestPOS-WLAN“.
+Einmal vorbereiten (Admin): Verwaltung › Geräte & Netz › **Einstellungen** › Handhelds einrichten › Schritt 3
+„Einstellungen & Passwort“ – das Fully-Passwort (Remote Admin Password) für alle Handhelds eintragen, Port 2323 lassen,
+speichern; dazu Schritt 1 „WLAN“.
 
 **Fully auf vorhandenem Handheld** (ab Festleitung, das Handheld bleibt wie es ist): Verwaltung › Geräte & Netz › Handhelds & PC › **Gerät
 hinzufügen** › „Fully auf vorhandenem Handheld“ › Name und Rolle › **WLAN-QR** mit der Kamera scannen (Android fragt
@@ -1934,17 +2362,19 @@ und 4.3 ohne Handarbeit am Handheld:
 **Neues oder zurückgesetztes Handheld einrichten (ab Festleitung):** Verwaltung › Geräte & Netz › Handhelds & PC › **Gerät hinzufügen** ›
 **Neues Handheld einrichten (Werksreset)** – ein QR-Code pro Handheld, danach nichts mehr von Hand.
 
-Einmal vorbereiten (Admin, Verwaltung › Geräte & Netz › **Einstellungen**, Karten „Fully-APK“, „Einrichtungs-QR (Werksreset)“
-und „FestPOS-WLAN“; der Ablauf zeigt nur, ob alles bereit ist, und fragt nichts davon):
+Einmal vorbereiten (Admin, Verwaltung › Geräte & Netz › **Einstellungen** › Kachel **Handhelds einrichten**: 1 WLAN ·
+2 Fully-App · 3 Einstellungen & Passwort · 4 QR-Code; offen ist der erste Schritt, der noch fehlt, «Weiter» führt zum
+nächsten, jeder lässt sich auch direkt antippen. Der Ablauf «Gerät hinzufügen» zeigt nur, ob alles bereit ist, und
+fragt nichts davon; fehlt etwas, öffnet sein Knopf gleich den passenden Schritt):
 - **Fully-APK vom Pi (empfohlen):** die Fully-Variante für Geräteinhaber (`…-emm.apk`) einmal am PC von
-  fully-kiosk.com herunterladen und in der Karte **Fully-APK** mit **APK hochladen** auf den Pi bringen. Der Pi
+  fully-kiosk.com herunterladen und in Schritt 2 **Fully-App** mit **APK hochladen** auf den Pi bringen. Der Pi
   liest Version und Paket aus der APK (eine APK aus dem Play Store, Paket `de.ozerov.fully`, weist er ab), rechnet die
   Prüfsumme selbst und **kopiert die APK auf alle Pi** (innert etwa einer Minute; die Karte zeigt den Stand pro Pi).
-  Android lädt sie beim Einrichten über `http://<Pi>/fully/fully.apk` – von einem Pi, der sie schon hat. In der Karte
-  „Einrichtungs-QR“ bei **Fully-APK von: diesem Pi** gibt es darum weder Adresse noch Prüfsumme. **Oder aus dem
+  Android lädt sie beim Einrichten über `http://<Pi>/fully/fully.apk` – von einem Pi, der sie schon hat. In Schritt 4
+  „QR-Code zum Einrichten“ bei **Fully-APK von: diesem Pi** gibt es darum weder Adresse noch Prüfsumme. **Oder aus dem
   Internet:** Fully-APK von **Internet** wählen, dann erscheinen Adresse und Prüfsumme (beide Pflicht) – aus dem
   QR-Code, den Fully für die Geräte-Einrichtung anbietet.
-- **FestPOS-WLAN** mit Passwort (eigene Karte; gilt auch für den WLAN-QR der beiden anderen Arten), optional der
+- **FestPOS-WLAN** mit Passwort (Schritt 1; gilt auch für den WLAN-QR der beiden anderen Arten), optional der
   Fully-Code eines Fully-Cloud-Profils. Das WLAN-Passwort steht im QR-Code: nur am Bildschirm zeigen, nicht
   ausdrucken. In der Sicherung steht es nur verschlüsselt.
 - **DHCP** muss auf den Pi laufen (`DHCP=1`, siehe `festpos.conf`), sonst steht ein roter Hinweis in der Karte.
@@ -2659,6 +3089,40 @@ Im Cluster einen Pi nach dem anderen, den **druckenden zuletzt** (welcher das is
 Meldet `update.sh` einen HINWEIS zu Netz/Firewall, die Pi danach ebenfalls einzeln neu starten (wieder den
 druckenden zuletzt).
 
+## Erster Anlass (neuer Veranstalter, T62)
+
+In der Übersicht zeigt die Karte **«Erster Anlass»** (nur Admin) die Schritte bis zum ersten Fest; FestPOS erkennt
+selbst, was schon eingerichtet ist, und verlinkt die Seite für den Rest. «Erledigt» heisst nur «eingerichtet», nicht
+«geprüft». Mit **Ausblenden** verschwindet die Karte; sie verschwindet auch, wenn alles erledigt ist.
+1. Hinweis zur Verantwortung lesen und bestätigen (der Betreiber ist für das geltende Recht selbst verantwortlich).
+2. Veranstaltung benennen (Kasse & App › Veranstalter).
+3. Drucker einrichten, einer pro Station (Abschnitt «Drucker einrichten»).
+4. Preisliste erfassen: eigene CSV-Datei oder eine **Vorlage** unter Produkte › Import & Export › Vorlage:
+   *Festwirtschaft* (Getränke, Essen, Dessert), *Bar* (Bier, Wein, Drinks), *Kuchenstand*, *Hofladen*. Eine Vorlage
+   bringt Kategorien, Stationen (erster bzw. letzter Drucker der Anlage), Optionen und **Beispielpreise**; vor dem
+   Einlesen zeigt die Vorschau, was neu kommt und was sich ändert (Produkte gleichen Namens werden überschrieben).
+   MWST-Satz und Allergene sind leer – selbst eintragen. Die Altersgrenze ist bei Bier und Wein auf 16, bei
+   Spirituosen auf 18 gesetzt (Beispiel, prüfen). «Vorlage herunterladen» gibt die Datei zum Anpassen in Excel.
+5. MWST ein- oder ausschalten, Sätze und Nummer prüfen (Kasse & App › Kasse).
+6. Handhelds anmelden (Kapitel 4), Benutzer für Festleitung und Kassier anlegen («Benutzer und Rollen»).
+7. Probelauf im **Testmodus**: bestellen, drucken, stornieren, bezahlen, Tagesabschluss ansehen.
+8. **Prüfliste** für den Betreiber herunterladen (Tagesabschluss, unten) und durchgehen.
+9. Nach dem ersten Festtag den ersten **Tagesabschluss** machen (Abschnitt «Für den Kassier»).
+
+## Für den Kassier (Tagesabschluss, Saison, Buchhaltung)
+
+Kurz, was der Kassier wann tut; Einzelheiten im Abschnitt «Kassenbuch». Rolle «Kassier» oder höher.
+- **Jeden Abend:** offene Tische abrechnen, offene Kartenzahlungen erledigen (die Seite Tagesabschluss sagt, was
+  den Abschluss sperrt). Kassensturz: Wechselgeld und gezähltes Bargeld eintragen, Karte und TWINT mit der Abrechnung
+  des Anbieters vergleichen (oder die CSV-Datei einlesen), Differenz erklären, **Tagesabschluss erstellen**, Bon mit
+  Kontrollcode drucken. **PDF** und **CSV** des Abschlusses herunterladen und mit den Abrechnungen ablegen.
+- **Nach dem Fest:** Rechnungen nachführen (bezahlt, camt.054 einlesen), **Buchhaltung** exportieren (Banana oder
+  CSV, Konten einmal einrichten), Hilfe zur **MWST-Abrechnung** für die Periode herunterladen, wenn MWST eingeschaltet.
+- **Am Ende der Saison:** **Paket für die Steuerprüfung** herunterladen, **Saison abschliessen** (Archiv mit Passwort,
+  Gastdaten werden gelöscht), Archiv und Passwort getrennt aufbewahren; einmal im Jahr das Archiv prüfen lassen.
+- Was wie lange aufzubewahren ist und ob die Aufzeichnungen genügen, klärt der Betreiber mit seiner Treuhand bzw.
+  Revisionsstelle – FestPOS hilft beim Aufzeichnen, ohne Gewähr.
+
 ## Nach dem Anlass
 
 1. Verwaltung › **Tagesabschluss** mit Kassensturz erstellen, **PDF** und **CSV** herunterladen und mit den
@@ -2670,7 +3134,8 @@ druckenden zuletzt).
      Reserve einstellbar; als CSV). Ein Festtag ist das Datum, an dem ein Abschluss endet. Ausverkaufte Produkte waren
      vielleicht stärker gefragt, als die Zahlen zeigen. Die Abschlüsse bleiben auch nach «Alle Bestellungen löschen»
      und «Saison abschliessen» – die Auswertung geht also auch Jahre zurück (Stunden erst ab dieser Version bzw.
-     solange die Bestellungen da sind).
+     solange die Bestellungen da sind). Jeder Abschnitt lässt sich mit einem Tipp auf den Titel zu- und aufklappen
+     (der Browser merkt es sich); **Als PDF** gibt die Kennzahlen und die aufgeklappten Abschnitte als A4-PDF aus.
    - Tagesabschluss › **Buchhaltung**: Buchungen für die Vereinsbuchhaltung (siehe «Kassenbuch»)
 3. Verwaltung › Wartung › Sicherung › **Sicherung herunterladen** (mit eigenem Passwort, zusätzlich zu den
    Sicherungen auf dem USB-Stick)
@@ -2679,6 +3144,33 @@ druckenden zuletzt).
 5. Verwaltung › Geräte & Netz › Pi › **System herunterfahren** (auf Wunsch mit „Handhelds ausschalten“),
    dann warten, bis die grüne Lampe nicht mehr blinkt, und den Strom ziehen
 
+
+## Anlage übergeben (Verleih an einen anderen Veranstalter, T60)
+
+Wird die Anlage verliehen oder geht sie an einen anderen Veranstalter, dürfen sich die Daten zweier Betreiber nie
+mischen. Verwaltung › Wartung › Sicherung › **Anlage übergeben** (nur Admin, mit Bestätigung):
+1. Vorher erledigen (die Karte zeigt, was noch fehlt): alle Bestellungen in einem **Tagesabschluss**, keine offenen
+   Tische, keine wartenden Kartenzahlungen, keine offenen **Rechnungen**, **Saison abschliessen** (Archiv bestätigt,
+   Gastdaten gelöscht) und das **Paket für die Steuerprüfung** nach dem letzten Abschluss herunterladen. Archiv,
+   Passwort und Paket nimmt der bisherige Veranstalter mit – auf dem Pi bleibt davon nichts.
+2. Optional den Namen des neuen Veranstalters eintragen, `ÜBERGEBEN` eintippen, **Übergeben und Protokoll erstellen**.
+   FestPOS löscht in einem Schritt Bestellungen, Abschlüsse, Protokoll, Personal, Benutzer, Rechnungen, Gutscheine,
+   Vorstellungen mit Reservationen und Tickets, Zugänge zu Payrexx und zur QR-Bestellung, Kopf und Fuss der Quittung,
+   MWST-Nummer, Logo und Konten der Buchhaltung. Es bleiben Pi, Drucker, Handhelds mit Zertifikaten, Netz,
+   Preisliste, Tische mit Tischplan (auch die Pläne fürs Ticketing) und MWST-Sätze.
+3. Das **Übergabeprotokoll** (PDF) wird heruntergeladen: was gelöscht wurde, Zeitraum und letzter Kettenwert der
+   Abschlüsse, Fingerabdruck des bisherigen und des **neuen Prüfschlüssels**. Ausdrucken, beide Seiten unterschreiben.
+   Es steht auch als erster Eintrag im neuen Protokoll.
+4. Der neue Veranstalter ändert das Notfall-Passwort (`festpos.conf`, Abschnitt 2) und die PIN der Handhelds, legt
+   eigene Benutzer an, bestätigt den Hinweis zur Verantwortung und prüft Preisliste, Quittung, MWST und Konten.
+   Bestell- und Abschlussnummern beginnen wieder bei 1, die Kette der Abschlüsse neu. Die Abschlüsse signiert FestPOS
+   ab jetzt mit einem **eigenen Schlüssel des neuen Betreibers** (neue Schlüssel-Epoche): der Fingerabdruck des
+   bisherigen Betreibers passt nicht zu den neuen Abschlüssen und umgekehrt. Den neuen Fingerabdruck der
+   Revisionsstelle geben (Tagesabschluss › Paket für die Steuerprüfung › «Prüfschlüssel für Revision und Treuhand»). Das `CLUSTER_SECRET`
+   bleibt (Entscheid: ein neues machte auch die verschlüsselten Geheimnisse unlesbar), ebenso die Prüfsummen.
+
+Ob beide Veranstalter damit ihre Pflichten (Aufbewahrung, Datenschutz) erfüllen, prüfen sie selbst – ohne Gewähr.
+Getrennte Anlässe zweier Veranstalter **gleichzeitig** auf einer Anlage sind nicht vorgesehen.
 
 ## Alles zurücksetzen (alle Geräte raus, Standard-Konfiguration)
 

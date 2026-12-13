@@ -76,10 +76,18 @@ def set_payment(store: Store, *, payment: str | None, client_uuid: str | None = 
         raise LedgerError(t("err.ledger.closed"), 409)
     if actor is None and row["payment"] == "payrexx" and payment != "payrexx":
         return row["id"]          # vom Handheld: eine bestätigte Kartenzahlung bleibt (versehentlich «Bar» getippt)
-    stmts: list[Stmt] = [("UPDATE orders SET payment=? WHERE id=? AND closing_id IS NULL", (payment, row["id"]))]
+    live = "SELECT 1 FROM invoices WHERE order_id=? AND status<>'cancelled'"
+    if payment != "invoice" and store.scalar(live, (row["id"],)):   # T58: zuerst die Rechnung stornieren
+        raise LedgerError(t("err.ledger.invoice_open"), 409)
+    stmts: list[Stmt] = [("UPDATE orders SET payment=? WHERE id=? AND closing_id IS NULL"
+                          + ("" if payment == "invoice" else f" AND NOT EXISTS({live})"),
+                          (payment, row["id"]) if payment == "invoice" else (payment, row["id"], row["id"]))]
     if actor and row["payment"] != payment:
-        stmts.append(lb.audit_stmt(actor, "payment", order=row["id"], old=row["payment"], new=payment))
+        stmts.append(lb.audit_if_changed_stmt(actor, "payment", order=row["id"], old=row["payment"], new=payment))
     store.batch(stmts, transaction=True)
+    now = store.query_one("SELECT payment, closing_id FROM orders WHERE id=?", (row["id"],)) or {}
+    if now.get("payment") != payment:                    # inzwischen Rechnung erstellt oder abgeschlossen: nichts geändert
+        raise LedgerError(t("err.ledger.closed" if now.get("closing_id") else "err.ledger.invoice_open"), 409)
     return row["id"]
 
 
@@ -201,6 +209,8 @@ def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason:
     if full:                                           # F1: ganz storniert -> eingelöste Gutscheine wieder gültig
         from . import vouchers
         stmts += vouchers.restore_for_order(store, order_id)
+    from . import tickets                              # T69: stornierte Tickets -> Platz wieder frei bzw. reserviert
+    stmts += tickets.storno_stmts(store, list(want))
     if collect is not None:                            # T43: nur sammeln – der Aufrufer schreibt alles in einem Batch
         collect.extend(stmts)
         return {"id": None, "order_id": order_id, "amount_cents": amount, "full": full, "printer_ids": sorted(targets)}
@@ -278,8 +288,9 @@ def _open_rows(store: Store) -> dict:
 FINGERPRINT_SQL = (
     "(SELECT COUNT(*) || '/' || COALESCE(SUM(id * 7 + amount_cents), 0) || '/' || COALESCE(SUM(refunded_cents), 0) "
     "FROM payrexx_payments WHERE status='confirmed' AND test=0) || '|' || "
-    "(SELECT COALESCE(SUM(id * (CASE payment WHEN 'cash' THEN 1 WHEN 'card' THEN 2 WHEN 'twint' THEN 3 WHEN 'other' "
-    "THEN 4 WHEN 'payrexx' THEN 5 ELSE 0 END)), 0) FROM orders WHERE closing_id IS NULL AND test=0) || '|' || "
+    # jede offene Bestellung mit ihrer Zahlart (keine gewichtete Summe: zwei Änderungen könnten sich aufheben)
+    "(SELECT COALESCE(group_concat(x, ','), '') FROM (SELECT id || ':' || COALESCE(payment, '') AS x FROM orders "
+    "WHERE closing_id IS NULL AND test=0 ORDER BY id)) || '|' || "
     "(SELECT COUNT(*) || '/' || COALESCE(SUM(amount_cents), 0) || '/' || COALESCE(SUM(tip_cents), 0) "
     "FROM tab_payments WHERE undone_at IS NULL) || '|' || "
     "(SELECT COUNT(*) || '/' || COALESCE(SUM(amount_cents), 0) || '/' || COALESCE(SUM(id * (CASE payment WHEN 'cash' "
@@ -315,6 +326,8 @@ def open_summary(store: Store) -> dict:
     from . import anomalies, selfuse
     s["anomalies"] = anomalies.find(store, rows)                                    # S2: Auffälligkeiten
     s["selfuse"] = selfuse.period(store, [o["id"] for o in rows["orders"]])         # F1: Eigenverbrauch
+    from . import kds
+    s["kds"] = kds.period_stats(store, [o["id"] for o in rows["orders"]])           # T65: Zeit bis «Fertig»
     s["no_cash"] = no_cash(s)                                                       # F1: nicht im Bargeld
     _by_staff(store, s, rows)                                                       # Abrechnung pro Person
     s["tips_enabled"] = tips.enabled(store)
@@ -449,13 +462,15 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
     s["anomalies"] = anomalies.find(store, rows)                                    # S2: Auffälligkeiten
     s["by_hour"] = by_hour(rows["orders"])                                          # F3: Saison-Auswertung
     s["selfuse"] = selfuse.period(store, [o["id"] for o in rows["orders"]])         # F1: Eigenverbrauch
+    from . import kds
+    s["kds"] = kds.period_stats(store, [o["id"] for o in rows["orders"]])           # T65: Zeit bis «Fertig»
     _by_staff(store, s, rows)                                                       # Abrechnung pro Person
     tip = s["tips"]
     expected, diff = cash_check(s["net"], float_cents=c.float_cents, counted=c.counted_cents, card=c.card_cents,
                                 twint=c.twint_cents, other=c.other_cents, payrexx=s["payrexx"]["cents"],
                                 tip=tip["total"], tip_out=c.tip_out_cents, no_cash=no_cash(s),
                                 depot=(s.get("depot") or {}).get("saldo", 0))
-    last = store.query_one("SELECT id, chain_hash FROM closings ORDER BY id DESC LIMIT 1")
+    last = store.query_one("SELECT id, chain_hash, sig FROM closings ORDER BY id DESC LIMIT 1")
     no = (last["id"] if last else 0) + 1
     rec = {"id": no, "created_at": now_iso(), "by_user": actor, "period_from": s["period_from"],
            "period_to": s["period_to"], "first_order": s["first_order"], "last_order": s["last_order"],
@@ -471,12 +486,13 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
     csv_bytes = period_csv(rows, tip_list)
     prev = last["chain_hash"] if last else None
     h = chain_hash(rec, summary_json, csv_bytes, prev)
+    sig = lb.sign_closing(rec, summary_json, csv_bytes, last["sig"] if last else None)     # T50
     last_order = s["last_order"] or 0
     max_cancel = max((x["id"] for x in rows["cancels"]), default=0)
     max_receipt = max((x["id"] for x in rows["receipts"]), default=0)
     max_rcopy = max((x["id"] for x in rows["rcopies"]), default=0)
-    cols = list(rec) + ["summary", "orders_csv", "prev_hash", "chain_hash"]
-    vals = list(rec.values()) + [summary_json, _pack(csv_bytes), prev, h]
+    cols = list(rec) + ["summary", "orders_csv", "prev_hash", "chain_hash", "sig"]
+    vals = list(rec.values()) + [summary_json, _pack(csv_bytes), prev, h, sig]
     # Kam während der Berechnung ein Storno zu einer der Bestellungen dazu, fehlte es in den Summen, die
     # Bestellung wäre aber abgeschlossen: dann bleibt created_at leer, der Batch scheitert und es wird neu gerechnet
     marks = ["?"] * len(cols)
@@ -512,6 +528,8 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
              # Ende der Kette mit Schlüssel: auch der letzte Abschluss lässt sich nicht ohne Schlüssel neu rechnen
              ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               (CHAIN_HEAD, chain_head(no, h))),
+             # T50: ab hier ist jeder Abschluss signiert – eine fehlende Signatur ist dann entfernt, nicht «alt»
+             ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", (lb.SIGN_FROM, str(no))),
              lb.audit_stmt(actor, "closing", closing=no, orders=s["orders"], net=s["net"], difference=diff)]
     from . import staff
     stmts += staff.closing_stmts(store)                # persönliche Anmeldung: auf Wunsch alle abmelden
@@ -529,10 +547,16 @@ def create_closing(store: Store, actor: str, c: ClosingIn, _attempt: int = 0) ->
     return closing_public(store.query_one("SELECT * FROM closings WHERE id=?", (no,)) or {})
 
 
+def sign_from(store: Store) -> int | None:
+    """Nummer des ersten signierten Abschlusses (T50), sonst None."""
+    v = store.setting(lb.SIGN_FROM, "") or ""
+    return int(v) if v.isdigit() else None
+
+
 def no_cash(s: dict) -> int:
-    """Eigenverbrauch und Gutscheine: gebucht, aber kein Geld in der Kasse (F1)."""
+    """Eigenverbrauch, Gutscheine und Rechnungen (T58): gebucht, aber kein Geld in der Kasse (F1)."""
     bp = s.get("by_payment") or {}
-    return int(bp.get("selfuse", 0)) + int(bp.get("voucher", 0))
+    return int(bp.get("selfuse", 0)) + int(bp.get("voucher", 0)) + int(bp.get("invoice", 0))
 
 
 def by_hour(orders: list[dict]) -> dict[str, dict]:
@@ -575,8 +599,13 @@ def verify_closing(store: Store, cid: int) -> dict:
             state = "bad"
     hash_ok = state in ("ok", "legacy")
     chain_ok = (r["prev_hash"] or None) == (prev["chain_hash"] if prev else None)
-    return {"ok": hash_ok and chain_ok, "hash_ok": hash_ok, "chain_ok": chain_ok, "state": state,
-            "chain_hash": r["chain_hash"]}
+    psig = store.scalar("SELECT sig FROM closings WHERE id<? ORDER BY id DESC LIMIT 1", (cid,))
+    signed_before = bool(store.scalar("SELECT 1 FROM closings WHERE id<? AND sig IS NOT NULL AND sig<>'' LIMIT 1", (cid,)))
+    sig = lb.check_closing_sig(lb.public_key(), r, r["summary"], csv_bytes, psig, sign_from(store), signed_before)
+    if sig == "bad" and state == "other_key":                   # anderer Schlüssel: nicht prüfbar, nicht falsch
+        sig = "other_key"
+    return {"ok": hash_ok and chain_ok and sig != "bad", "hash_ok": hash_ok, "chain_ok": chain_ok, "state": state,
+            "chain_hash": r["chain_hash"], "sig": sig}
 
 
 def verify_paper(store: Store, cid: int, code: str) -> dict:
@@ -962,7 +991,7 @@ async def list_orders(scope: str = Query("open", pattern="^(open|all)$"), q: str
             args += [f"%{qs}%", f"%{qs}%", f"%{qs}%"]
     rows = await db(rt.store.query, f"""
         SELECT o.id, o.created_at, o.table_label, o.device, o.device_cert, o.total_cents, o.test, o.payment, o.closing_id,
-               o.no_print,
+               o.no_print, o.takeaway,
                COALESCE((SELECT SUM(amount_cents) FROM cancellations c WHERE c.order_id=o.id), 0) AS storno_cents,
                (SELECT SUM(qty) FROM order_items i WHERE i.order_id=o.id AND i.depot_id IS NULL) AS items
         FROM orders o WHERE {' AND '.join(where)} ORDER BY o.id DESC LIMIT ?""", (*args, limit))
@@ -1055,6 +1084,23 @@ async def closing_csv_get(cid: int):
                     headers={"Content-Disposition": f'attachment; filename="abschluss-{cid:04d}.csv"'})
 
 
+@admin_router.get("/closings/signing-key")
+async def closings_signing_key(fmt: str = Query("json", pattern="^(json|pem)$")):
+    """T50: öffentlicher Schlüssel der Abschluss-Signaturen (nicht geheim) – für Revisionsstelle oder Treuhand."""
+    def run():
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        pub = lb.public_key()
+        pem = Ed25519PublicKey.from_public_bytes(pub).public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+        return pub, pem
+    pub, pem = await db(run)
+    if fmt == "pem":
+        return Response(pem, media_type="application/x-pem-file",
+                        headers={"Content-Disposition": 'attachment; filename="festpos-pruefschluessel.pem"'})
+    import base64
+    return {"public_key": base64.b64encode(pub).decode(), "fingerprint": lb.fingerprint(pub), "pem": pem.decode()}
+
+
 @admin_router.get("/closings/{cid}/verify")
 async def closing_verify(cid: int):
     try:
@@ -1122,7 +1168,9 @@ async def audit_list(q: str = Query("", max_length=60), limit: int = Query(300, 
 @admin_router.get("/vat")
 async def vat_get():
     def run():
-        return {"enabled": lb.vat_enabled(rt.store), "number": rt.store.setting("vat_number", ""),
+        number = rt.store.setting("vat_number", "")
+        return {"enabled": lb.vat_enabled(rt.store), "number": number, "number_problem": lb.uid_problem(number),
+                "takeaway": rt.store.setting("takeaway_enabled", "0") == "1",
                 "rates": rt.store.query("SELECT id, code, rate_bp, valid_from FROM vat_rates ORDER BY code, valid_from"),
                 "current": lb.vat_rates_on(rt.store), "codes": list(lb.VAT_CODES), "today": date.today().isoformat()}
     return await db(run)
@@ -1131,6 +1179,7 @@ async def vat_get():
 class VatIn(BaseModel):
     enabled: bool
     number: str = Field(default="", max_length=40, pattern=r"^[\w .\-]*$")
+    takeaway: bool | None = None                          # T52: Umschalter «Mitnehmen / vor Ort» (None = unverändert)
 
 
 @admin_router.put("/vat")
@@ -1141,7 +1190,10 @@ async def vat_put(v: VatIn, request: Request):
          ("1" if v.enabled else "0",)),
         ("INSERT INTO settings(key,value) VALUES ('vat_number', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
          (number,)),
-        lb.audit_stmt(actor_of(request), "vat", enabled=v.enabled, number=number)])
+        *([("INSERT INTO settings(key,value) VALUES ('takeaway_enabled', ?) ON CONFLICT(key) DO UPDATE SET "
+            "value=excluded.value", ("1" if v.takeaway else "0",))] if v.takeaway is not None else []),
+        lb.audit_stmt(actor_of(request), "vat", enabled=v.enabled, number=number,
+                      **({"takeaway": v.takeaway} if v.takeaway is not None else {}))])
     return await vat_get()
 
 
@@ -1183,15 +1235,21 @@ async def vat_rate_delete(rid: int, request: Request):
 
 class ProductVatIn(BaseModel):
     vat_code: str | None = Field(default=None, pattern="^(" + "|".join(lb.VAT_CODES) + ")$")
+    vat_code_takeaway: str | None = Field(default=None, pattern="^(" + "|".join(lb.VAT_CODES) + ")$")   # T52
 
 
 @admin_router.put("/products/{pid}/vat")
 async def product_vat(pid: int, v: ProductVatIn, request: Request):
-    res = await db(rt.store.batch, [("UPDATE products SET vat_code=? WHERE id=?", (v.vat_code, pid)),
-                                    lb.audit_stmt(actor_of(request), "product_vat", product=pid, vat_code=v.vat_code)])
+    """Satz vor Ort; mit vat_code_takeaway auch den Satz beim Mitnehmen (nicht mitgeschickt = unverändert)."""
+    take = "vat_code_takeaway" in v.model_fields_set
+    sql = "UPDATE products SET vat_code=?" + (", vat_code_takeaway=?" if take else "") + " WHERE id=?"
+    args = (v.vat_code, v.vat_code_takeaway, pid) if take else (v.vat_code, pid)
+    res = await db(rt.store.batch, [(sql, args),
+                                    lb.audit_stmt(actor_of(request), "product_vat", product=pid, vat_code=v.vat_code,
+                                                  **({"vat_code_takeaway": v.vat_code_takeaway} if take else {}))])
     if not res[0].rows_affected:
         raise HTTPException(404)
-    return {"ok": True, "vat_code": v.vat_code}
+    return {"ok": True, "vat_code": v.vat_code, **({"vat_code_takeaway": v.vat_code_takeaway} if take else {})}
 
 
 # -- Rollen der Handys ---------------------------------------------------------------------------------------

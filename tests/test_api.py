@@ -126,6 +126,7 @@ def test_table_qr_print(client):
 
     pid = client.post("/api/admin/printers", auth=AUTH, json={"name": "Bar", "host": "127.0.0.1", "port": p.port}).json()["id"]
     client.post("/api/admin/tables", auth=AUTH, json={"labels": ["1", "Terrasse 2"]})
+    assert client.post("/api/admin/tables", auth=AUTH, json={"labels": ["@m"]}).status_code == 422   # «Mitnehmen»
     assert client.post("/api/admin/tables/print-qr", auth=AUTH, json={"printer_id": pid}).json() == {"queued": 2}
     for _ in range(100):
         if len(p.bons) == 2:

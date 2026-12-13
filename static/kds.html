@@ -44,6 +44,7 @@ header .clock { font-size: 30px; font-weight: 700; }
 .ticket .top { display: flex; align-items: baseline; gap: 8px; }
 .ticket .no { font-size: 28px; font-weight: 700; }
 .ticket .tbl { font-size: 24px; min-width: 0; overflow-wrap: anywhere; }
+.ticket .tbl.pick { color: var(--wait); font-weight: 700; }          /* Mitnehmen (T52) */
 .ticket .age { margin-left: auto; font-size: 24px; font-weight: 700; }
 .ticket .by { color: var(--muted); font-size: 15px; overflow-wrap: anywhere; }
 .ticket ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -51,7 +52,22 @@ header .clock { font-size: 30px; font-weight: 700; }
 .ticket li b { display: inline-block; min-width: 1.8em; }
 .ticket li .opt, .ticket li .note { display: block; font-size: 18px; color: var(--muted); padding-left: 1.8em; }
 .ticket li .note { font-style: italic; }
-.ticket li .when { font-size: 15px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
+.ticket li[data-item] { cursor: pointer; touch-action: manipulation; }
+.ticket li.ok { text-decoration: line-through; color: var(--muted); }          /* E6: abgehakt */
+.ticket li.ok b::before { content: "✓ "; }
+.ticket li.later { font-size: 16px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 4px; margin-top: 2px;
+  text-transform: uppercase; letter-spacing: .04em; }                          /* E7: Zwischenzeile Lieferzeit */
+.ticket.new { outline: 4px solid var(--hi); outline-offset: 2px; }             /* E5: neue Bestellung */
+.ticket .tap { font-size: 14px; color: var(--muted); }
+.tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tools .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+header .chip { border-radius: 999px; padding: 4px 14px; cursor: pointer; }
+header .chip.on { background: var(--btn); color: var(--btn-ink); border-color: var(--btn); }
+.sum { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 12px; margin-bottom: 12px; font-size: 22px; }              /* E8 */
+.sum span:first-child { color: var(--muted); font-size: 18px; }
+.info { padding: 8px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--wait); border-left: 8px solid var(--wait);
+  margin-bottom: 12px; font-size: 20px; }                                     /* E1: umgeleitet */
 .ticket .done { font: inherit; font-size: 24px; font-weight: 700; padding: 12px; border: 0; border-radius: 10px;
   background: var(--btn); color: var(--btn-ink); cursor: pointer; touch-action: manipulation; }
 .ticket .done:disabled { opacity: .5; }
@@ -66,6 +82,8 @@ header .clock { font-size: 30px; font-weight: 700; }
   display: flex; flex-direction: column; gap: 4px; }
 .pickup .num b { font-size: 64px; line-height: 1; }
 .pickup .num span { font-size: 22px; color: var(--muted); overflow-wrap: anywhere; }
+.pickup.big .nums { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }   /* E3: ohne Tisch */
+.pickup.big .num b { font-size: 96px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -73,11 +91,14 @@ header .clock { font-size: 30px; font-weight: 700; }
 <header>
   <h1 id="title" data-i18n="status.kds.title">Küche</h1><span class="count" id="count"></span>
   <span class="sp"></span>
+  <span class="tools" id="tools"></span>
   <select id="station" data-i18n-attr="aria-label:status.kds.station"></select>
   <a id="view" href="#"></a>
   <span class="clock" id="clock"></span>
 </header>
 <div class="msg" id="msg" hidden></div>
+<div class="info" id="info" role="status" hidden></div>
+<div class="sum" id="sum" hidden></div>
 <main id="board"></main>
 <div class="recent" id="recent"></div>
 <script src="common.js"></script>

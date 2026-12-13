@@ -16,6 +16,7 @@ const PAGES = [
   ["analysis", "admin.nav.analysis", "closing", "op"],  // F3: Saison-Auswertung, Einkaufsvorschlag
   ["audit", "admin.nav.audit", "audit", "op"],          // T20: Protokoll betrifft alles, nicht nur das Kassenbuch
   ["products", "admin.nav.products", ["catalog", "stock"], "prep"], ["extras", "admin.nav.extras", "catalog", "prep"], ["tables", "admin.nav.tables", "tables", "prep"], ["pos", "admin.nav.pos", ["admin", "testmode"], "prep"],
+  ["tickets", "admin.tab.tickets", "tickets", "prep"],  // T83: eigener Menüpunkt (ab Festleitung), nur eingeschaltet
   ["staff", "admin.nav.staff", "devices", "prep"],      // persönliche Anmeldung am Handheld (app/staff.py)
   ["devices", "admin.nav.devices", ["system", "devices", "printers"], "sys"], ["users", "admin.nav.users", "admin", "sys"], ["maint", "admin.nav.maint", "admin", "sys"],
 ];
@@ -25,6 +26,8 @@ const TABS = {
   products: [["products", "admin.tab.products", ["catalog", "stock"]], ["categories", "admin.tab.categories", "catalog"], ["delivery", "admin.tab.delivery", "admin"],
     ["prices", "admin.tab.prices", "catalog"], ["menus", "admin.tab.menus", "catalog"], ["import", "admin.tab.import", "catalog"]],
   pos: [["event", "admin.tab.host", "admin"], ["kasse", "admin.tab.kasse", "admin"], ["app", "admin.tab.app", ["admin", "testmode"]], ["bon", "admin.tab.bons", "admin"]],
+  tickets: [["settings", "admin.tickets.t_settings", "tickets"], ["shows", "admin.tickets.shows", "tickets"],
+    ["cats", "admin.tickets.t_cats", "tickets"], ["free", "admin.tickets.t_free", "tickets"], ["import", "admin.tickets.t_import", "tickets"]],
   devices: [["pi", "admin.tab.pi", "system"], ["list", "admin.tab.phones", "devices"], ["setup", "admin.tab.dev_settings", "admin"],
     ["printers", "admin.nav.printers", "printers"], ["net", "admin.tab.net", "devices"]],
   maint: [["update", "admin.tab.update", "admin"], ["backup", "admin.tab.backup", "admin"]],
@@ -35,10 +38,10 @@ const VIEWS = {
   devices: { pi: "system", list: "devices", setup: "devsetup", printers: "printers", net: "internet" },
 };
 // «Offene Tische» nur mit der Einstellung «Tisch offen lassen» (oder solange noch einer offen ist), «Personal» nur mit
-// eingeschalteter persönlicher Anmeldung, «Helfer, Gutscheine & Depot» nur mit Kontingent, Gutscheinen oder Depot
-// (Kasse › Zusatzfunktionen): /api/nav
+// eingeschalteter persönlicher Anmeldung, «Helfer, Gutscheine & Depot» nur mit Kontingent, Gutscheinen oder Depot,
+// «Ticketing» nur eingeschaltet (Kasse › Zusatzfunktionen): /api/nav
 const myPages = () => PAGES.filter(([id, , need]) => can(need) && (id !== "opentabs" || NAV.tabs) && (id !== "staff" || NAV.staff)
-  && (id !== "extras" || NAV.extras));
+  && (id !== "extras" || NAV.extras) && (id !== "tickets" || NAV.tickets));
 const myTabs = (pg) => (TABS[pg] || []).filter(([id, , need]) => can(need) && (id !== "menus" || NAV.menus));   // Menüs: nur eingeschaltet
 const TAB = {};                                        // gewählter Reiter pro Seite
 export const curTab = (pg) => { const list = myTabs(pg); return (list.find(([id]) => id === TAB[pg]) || list[0] || [])[0]; };
@@ -303,9 +306,21 @@ export async function loadLangs() {
   return s;
 }
 let navSeq = 0, refreshing = false;
+// T73: Die Übersicht zeichnet sich alle 5 s neu – solange jemand in einem Feld der Seite steht oder etwas eingegeben
+// und noch nicht gesendet hat (z. B. eine Mitteilung), wartet das Auffrischen, sonst wären Text und Fokus weg. Geprüft
+// beim Start und (Übersicht) nochmals nach dem Laden, direkt vor dem Neuzeichnen.
+export function busyInput() {
+  const m = $("#main");
+  if (!m) return false;
+  const a = document.activeElement;
+  if (a && m.contains(a) && a.matches("input, select, textarea")) return true;
+  // nur getippter Text hält an; eine geänderte Auswahl allein (Ziel, Dauer) nicht – sonst stünde die Übersicht still
+  return $$("input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea", m).some((el) => el.value !== el.defaultValue);
+}
 export async function show(target) {
   if (!leaveOk()) { history.replaceState(null, "", "#" + page); return; }
   let [p, tab] = String(target || "overview").split("/");
+  if (p === "pos" && tab === "tickets") [p, tab] = ["tickets", "settings"];   // T83: früher ein Reiter unter Kasse & App
   if (!myPages().some(([id]) => id === p)) { p = "overview"; tab = ""; }    // Seite für diese Rolle nicht da
   page = p;
   if (tab) TAB[p] = tab;
@@ -327,6 +342,7 @@ export async function show(target) {
   if (p === "overview" || p === "jobs" || p === "maint") {
     refreshTimer = setInterval(async () => {
       if (refreshing || nav !== navSeq) return;    // nie zwei Aktualisierungen gleichzeitig
+      if (p !== "maint" && busyInput()) return;    // T73: Eingabe nicht wegwischen (Wartung frischt selbst schonend auf)
       refreshing = true;
       try { await RENDER[p](true); } finally { refreshing = false; }
     }, p === "maint" ? 4000 : 5000);
@@ -344,10 +360,11 @@ export function applyTabs() {
   $$("#main [data-in]").forEach((el) => { el.hidden = !el.dataset.in.split(" ").includes(tab); });
   $$("#main .tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
 }
-// Kopf einer Seite: Titel (bei Seiten mit Reitern der Menüpunkt), daneben ein Knopf (z.B. «+ Drucker»), darunter die Reiter
-export function pageHead(btn = "") {
+// Kopf einer Seite: Titel (bei Seiten mit Reitern der Menüpunkt), darunter die Reiter. Knöpfe zum Erstellen stehen
+// oben rechts in der Kachel ihrer Liste (T79), nicht hier.
+export function pageHead() {
   const title = th(PAGES.find(([id]) => id === page)?.[1] || "admin.nav.overview");
-  return `${btn ? `<div class="head-row"><h2>${title}</h2>${btn}</div>` : `<h2>${title}</h2>`}${tabBar(page)}`;
+  return `<h2>${title}</h2>${tabBar(page)}`;
 }
 export function selectTab(tab) {
   if (!leaveOk()) return;
@@ -365,16 +382,22 @@ function showTab() {
   bar.scrollLeft += b.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - b.offsetWidth) / 2;
 }
 // Ungespeicherte Änderungen (T28, Speichern-Balken): vor dem Verlassen nachfragen. Die Seite meldet sich mit
-// setDirty(true/false); beim Neuzeichnen einer anderen Seite gilt wieder «nichts geändert».
-let DIRTY = false;
-export function setDirty(on) { DIRTY = !!on; }
+// setDirty(true/false); beim Neuzeichnen einer anderen Seite gilt wieder «nichts geändert». T78: mehrere Karten einer
+// Seite können zugleich geändert sein – je ein Eintrag (owner) mit seiner Karte; ist die Karte weg, zählt er nicht mehr.
+const DIRTY = new Map();
+export function setDirty(on, owner = "page", el = null) { if (on) DIRTY.set(owner, el); else DIRTY.delete(owner); }
+export function isDirty(owner) {
+  if (owner !== undefined) return DIRTY.has(owner);   // auch eine eben ersetzte Karte (Übernahme, savebar.js)
+  for (const [k, el] of DIRTY) if (el && !el.isConnected) DIRTY.delete(k);
+  return DIRTY.size > 0;
+}
 export function leaveOk() {
-  if (!DIRTY) return true;
+  if (!isDirty()) return true;
   if (!confirm(t("admin.save.leave_q"))) return false;
-  DIRTY = false;
+  DIRTY.clear();
   return true;
 }
-addEventListener("beforeunload", (e) => { if (DIRTY) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 // nach einer Änderung dieselbe Seite neu zeichnen (gleiche Stelle)
 export async function rerender() { const y = scrollY; await RENDER[view](); scrollTo(0, y); }
 export async function refreshBadge() {

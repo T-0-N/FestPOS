@@ -7,7 +7,7 @@ function openPay(id, replace = false) { openPayEntry(history_.find((h) => h.id =
 function openPayEntry(entry, replace = false) {
   S.pay = entry;
   if (!S.pay) return;
-  S.payMode = "change"; S.given = ""; S.split = 2; S.splitGiven = ""; S.splitOwn = {}; S.splitStep = null; S.personKind = null;
+  S.payMode = "change"; S.given = ""; S.inv = null; S.split = 2; S.splitGiven = ""; S.splitOwn = {}; S.splitStep = null; S.personKind = null;
   S.part = { sel: {}, given: "", paid: S.pay.paid || [], step: "pick" };
   S.payShownAt = Date.now();                       // Doppeltipp auf «Senden» darf nicht «Nächste Bestellung» treffen
   if (replace) { S.view = "pay"; history.replaceState({ view: "pay" }, ""); render(); window.scrollTo(0, 0); }
@@ -22,9 +22,18 @@ function stateHTML() {
     : (S.net === "off" ? th("app.pay.offline") : th("app.pay.sending"));
   return `<div class="state" id="paystate" data-s="${h.status}"><i></i><span>${txt}</span></div>`;
 }
+// Mitnehmen (T52): Abholnummer gross für den Gast; offline folgt sie, sobald die Bestellung angekommen ist
+function pickupHTML() {
+  const h = S.pay;
+  if (!h || !isPick(h.table) || h.status === "rejected") return `<div id="pickno" hidden></div>`;
+  return h.pickup ? `<div class="pickno" id="pickno"><small>${th("app.pickup.number")}</small><b>${esc(h.pickup)}</b></div>`
+    : `<div class="pickno wait" id="pickno"><small>${th("app.pickup.follows")}</small></div>`;
+}
 function renderPayState() {
   if (S.view === "pay" && S.pay?.status === "rejected" && !$("#rejbox")) { renderPay(); return; }
   const el = $("#paystate"); if (el && S.pay) el.outerHTML = stateHTML();
+  const pk = $("#pickno"); if (pk && S.pay) pk.outerHTML = pickupHTML();
+  const h1 = $(".pay-view header.top h1"); if (h1 && isPick(S.pay?.table)) h1.textContent = tableTitle(S.pay.table, S.pay.pickup);
   const fr = $("#rcptbtn"), foot = $("#payfoot");                  // Quittung erst, wenn die Bestellung angekommen ist
   if (foot && S.pay) {
     foot.classList.toggle("with-rcpt", !!footReceipt());
@@ -53,7 +62,7 @@ function renderPayRejected() {
   const h = S.pay, out = new Map((h.stock || []).map((x) => [x.product_id, x]));
   const tag = (i) => { const x = out.get(i.pid); return x ? `<span class="otag">${th(x.left === 0 ? "app.stock.tag_soldout" : "app.check.only", { count: x.left })}</span>` : ""; };
   app.innerHTML = `<section class="view pay-view">
-    ${header(`${esc(W().title)} ${esc(h.table)}`, { back: true })}
+    ${header(esc(tableTitle(h.table, h.pickup)), { back: true })}
     <div class="pay-body">
       <div class="rejbox" id="rejbox"><h3>${th("app.payrej.title")}</h3><p class="why">${esc(h.error || "")}</p>
         <p>${th("app.payrej.text")}</p></div>
@@ -72,9 +81,10 @@ function renderPay() {
   const h = S.pay, step = partStep(), ss = splitStep();
   const payRow = step === "pick" || step === "pay" || ss ? "" : payRowHTML();
   app.innerHTML = `<section class="view pay-view">
-    ${header(`${esc(W().title)} ${esc(h.table)}`, { back: true })}
+    ${header(esc(tableTitle(h.table, h.pickup)), { back: true })}
     <div class="pay-body${payRow ? " with-pay" : ""}">
       ${stateHTML()}
+      ${pickupHTML()}
       ${h.test ? `<div class="banner test"><b>${th("app.test.pay_title")}</b>${th("app.test.pay_text")}</div>` : ""}
       ${step || ss === "pay" || ss === "done" ? "" : bonHTML()}
       ${!step && ss !== "pay" && h.tab && nbAllowed() ? `<button class="link nb-link" data-act="nb-tab">${ICON.plus}${th("app.nb.link")}</button>` : ""}
@@ -113,6 +123,10 @@ function payFootHTML() {
   if (step === "pay") {
     return `<div class="foot ez2" id="payfoot"><button class="alt" data-act="ez-back">${th("app.common.back")}</button>
       <button class="go" data-act="part-pay">${th("app.pay.person_paid", { n: S.part.paid.length + 1 })}</button></div>`;
+  }
+  if (S.inv && S.payMode === "change") {            // T58: auf Rechnung
+    return `<div class="foot pfoot" id="payfoot">${payRowHTML()}
+      <button class="go" data-act="invoice-go" ${S.inv.name.trim() ? "" : "disabled"}>${th("app.invoice.go")}</button></div>`;
   }
   // Rückgeld: deckt «Gegeben» den Betrag, hält der grüne Knopf die Zahlung fest
   const paidNow = changeCovered();
@@ -357,6 +371,7 @@ function payPanel() {
   const { rest } = partState();
   const due = rest;                                   // ohne Teilzahlungen = ganzes Total (gerundet)
   const restHint = S.part.paid.length ? partProg() : "";
+  if (S.payMode === "change" && (S.inv || h.payment === "invoice")) return invoicePanel();
   if (S.payMode === "change") {
     const dueT = due + tipAt("c");                    // mit Trinkgeld: so viel muss der Gast geben
     return `<div class="panel">
@@ -425,3 +440,38 @@ function payPanel() {
     ${h.tab && nbAllowed() ? `<button class="link nb-link" data-act="nb-tab">${ICON.plus}${th("app.nb.link")}</button>` : ""}
   </div>`;
 }
+
+// ---------- Gästeanzeige (T70, app/kunde.py): Stand der Bezahlseite (T90: und des Warenkorbs) an die gekoppelte Anzeige melden.
+// Nur wenn dieses Handheld eine Gästeanzeige hat (Verwaltung); jede Sekunde vergleichen, Änderungen senden und
+// den gleichen Stand alle 5 Minuten wiederholen (der Server zeigt nach 15 Minuten ohne Meldung das Logo).
+let kundeSent = "", kundeSentAt = 0, kundeBusy = false;
+const KUNDE_REPEAT_MS = 5 * 60 * 1000;
+function kundeState() {
+  const h = S.pay;
+  if (S.view === "order" && !S.tour) {                  // T90: Warenkorb, schon beim Antippen (noch nicht gesendet)
+    const ls = cartLines();
+    if (!ls.length && !depotLines(ls).length) return { state: "idle" };   // Depot-Rückgabe allein zeigt die Anzeige auch
+    const lines = [...ls.map((l) => ({ qty: l.q, name: String(l.p.name).slice(0, 60), opt: optText(l).slice(0, 120) || null,
+      amount: l.q * l.p.price_cents })), ...depotLines(ls).map((d) => ({ qty: d.qty, name: String(d.name).slice(0, 60), opt: null,
+      amount: d.price * d.qty }))].slice(0, 100);
+    const total = cartTotal();
+    return { state: "cart", title: tableTitle(S.table), total: Math.max(0, total), due: Math.max(0, total), items: lines };
+  }
+  if (S.view !== "pay" || !h || S.tour || h.status === "rejected" || (h.tabMode && !h.tab)) return { state: "idle" };
+  const c = tipCtx(), given = c.given ? parseEntry(c.given) : null;
+  return { state: "pay", title: tableTitle(h.table, h.pickup), total: round5(netOf(h)), due: Math.max(0, c.due || 0),
+    items: (h.items || []).filter((i) => liveQty(i, h) > 0).slice(0, 100).map((i) => ({ qty: liveQty(i, h),   // ohne Storniertes
+      name: String(i.name).slice(0, 60), opt: i.opt ? String(i.opt).slice(0, 120) : null, amount: i.price * liveQty(i, h) })),
+    given: given || null, change: given && given >= c.due ? given - c.due : null, paid: !!h.payment };
+}
+async function kundeTick() {
+  if (!S.boot?.customer_display || kundeBusy) return;
+  const body = JSON.stringify(kundeState());
+  if (body === kundeSent && Date.now() - kundeSentAt < KUNDE_REPEAT_MS) return;
+  kundeBusy = true;
+  try {
+    const r = await api("/api/phone/kunde", { method: "POST", body, timeout: 3000 });
+    if (r?.ok) { kundeSent = body; kundeSentAt = Date.now(); }
+  } catch { /* ohne Verbindung: beim nächsten Mal */ } finally { kundeBusy = false; }
+}
+setInterval(kundeTick, 1000);

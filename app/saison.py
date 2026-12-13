@@ -28,14 +28,16 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import backup, i18n, ledger_base as lb, saison_inhalt
+from . import backup, i18n, ledger_base as lb, saison_inhalt, tickets
 from .core import APP_VERSION, Config, admin, current_user, db, rt
-from .store import now_iso
+from .store import StoreError, now_iso
 
 ARCHIV_DIR = Path(os.environ.get("FESTPOS_ARCHIV_DIR", "/var/lib/festpos/archiv"))
 PENDING = "offen.json"
 SEASON_KEY = "season_last"
 DUE_DAYS = 90
+CHECK_KEY = "season_checked"         # T51: zuletzt ein Archiv hochgeladen und geprüft (Lesbarkeit)
+CHECK_DAYS = 365                     # Erinnerung: einmal im Jahr ein Archiv prüfen
 FORMAT = 1
 KIND = "saison"
 EXT = ".festpos"
@@ -80,8 +82,32 @@ def due() -> bool:
                                 (limit,)))
 
 
+def _checked() -> dict:
+    try:
+        d = json.loads(rt.store.setting(CHECK_KEY, "{}") or "{}")
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def check_due() -> bool:
+    """T51: Erinnerung – seit dem letzten Saison-Abschluss bzw. der letzten Prüfung eines Archivs ist über ein Jahr um."""
+    last = _last().get("at")
+    if not last:
+        return False
+    newest = max(str(last), str(_checked().get("at") or ""))
+    limit = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - CHECK_DAYS * 86400))
+    return newest < limit
+
+
 def _plain(row: dict) -> dict:
     return {k: (base64.b64encode(v).decode() if isinstance(v, bytes) else v) for k, v in row.items()}
+
+
+def _inv_sha(rows: list[dict]) -> str:
+    """Prüfsumme der archivierten Rechnungen: hat sich eine seither geändert (wieder geöffnet, neu bezahlt), wird sie
+    nicht mit dem älteren Stand im Archiv gelöscht."""
+    return hashlib.sha256(json.dumps([_plain(r) for r in rows], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def build(password: str) -> tuple[str, bytes, dict]:
@@ -96,13 +122,22 @@ def build(password: str) -> tuple[str, bytes, dict]:
     ids = [r["id"] for r in recs]
     copies = store.query(f"SELECT * FROM receipt_copies WHERE receipt_id IN ({','.join('?' * len(ids))}) ORDER BY id",
                          tuple(ids)) if ids else []
-    prev = store.query_one("SELECT chain_hash FROM closings WHERE id<? ORDER BY id DESC LIMIT 1", (a,))
+    prev = store.query_one("SELECT chain_hash, sig FROM closings WHERE id<? ORDER BY id DESC LIMIT 1", (a,))
+    # T58: erledigte Rechnungen (bezahlt, storniert) bis zum letzten Abschluss – offene bleiben als offene Posten
+    invs = store.query("SELECT * FROM invoices WHERE status<>'open' AND created_at<=? ORDER BY id",
+                       (closings[-1]["created_at"],)) if closings else []
     files: dict[str, bytes] = {
         "abschluesse.json": json.dumps([_plain(r) for r in closings], ensure_ascii=False, indent=1).encode(),
         "quittungen.json": json.dumps([_plain(r) for r in recs], ensure_ascii=False, indent=1).encode(),
         "kopien.json": json.dumps([_plain(r) for r in copies], ensure_ascii=False, indent=1).encode(),
+        "rechnungen.json": json.dumps([_plain(r) for r in invs], ensure_ascii=False, indent=1).encode(),
         "LIESMICH.txt": t("admin.season.readme").encode(),
     }
+    # T48: das Protokoll der Saison (wer hat wann was geändert) gehört zu den Aufzeichnungen
+    first = (closings[0].get("period_from") or closings[0]["created_at"]) if closings else ""
+    files["protokoll.json"] = json.dumps(store.query("SELECT * FROM audit_log WHERE at>=? AND at<=? ORDER BY id",
+                                                     (first or "", closings[-1]["created_at"])),
+                                         ensure_ascii=False, indent=1).encode()
     for r in closings:
         try:
             files[f"pdf/abschluss-{r['id']:05d}.pdf"] = ledger.closing_pdf(r)
@@ -114,7 +149,11 @@ def build(password: str) -> tuple[str, bytes, dict]:
             "period": {"first": sc["first"], "last": sc["last"]},
             "receipts": {"count": len(recs), "first_no": min(nos) if nos else None, "last_no": max(nos) if nos else None,
                          "copies": len(copies), "recipients": sc["recipients"]},
+            "invoices": {"count": len(invs), "ids": [r["id"] for r in invs], "sha": _inv_sha(invs)},
             "chain": {"before": prev["chain_hash"] if prev else None, "anchor": closings[-1]["chain_hash"]},
+            # T50: öffentlicher Schlüssel der Signaturen und Signatur des Abschlusses davor (tools/archiv.py prüft)
+            "sign": {"public_key": base64.b64encode(lb.public_key()).decode(), "fingerprint": lb.fingerprint(),
+                     "before": prev["sig"] if prev else None, "from": ledger.sign_from(store)},
             "key_id": lb.key_id(), "files": {n: hashlib.sha256(c).hexdigest() for n, c in sorted(files.items())}}
     files["archiv.json"] = json.dumps(info, ensure_ascii=False, indent=1).encode()
     data = backup.pack(files, password, node=Config.node, app=APP_VERSION, kind=KIND)
@@ -148,8 +187,32 @@ def verify(members: dict[str, bytes]) -> dict:
         chain_ok = chain_ok and (r.get("prev_hash") or None) == (prev or None)
         prev, keyed = r.get("chain_hash"), keyed or str(r.get("chain_hash") or "").startswith(ledger.CHAIN_V2)
     chain_ok = chain_ok and prev == info.get("chain", {}).get("anchor")
-    ok = files_ok and chain_ok and not rc["bad"] and not cc["bad"] and info.get("kind") == KIND
-    return {"ok": ok, "files_ok": files_ok, "receipts": rc, "closings": cc, "chain_ok": chain_ok,
+    # T50: Signaturen. Mit dem eigenen Schlüssel geprüft; nennt das Archiv einen anderen, auch mit diesem: stimmt sie
+    # dort, ist sie «anderer Schlüssel» (nicht falsch); stimmt sie mit keinem, ist sie falsch.
+    sc = {"ok": 0, "none": 0, "bad": 0, "other_key": 0, "unverified": 0}
+    sign = info.get("sign") or {}
+    own = lb.public_key()
+    # Beginn der Signaturen: aus dieser Anlage, nicht aus der Datei (sonst liesse sich «noch nicht signiert» behaupten);
+    # nur ohne eigenen Wert (z.B. noch kein Abschluss seit der Übergabe) gilt der kleinere aus der Datei
+    from .core import rt
+    local = ledger.sign_from(rt.store) if rt.store is not None else None
+    filed = sign.get("from") if isinstance(sign.get("from"), int) else None
+    sfrom = min(x for x in (local, filed) if x is not None) if (local or filed) else None
+
+    def csv_of(c: dict) -> bytes:
+        return lb.unpack_csv(c["orders_csv"])
+    mine = lb.check_sigs(own, closings, csv_of, sign.get("before"), sfrom)
+    try:
+        declared = base64.b64decode(sign["public_key"]) if sign.get("public_key") else own
+    except (ValueError, TypeError):
+        declared = b""
+    theirs = mine if declared == own else lb.check_sigs(declared, closings, csv_of, sign.get("before"), sfrom)
+    for i, v in mine.items():
+        if v == "none" and local is None:                  # kein eigener Beginn (z.B. nach der Übergabe): ob die
+            v = "unverified"                               # Signatur fehlen darf, sagt nur die Datei – nicht prüfbar
+        sc["other_key" if v == "bad" and theirs.get(i) == "ok" else v] += 1
+    ok = files_ok and chain_ok and not rc["bad"] and not cc["bad"] and not sc["bad"] and info.get("kind") == KIND
+    return {"ok": ok, "files_ok": files_ok, "receipts": rc, "closings": cc, "chain_ok": chain_ok, "signatures": sc,
             "info": {k: info.get(k) for k in ("created_at", "node", "app", "event", "closings", "period", "receipts")}}
 
 
@@ -186,7 +249,8 @@ def _drop_archive() -> None:
 def state() -> dict:
     from . import cards
     p = _pending()
-    return {"open": scope(), "last": _last() or None, "pending": p, "due": due(), "usb": cards.available()}
+    return {"open": scope(), "last": _last() or None, "pending": p, "due": due(), "usb": cards.available(),
+            "checked": _checked() or None, "check_due": check_due()}
 
 
 # -- Routen -----------------------------------------------------------------------------------------------------
@@ -219,7 +283,7 @@ async def create(p: PasswordIn, request: Request):
             f.write(data)
         pend = {"name": name, "sha": hashlib.sha256(data).hexdigest(), "size": len(data), "at": now_iso(),
                 "closings": info["closings"], "receipts": info["receipts"], "anchor": info["chain"]["anchor"],
-                "verified": None, "check": check}
+                "invoices": info["invoices"], "verified": None, "check": check}
         _save_pending(pend)
         lb.audit(rt.store, (current_user(request) or {}).get("name"), "season_archive", name=name,
                  closings=info["closings"], receipts=info["receipts"]["count"])
@@ -277,6 +341,14 @@ async def check_upload(request: Request, file: UploadFile = File(...), password:
     if same and check["ok"]:
         p = {**p, "verified": {"how": "upload", "at": now_iso()}}
         await db(_save_pending, p)
+    if check["ok"]:                                       # T51: Lesbarkeit geprüft – Erinnerung beginnt neu
+        i = check.get("info") or {}
+        rec = {"at": now_iso(), "event": i.get("event"), "period": i.get("period"), "created_at": i.get("created_at")}
+        await db(rt.store.batch, [
+            ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+             (CHECK_KEY, json.dumps(rec))),
+            lb.audit_stmt((current_user(request) or {}).get("name"), "season_check", created=i.get("created_at"),
+                          period=i.get("period"))])
     return {"check": check, "matches_pending": same, "pending": p}
 
 
@@ -291,25 +363,59 @@ async def close(c: CloseIn, request: Request):
         if not p or p["sha"] != c.sha or not p.get("verified"):
             raise HTTPException(409, t("err.season.not_confirmed"))
         a, b = p["closings"]["from"], p["closings"]["to"]
+        sel = "SELECT id FROM receipts WHERE closing_id BETWEEN ? AND ? AND test=0"
+        inv_ids = (p.get("invoices") or {}).get("ids") or []          # T58: archivierte Rechnungen (Empfänger)
+        # Stand zuerst festhalten, dann prüfen: die Sperre in der Transaktion vergleicht mit genau diesem Stand –
+        # Rechnungen (jede Spalte), Quittungen, Kopien, Ende der Kette. Ändert sich danach etwas (auch zwischen den
+        # Prüfungen unten), NOT NULL, nichts gelöscht
+        ids_q = ",".join("?" * len(inv_ids)) or "NULL"
+        cols = [r["name"] for r in store.query("PRAGMA table_info(invoices)")]
+        # Typ und Hex jeder Spalte: binärsicher (quote() schneidet Text beim ersten NUL ab), NULL eindeutig
+        row = "||'|'||".join(f"CASE WHEN \"{c}\" IS NULL THEN 'N' ELSE typeof(\"{c}\") || ':' || hex(\"{c}\") END"
+                             for c in cols)
+        state_sql = (f"(SELECT COALESCE(group_concat(x, ';'), '') FROM (SELECT {row} AS x FROM invoices "
+                     f"WHERE id IN ({ids_q}) ORDER BY id)) || '#' || (SELECT COUNT(*) FROM receipts WHERE closing_id "
+                     f"BETWEEN ? AND ? AND test=0) || '#' || (SELECT COUNT(*) FROM receipt_copies WHERE receipt_id IN "
+                     f"({sel})) || '#' || COALESCE((SELECT chain_hash FROM closings WHERE id=?), '')")
+        state_args = (*inv_ids, a, b, a, b, b)
+        state = store.scalar(f"SELECT {state_sql}", state_args)
         if store.scalar("SELECT chain_hash FROM closings WHERE id=?", (b,)) != p["anchor"]:
             raise HTTPException(409, t("err.season.changed"))
         n = store.scalar("SELECT COUNT(*) FROM receipts WHERE closing_id BETWEEN ? AND ? AND test=0", (a, b))
-        sel = "SELECT id FROM receipts WHERE closing_id BETWEEN ? AND ? AND test=0"
         copies = store.scalar(f"SELECT COUNT(*) FROM receipt_copies WHERE receipt_id IN ({sel})", (a, b))
         if n != p["receipts"]["count"] or copies != p["receipts"].get("copies"):    # Kopie seither? nicht im Archiv
             raise HTTPException(409, t("err.season.changed"))
         max_no = store.scalar("SELECT MAX(no) FROM receipts WHERE closing_id BETWEEN ? AND ? AND test=0", (a, b)) or 0
+        inv_sel = f"id IN ({','.join('?' * len(inv_ids))}) AND status<>'open'" if inv_ids else "0"
+        if inv_ids and store.scalar(f"SELECT COUNT(*) FROM invoices WHERE {inv_sel}", tuple(inv_ids)) != len(inv_ids):
+            raise HTTPException(409, t("err.season.changed"))
+        want = (p.get("invoices") or {}).get("sha")
+        if inv_ids and want and _inv_sha(store.query(f"SELECT * FROM invoices WHERE id IN ({','.join('?' * len(inv_ids))}) "
+                                                     "ORDER BY id", tuple(inv_ids))) != want:
+            raise HTTPException(409, t("err.season.changed"))          # seit dem Archiv geändert: neues Archiv nötig
         last = {"at": now_iso(), "from": a, "to": b, "receipts": n, "sha": p["sha"], "name": p["name"],
                 "anchor": p["anchor"], "by": who, "how": p["verified"].get("how")}
         floor = "INSERT INTO settings(key,value) VALUES ('receipt_no_floor', ?) ON CONFLICT(key) DO UPDATE SET " \
                 "value=MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))"
-        store.batch([(f"DELETE FROM receipt_copies WHERE receipt_id IN ({sel})", (a, b)),
+        guard = (f"INSERT INTO settings(key,value) VALUES ('season_guard', (SELECT 'ok' WHERE {state_sql}=?)) "
+                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (*state_args, state))
+        stmts = [guard, (f"DELETE FROM receipt_copies WHERE receipt_id IN ({sel})", (a, b)),
                      ("DELETE FROM receipts WHERE closing_id BETWEEN ? AND ? AND test=0", (a, b)),
                      (floor, (str(max_no),)),
+                     (f"DELETE FROM invoices WHERE {inv_sel}", tuple(inv_ids)),
+                     ("INSERT INTO settings(key,value) VALUES ('invoice_no_floor', ?) ON CONFLICT(key) DO UPDATE SET "
+                      "value=MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))", (str(max(inv_ids, default=0)),)),
                      ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                       (SEASON_KEY, json.dumps(last))),
-                     lb.audit_stmt(who, "season_close", closings=[a, b], receipts=n, archive=p["name"], sha=p["sha"])],
-                    transaction=True)
+                     *tickets.season_stmts(),          # T69: Personendaten der Reservationen
+                     lb.audit_stmt(who, "season_close", closings=[a, b], receipts=n, invoices=len(inv_ids), archive=p["name"], sha=p["sha"]),
+                     ("DELETE FROM settings WHERE key='season_guard'", ())]
+        try:
+            store.batch(stmts, transaction=True)
+        except StoreError as e:
+            if "NOT NULL" in str(e):                        # seit der Prüfung geändert: nichts gelöscht
+                raise HTTPException(409, t("err.season.changed")) from None
+            raise
         _drop_archive()                                    # Gastdaten auch nicht mehr im Archiv auf dem Pi
         return last
     return await db(run)

@@ -1,8 +1,11 @@
 /* FestPOS – Verwaltung › Seite «Tagesabschluss»: Kassensturz, PDF/CSV, Prüfung, Protokoll. */
 import { $, api, can, chf, download, esc, fmtTime, guard, parsePrice, toast } from "./core.js";
+import { watchForm } from "./savebar.js";
 import { PAY_OPTS, payName, pct, vatName, whoName } from "./ledger.js";
 import { page, RENDER, show } from "./shell.js";
 import { loadSeason } from "./season.js";
+import { bindInvoices, invoiceCard } from "./invoices.js";
+import { bindSettle, settleBox } from "./settlement.js";
 
 // ------------------------------------------------------------------ Tagesabschluss (Kassensturz, PDF/CSV, Prüfung, Protokoll)
 let AUDIT_Q = "", AUDIT_SEC = false, auditTimer = null;
@@ -50,6 +53,7 @@ RENDER.closing = async () => {
     </tbody></table><p class="hint">${th("ledger.pdf.by_staff_hint")}</p></div>` : "");
   const prefill = (k) => { const v = (bp[k] || 0) + (tbp[k] || 0); return v ? chf(v).replace(/'/g, "") : ""; };
   $("#main").innerHTML = `<h2>${th("admin.nav.closing")}</h2>
+    <p class="hint">${th("admin.notice.short")}</p>
     ${s.open_tabs ? `<div class="warnbox"><p>${th("admin.closing.open_tabs", { count: s.open_tabs })}</p>
       <button class="btn sm" id="goopentabs">${th("admin.nav.opentabs")}</button></div>` : ""}
     ${pw.length ? `<div class="warnbox" id="prxwaiting"><p>${th("admin.closing.payrexx_waiting", { count: pw.length })}</p>
@@ -72,7 +76,7 @@ RENDER.closing = async () => {
       </div>
       <div class="cols closecols">
         <div><h4>${th("ledger.pdf.by_payment")}</h4><table class="tbl"><tbody>
-          ${[...PAY_OPTS.map(([k]) => k), "none"].filter((k) => bp[k] != null).map((k) =>
+          ${[...PAY_OPTS.map(([k]) => k), "invoice", "none"].filter((k) => bp[k] != null).map((k) =>   // Anzeige: auch Rechnung
             `<tr><td>${esc(payName(k))}</td><td class="num">${chf(bp[k])}</td></tr>`).join("")}
         </tbody></table>
         ${o.payment_mode === "off" ? `<p class="hint">${th("admin.closing.no_payment_mode")}</p>` : ""}</div>
@@ -120,6 +124,7 @@ RENDER.closing = async () => {
         <label>${th("ledger.pdf.other")}<input name="other" inputmode="decimal" value="${prefill("other")}" placeholder="0.00" style="width:130px"></label>
         ${tipsShown ? `<label>${th("ledger.pdf.tip_out")}<input name="tipout" inputmode="decimal" placeholder="0.00" style="width:130px"></label>` : ""}
       </div>
+      ${settleBox()}
       ${s.payrexx?.count || cr.count || lp.count ? `<p class="hint" id="prxline">${th("ledger.pdf.payrexx", { count: s.payrexx.count })}: <b>${chf(s.payrexx.cents)}</b></p>` : ""}
       ${s.payrexx?.manual?.count ? `<div class="warnbox" id="prxmanual"><p>${th("ledger.pdf.payrexx_manual", { count: s.payrexx.manual.count })}: <b>${chf(s.payrexx.manual.cents)}</b></p></div>` : ""}
       ${s.price_diff?.count ? `<div class="warnbox" id="pricediff"><p>${th("ledger.pdf.price_diff", { count: s.price_diff.count })}: <b>${chf(s.price_diff.cents)}</b></p>
@@ -151,8 +156,14 @@ RENDER.closing = async () => {
       <p class="hint">${th("admin.closing.list_hint")} ${th("admin.closing.paper_hint")}</p>` : `<p class="hint">${th("admin.closing.none")}</p>`}
     </div>
     ${list.closings.length ? acctCard(list.closings) : ""}
+    ${invoiceCard()}
+    ${mwstCard()}
+    ${can("admin") ? pruefCard() : ""}
     ${can("admin") ? `<div id="season-slot"></div>` : ""}`;
   bindAcct();
+  bindPruef();
+  bindMwst();
+  bindInvoices();
   if ($("#season-slot")) loadSeason($("#season-slot"));    // Saison abschliessen (#12, nur Admin)
   const f = $("#cashform");
   if (f) {
@@ -171,6 +182,7 @@ RENDER.closing = async () => {
       return !bad.length;
     };
     f.addEventListener("input", calc); calc();
+    bindSettle(f);                                                          // T61: Abrechnung Karte/TWINT einlesen
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!calc()) return toast(t("admin.closing.amount_unreadable"), true);
@@ -219,11 +231,11 @@ RENDER.audit = async () => {
 
 // Buchhaltungs-Export: Buchungsjournal der Abschlüsse (Banana oder CSV), Konten (nur Admin)
 const ACCT_FIELDS = ["cash", "card", "twint", "other", "payrexx", "clearing", "revenue", "revenue_reduced", "revenue_lodging", "tips", "difference",
-  "selfuse", "voucher", "depot"];
+  "selfuse", "voucher", "depot", "invoice"];
 const ACCT_LABEL = { cash: "admin.acct.f_cash", card: "admin.acct.f_card", twint: "admin.acct.f_twint", other: "admin.acct.f_other",
   payrexx: "admin.acct.f_payrexx", clearing: "admin.acct.f_clearing", revenue: "admin.acct.f_revenue", revenue_reduced: "admin.acct.f_revenue_reduced",
   revenue_lodging: "admin.acct.f_revenue_lodging", tips: "admin.acct.f_tips", difference: "admin.acct.f_difference",
-  selfuse: "admin.acct.f_selfuse", voucher: "admin.acct.f_voucher", depot: "admin.acct.f_depot" };
+  selfuse: "admin.acct.f_selfuse", voucher: "admin.acct.f_voucher", depot: "admin.acct.f_depot", invoice: "admin.acct.f_invoice" };
 function acctCard(closings) {
   const ids = closings.map((c) => c.id), lo = Math.min(...ids), hi = Math.max(...ids);
   return `<div class="card" id="acctcard"><h3>${th("admin.acct.title")}</h3>
@@ -234,6 +246,150 @@ function acctCard(closings) {
         <option value="csv">${th("admin.acct.fmt_csv")}</option></select></label>
       <button type="button" class="btn pri" id="acct-dl">${th("admin.acct.download")}</button></div>
     ${can("admin") ? `<details id="acct-acc"><summary>${th("admin.acct.accounts")}</summary><div class="form" id="acct-fields">${th("admin.common.loading")}</div></details>` : ""}</div>`;
+}
+// T53: Hilfe für die MWST-Abrechnung – Umsatz und MWST einer Periode aus den Tagesabschlüssen
+const VAT_CODES = ["normal", "reduced", "lodging"];
+const MWST_PERIODS = { q1: "admin.mwst.p_q1", q2: "admin.mwst.p_q2", q3: "admin.mwst.p_q3", q4: "admin.mwst.p_q4",
+  h1: "admin.mwst.p_h1", h2: "admin.mwst.p_h2", y: "admin.mwst.p_y" };
+function mwstPeriod(v) {                             // "q1".."q4", "h1", "h2", "y" des laufenden Jahres
+  const y = new Date().getFullYear(), m = { q1: [1, 3], q2: [4, 6], q3: [7, 9], q4: [10, 12], h1: [1, 6], h2: [7, 12], y: [1, 12] }[v];
+  const last = new Date(y, m[1], 0).getDate();
+  return [`${y}-${String(m[0]).padStart(2, "0")}-01`, `${y}-${String(m[1]).padStart(2, "0")}-${last}`];
+}
+function mwstCard() {
+  const q = `q${Math.floor(new Date().getMonth() / 3) + 1}`, [a, b] = mwstPeriod(q);
+  const opts = Object.entries(MWST_PERIODS).map(([k, key]) => `<option value="${k}" ${k === q ? "selected" : ""}>${th(key)}</option>`).join("");
+  return `<div class="card" id="mwstcard"><h3>${th("admin.mwst.title")}</h3>
+    <p class="hint">${th("admin.mwst.hint")}</p>
+    <div class="form"><label>${th("admin.mwst.period")}<select name="preset">${opts}</select></label>
+      <label>${th("admin.pruefung.from")}<input name="von" type="date" value="${a}"></label>
+      <label>${th("admin.pruefung.to")}<input name="bis" type="date" value="${b}"></label>
+      <label>${th("admin.mwst.method")}<select name="method"><option value="">${th("admin.mwst.m_default")}</option>
+        <option value="effective">${th("admin.mwst.m_effective")}</option><option value="saldo">${th("admin.mwst.m_saldo")}</option></select></label>
+      <button type="button" class="btn" id="mwst-go">${th("admin.mwst.calc")}</button>
+      <button type="button" class="btn" id="mwst-csv">${th("admin.mwst.csv")}</button></div>
+    <details id="mwst-extra"><summary>${th("admin.mwst.extra")}</summary><div class="form">
+      ${VAT_CODES.map((k) => `<label>${th("admin.mwst.extra_for", { code: vatName(k) })}<input name="x_${k}" inputmode="decimal" placeholder="0.00" style="width:110px"></label>`).join("")}
+      <label>${th("admin.mwst.vorsteuer")}<input name="vorsteuer" inputmode="decimal" placeholder="0.00" style="width:110px"></label></div>
+      <p class="hint">${th("admin.mwst.extra_hint")}</p></details>
+    <div id="mwst-out"></div>
+    ${can("admin") ? `<details id="mwst-cfg"><summary>${th("admin.mwst.cfg")}</summary><div class="form" id="mwst-cfg-f">${th("admin.common.loading")}</div></details>` : ""}
+    <p class="hint">${th("admin.notice.short")}</p></div>`;
+}
+function mwstTable(r) {
+  const saldo = r.method === "saldo";
+  const warn = [r.open_orders ? t("admin.mwst.w_open", { count: r.open_orders }) : "",
+    r.spanning.length ? t("admin.mwst.w_span", { ids: r.spanning.join(", ") }) : "",
+    saldo && r.saldo_missing.length ? t("admin.mwst.w_saldo", { codes: r.saldo_missing.map(vatName).join(", ") }) : "",
+    !r.vat_enabled && r.closings.length ? t("admin.mwst.w_off") : ""].filter(Boolean);
+  const warns = warn.map((w) => `<div class="warnbox">${esc(w)}</div>`).join("");
+  // ohne Abschluss leer melden – ausser es wurden Beträge ausserhalb FestPOS oder Vorsteuer eingegeben
+  if (!r.closings.length && !r.extra_total && !r.vorsteuer) return `${warns}<p class="hint">${th("admin.mwst.none")}</p>`;
+  return `${warns}
+    <p class="hint">${th("admin.mwst.closings", { count: r.closings.length, ids: r.closings.join(", ") })}</p>
+    <div class="scroll"><table class="tbl" style="max-width:760px"><thead><tr><th>${th("admin.vat.code")}</th>
+      ${saldo ? "" : `<th>${th("admin.mwst.ziffer")}</th>`}<th class="num">${th("admin.mwst.gross")}</th>
+      ${saldo ? `<th class="num">${th("admin.mwst.saldo_rate")}</th><th class="num">${th("admin.mwst.tax")}</th>`
+        : `<th class="num">${th("admin.mwst.tax")}</th><th class="num">${th("admin.mwst.net")}</th>`}</tr></thead><tbody>
+      ${r.rows.map((x) => `<tr><td>${esc(vatName(x.code))} ${esc(pct(x.bp))}</td>${saldo ? "" : `<td>${esc(x.ziffer || "–")}</td>`}
+        <td class="num">${chf(x.gross)}${x.extra ? `<br><small>${th("admin.mwst.extra_part", { amount: chf(x.extra) })}</small>` : ""}</td>${saldo ? `<td class="num">${x.saldo_bp == null ? "–" : esc(pct(x.saldo_bp))}</td>
+        <td class="num">${x.saldo_tax == null ? "–" : chf(x.saldo_tax)}</td>` : `<td class="num">${chf(x.vat)}</td><td class="num">${chf(x.net)}</td>`}</tr>`).join("")}
+      <tr><td>${th("admin.mwst.without")}</td>${saldo ? "" : "<td></td>"}<td class="num">${chf(r.without_vat)}</td><td></td><td></td></tr>
+      <tr><th>${th("admin.mwst.total")}</th>${saldo ? "" : "<th>200</th>"}<th class="num">${chf(r.total)}</th>
+        ${saldo ? `<th></th><th class="num">${r.tax_saldo == null ? "–" : chf(r.tax_saldo)}</th>` : `<th class="num">${chf(r.tax_effective)}</th><th></th>`}</tr>
+      ${!saldo && r.vorsteuer ? `<tr data-mwst-vst><td>${th("admin.mwst.vorsteuer")}</td><td></td><td></td><td class="num">−${chf(r.vorsteuer)}</td><td></td></tr>
+        <tr><th>${th("admin.mwst.due")}</th><th></th><th></th><th class="num">${chf(r.tax_due)}</th><th></th></tr>` : ""}
+    </tbody></table></div>
+    ${r.extra_total ? `<p class="hint">${th("admin.mwst.extra_used", { amount: chf(r.extra_total) })}</p>` : ""}
+    <p class="hint">${th(saldo ? "admin.mwst.foot_saldo" : "admin.mwst.foot_effective")}</p>`;
+}
+function bindMwst() {
+  const card = $("#mwstcard");
+  if (!card) return;
+  const q = (n) => card.querySelector(`[name=${n}]`).value;
+  card.querySelector("[name=preset]").addEventListener("change", (e) => {
+    const [a, b] = mwstPeriod(e.target.value);
+    card.querySelector("[name=von]").value = a;
+    card.querySelector("[name=bis]").value = b;
+  });
+  // Ergänzungen (T53): Beträge in CHF -> Rappen; leer = 0; nichts wird gespeichert
+  const cents = (n) => { const v = q(n).trim().replace(",", ".").replace(/'/g, ""); return /^\d+(\.\d{1,2})?$/.test(v) ? Math.round(+v * 100) : v ? NaN : 0; };
+  const extras = () => {
+    const x = VAT_CODES.map((k) => [k, cents(`x_${k}`)]), v = cents("vorsteuer");
+    if ([...x.map((e) => e[1]), v].some(Number.isNaN)) return null;
+    return `&extra=${x.filter((e) => e[1]).map((e) => `${e[0]}:${e[1]}`).join(",")}&vorsteuer=${v}`;
+  };
+  const url = (fmt) => `/vat/report?von=${q("von")}&bis=${q("bis")}${q("method") ? `&method=${q("method")}` : ""}${extras() || ""}&fmt=${fmt}`;
+  $("#mwst-go").addEventListener("click", async () => {
+    if (extras() == null) { toast(t("admin.mwst.extra_bad"), true); return; }
+    const r = await guard(() => api("GET", url("json")));
+    if (r) $("#mwst-out").innerHTML = mwstTable(r);
+  });
+  $("#mwst-csv").addEventListener("click", () => {
+    if (extras() == null) { toast(t("admin.mwst.extra_bad"), true); return; }      // nicht still ohne Ergänzungen
+    download(url("csv"), `festpos-mwst-${q("von")}_${q("bis")}.csv`);
+  });
+  $("#mwst-cfg")?.addEventListener("toggle", async (e) => {
+    if (!e.target.open || $("#mwst-save")) return;
+    const r = await guard(() => api("GET", url("json")));
+    if (!r) return;
+    const c = r.config;
+    $("#mwst-cfg-f").innerHTML = `<label>${th("admin.mwst.method")}<select name="cm">
+        <option value="effective" ${c.method === "effective" ? "selected" : ""}>${th("admin.mwst.m_effective")}</option>
+        <option value="saldo" ${c.method === "saldo" ? "selected" : ""}>${th("admin.mwst.m_saldo")}</option></select></label>
+      ${VAT_CODES.map((k) => `<label>${th("admin.mwst.saldo_for", { code: vatName(k) })}<input name="s_${k}" inputmode="decimal"
+        value="${c.saldo[k] == null ? "" : (c.saldo[k] / 100).toFixed(2)}" placeholder="5.10" style="width:80px"></label>`).join("")}
+      <button type="button" class="btn" id="mwst-save">${th("admin.common.save")}</button>
+      <p class="hint">${th("admin.mwst.cfg_hint")}</p>`;
+    const w = watchForm($("#mwst-cfg-f"), $("#mwst-save"));
+    $("#mwst-save").addEventListener("click", async (e) => {
+      const saldo = {};
+      for (const k of VAT_CODES) {
+        const raw = $(`#mwst-cfg-f [name=s_${k}]`).value.trim().replace(",", ".").replace("%", "");
+        if (!raw) continue;
+        if (!/^\d{1,2}(\.\d{1,2})?$/.test(raw)) return toast(t("admin.vat.rate_bad"), true);
+        saldo[k] = Math.round(parseFloat(raw) * 100);
+      }
+      if (await guard(() => api("PUT", "/vat/report", { method: $("#mwst-cfg-f [name=cm]").value, saldo }), t("admin.common.saved"))) w?.saved([], e);
+    });
+  });
+}
+// T48: Paket für die Steuerprüfung – alle Aufzeichnungen eines Zeitraums als ZIP (nur Admin)
+function pruefCard() {
+  const today = new Date().toISOString().slice(0, 10), jan = `${today.slice(0, 4)}-01-01`;
+  return `<div class="card" id="pruefcard"><h3>${th("admin.pruefung.title")}</h3>
+    <p class="hint">${th("admin.pruefung.hint")}</p>
+    <div class="form"><label>${th("admin.pruefung.from")}<input name="von" type="date" value="${jan}"></label>
+      <label>${th("admin.pruefung.to")}<input name="bis" type="date" value="${today}"></label>
+      <button type="button" class="btn pri" id="pruef-dl">${th("admin.pruefung.download")}</button></div>
+    <p class="hint">${th("admin.verfahren.hint")}</p>
+    <details id="sigkey"><summary>${th("admin.sig.title")}</summary><div id="sigkey-body" class="hint">${th("admin.common.loading")}</div></details>
+    <div class="form"><button type="button" class="btn" id="verfahren-dl">${th("admin.verfahren.download")}</button>
+      <button type="button" class="btn" id="pruefliste-dl">${th("admin.pruefliste.download")}</button></div>
+    <p class="hint">${th("admin.pruefliste.hint")}</p>
+    <p class="hint">${th("admin.notice.short")}</p></div>`;
+}
+function bindPruef() {
+  const card = $("#pruefcard");
+  if (!card) return;
+  $("#pruef-dl").addEventListener("click", async () => {
+    const q = (n) => card.querySelector(`[name=${n}]`).value;
+    if (!q("von") || !q("bis") || q("bis") < q("von")) return toast(t("err.pruefung.dates"), true);
+    await download(`/export/pruefung?von=${q("von")}&bis=${q("bis")}`, `festpos-pruefung-${q("von")}_${q("bis")}.zip`);
+  });
+  $("#sigkey").addEventListener("toggle", async (e) => {
+    if (!e.target.open || $("#sigkey-dl")) return;
+    const k = await guard(() => api("GET", "/closings/signing-key"));
+    if (!k) return;
+    $("#sigkey-body").innerHTML = `<p>${th("admin.sig.hint")}</p><p>${th("admin.sig.fingerprint")} <b class="mono">${esc(k.fingerprint)}</b></p>
+      <p class="mono" style="word-break:break-all">${esc(k.public_key)}</p>
+      <button type="button" class="btn sm" id="sigkey-dl">${th("admin.sig.download")}</button>`;
+    $("#sigkey-dl").addEventListener("click", () => download("/closings/signing-key?fmt=pem", "festpos-pruefschluessel.pem"));
+  });
+  $("#pruefliste-dl").addEventListener("click", () =>
+    download("/export/pruefliste.pdf", `festpos-pruefliste-${new Date().toISOString().slice(0, 10)}.pdf`));
+  $("#verfahren-dl").addEventListener("click", () =>
+    download("/export/verfahren.pdf", `festpos-verfahren-${new Date().toISOString().slice(0, 10)}.pdf`));
 }
 function bindAcct() {
   const card = $("#acctcard");
@@ -253,9 +409,10 @@ function bindAcct() {
     $("#acct-fields").innerHTML = ACCT_FIELDS.map((k) => `<label>${th(ACCT_LABEL[k])}<input name="${k}" value="${esc(d.accounts[k])}"
       placeholder="${esc(d.defaults[k])}" maxlength="20" style="width:110px"></label>`).join("")
       + `<button type="button" class="btn" id="acct-save">${th("admin.common.save")}</button>`;
-    $("#acct-save").addEventListener("click", async () => {
+    const w = watchForm($("#acct-fields"), $("#acct-save"));
+    $("#acct-save").addEventListener("click", async (e) => {
       const accounts = Object.fromEntries(ACCT_FIELDS.map((k) => [k, $(`#acct-fields [name=${k}]`).value.trim()]));
-      await guard(() => api("PUT", "/accounting", { accounts }), t("admin.common.saved"));
+      if (await guard(() => api("PUT", "/accounting", { accounts }), t("admin.common.saved"))) w?.saved([], e);
     });
   });
 }
@@ -289,7 +446,9 @@ document.addEventListener("click", async (e) => {
   const other = r.state === "other_key";
   out.className = `vres status ${r.ok && r.state !== "legacy" ? "ok" : other || r.ok ? "pending" : "bad"}`;
   out.textContent = t(other ? "admin.closing.verify_other_key" : !r.hash_ok ? "admin.closing.verify_bad"
-    : !r.chain_ok ? "admin.closing.verify_chain" : r.state === "legacy" ? "admin.closing.verify_legacy" : "admin.closing.verify_ok");
+    : !r.chain_ok ? "admin.closing.verify_chain" : r.sig === "bad" ? "admin.closing.verify_sig_bad"
+      : r.state === "legacy" ? "admin.closing.verify_legacy" : "admin.closing.verify_ok")
+    + (r.ok && r.sig === "ok" ? ` · ${t("admin.closing.verify_signed")}` : "");
 });
 
 // Protokoll: wer hat wann was geändert (Preise, Einstellungen, Stornos, Abschlüsse …)
@@ -328,7 +487,8 @@ const AUDIT_ACTIONS = {
   staff_delete_all: "admin.audit.a_staff_delete_all", staff_login_off: "admin.audit.a_staff_login_off",
   payrexx_paid: "admin.audit.a_payrexx_paid", payrexx_settings: "admin.audit.a_payrexx_settings",
   payrexx_mismatch: "admin.audit.a_payrexx_mismatch", payrexx_tap_apk: "admin.audit.a_payrexx_tap_apk",
-  payrexx_overpaid: "admin.audit.a_payrexx_overpaid", payrexx_overpaid_late: "admin.audit.a_payrexx_overpaid_late",
+  payrexx_overpaid: "admin.audit.a_payrexx_overpaid", payrexx_invoice_open: "admin.audit.a_payrexx_invoice_open",
+  payrexx_overpaid_late: "admin.audit.a_payrexx_overpaid_late",
   payrexx_late_open: "admin.audit.a_payrexx_late_open", payrexx_late_refund: "admin.audit.a_payrexx_late_refund",
   payrexx_late_book: "admin.audit.a_payrexx_late_book",
   payrexx_unclear: "admin.audit.a_payrexx_unclear",
@@ -365,6 +525,12 @@ const AUDIT_ACTIONS = {
   sec_reboot: "admin.sec.k_reboot", sec_boot_changed: "admin.sec.k_boot_changed", sec_update_foreign: "admin.sec.k_update_foreign",
   sec_lockout: "admin.sec.k_lockout", firewall: "admin.audit.a_firewall",
   season_archive: "admin.audit.a_season_archive", season_close: "admin.audit.a_season_close",
+  kds_config: "admin.audit.a_kds_config", notice_ack: "admin.audit.a_notice_ack", pruefung_export: "admin.audit.a_pruefung_export",
+  verfahren_pdf: "admin.audit.a_verfahren_pdf", vat_report: "admin.audit.a_vat_report",
+  pruefliste_pdf: "admin.audit.a_pruefliste_pdf", product_info: "admin.audit.a_product_info", season_check: "admin.audit.a_season_check",
+  invoice_config: "admin.audit.a_invoice_config", invoice_create: "admin.audit.a_invoice_create", invoice_paid: "admin.audit.a_invoice_paid",
+  handover: "admin.audit.a_handover", invoice_reopen: "admin.audit.a_invoice_reopen", invoice_cancel: "admin.audit.a_invoice_cancel", invoice_camt: "admin.audit.a_invoice_camt",
+  settlement_import: "admin.audit.a_settlement_import", first_steps_hide: "admin.audit.a_first_steps_hide",
 };
 const MONEY_KEYS = /^(amount|net|difference|price_cents|total|gross)$/;
 function auditDetails(d) {

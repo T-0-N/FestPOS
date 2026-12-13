@@ -50,7 +50,7 @@ def test_every_page_and_tab_opens_without_errors(server, browser):  # noqa: F811
             page.wait_for_selector(f'#main .tabs [data-tab="{tab}"][aria-selected="true"]')
             page.wait_for_timeout(150)
         seen.append((pg, tabs))
-    assert sum(len(tabs) for _, tabs in seen) == 16, seen    # T34: Produkte 5 (F7 Zeitpreise), Kasse & App 4, Geräte & Netz 5, Wartung 2
+    assert sum(len(tabs) for _, tabs in seen) == 16, seen    # T34: Produkte 5 (F7 Zeitpreise), Kasse & App 4, Geräte & Netz 5, Wartung 2 (Ticketing aus: T83)
     # neu laden mit angemeldeter Sitzung (Start ohne Login-Formular) – ebenfalls ohne Fehler
     page.goto(base + "/admin.html#overview")
     page.wait_for_selector("#main h2")
@@ -189,3 +189,79 @@ def test_table_cards_ask_to_switch_on_qr_scan(server, browser):  # noqa: F811
     assert len(c.get("/api/admin/jobs", auth=AUTH).json()) > after and page.locator("dialog.dlg").count() == 0
     assert not errs, errs
     ctx.close()
+
+
+def test_allergens_and_age_dialog(server, browser):  # noqa: F811
+    """T56/T57: Produkte › Bearbeiten › «Allergene & Alter» – Liste nur bei «enthält», Altersgrenze; 360 px."""
+    base, _ = server
+    ctx = browser.new_context(viewport={"width": 360, "height": 800})
+    page = ctx.new_page()
+    errs = _watch(page)
+    page.goto(base + "/admin.html#products")
+    page.fill("#user", "admin")
+    page.fill("#pw", "geheim")
+    page.press("#pw", "Enter")
+    page.click("#ptable [data-edit] >> nth=0")
+    assert "keine Angabe" in page.inner_text('dialog[open] [data-more="info"]')
+    page.click('dialog[open] [data-more="info"]')
+    page.wait_for_selector("#infoform")
+    assert page.locator("#allergens").evaluate("e => e.disabled")
+    page.check('#infoform input[name="mode"][value="list"]')
+    page.check('#infoform input[name="al"][value="gluten"]')
+    page.check('#infoform input[name="al"][value="milk"]')
+    page.select_option('#infoform select[name="age"]', "16")
+    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    page.evaluate("document.querySelector('#ptable').dataset.old = '1'")
+    page.click('dialog[open] [data-dlg="save"]')
+    page.wait_for_selector("#infoform", state="detached")
+    # die Liste lädt nach dem Speichern neu – erst die neue Liste öffnen (unter Last kam sonst die alte zum Zug)
+    _until(page, "document.querySelector('#ptable') && !document.querySelector('#ptable').dataset.old")
+    page.click("#ptable [data-edit] >> nth=0")
+    assert page.inner_text('dialog[open] [data-more="info"]').endswith("Gluten, Milch · ab 16")
+    page.click('dialog[open] [data-dlg="cancel"]')
+    assert [e for e in errs if "Failed to load resource" not in e] == []
+    ctx.close()
+
+
+def test_takeaway_vat_columns(server, browser):  # noqa: F811
+    """T52: MWST und «Mitnehmen» eingeschaltet – Kategorie-Spalte und Auswahl im Produkt-Dialog; 360 px."""
+    base, c = server
+    c.put("/api/admin/vat", auth=AUTH, json={"enabled": True, "number": ""})
+    c.put("/api/admin/pickup", auth=AUTH, json={"enabled": True, "bon": False})
+    try:
+        ctx = browser.new_context(viewport={"width": 360, "height": 800})
+        page = ctx.new_page()
+        errs = _watch(page)
+        page.goto(base + "/admin.html#products")
+        page.fill("#user", "admin")
+        page.fill("#pw", "geheim")
+        page.press("#pw", "Enter")
+        page.click('#main .tabs [data-tab="categories"]')
+        page.wait_for_selector('#ctable [data-f="vat_take"]')
+        assert "MWST beim Mitnehmen" in page.inner_text("#ctable thead")
+        assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+        cid = int(page.get_attribute("#ctable tbody tr >> nth=0", "data-id"))
+        page.select_option('#ctable [data-f="vat_take"] >> nth=0', "reduced")
+        for _ in range(50):
+            cat = next(x for x in c.get("/api/admin/categories", auth=AUTH).json() if x["id"] == cid)
+            if cat["vat_code_takeaway"] == "reduced":
+                break
+            page.wait_for_timeout(100)
+        assert cat["vat_code_takeaway"] == "reduced"
+        page.click('#main .tabs [data-tab="products"]')
+        page.click("#ptable [data-edit] >> nth=0")
+        page.wait_for_selector('dialog[open] select[name="vat_take"]')
+        pid = int(page.get_attribute("#ptable tbody tr[data-id] >> nth=0", "data-id"))
+        page.select_option('dialog[open] select[name="vat_take"]', "lodging")
+        assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+        page.click('dialog[open] [data-dlg="save"]')
+        page.wait_for_selector("dialog[open]", state="detached")
+        prod = next(x for x in c.get("/api/admin/products", auth=AUTH).json() if x["id"] == pid)
+        assert prod["vat_code_takeaway"] == "lodging"
+        page.wait_for_selector("#ptable")
+        page.wait_for_selector("#ptable >> text=Mitnehmen: Beherbergung", timeout=5000)        # Liste neu gezeichnet
+        assert [e for e in errs if "Failed to load resource" not in e] == []
+        ctx.close()
+    finally:
+        c.put("/api/admin/vat", auth=AUTH, json={"enabled": False, "number": ""})
+        c.put("/api/admin/pickup", auth=AUTH, json={"enabled": False, "bon": False})

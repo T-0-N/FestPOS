@@ -494,9 +494,11 @@ async def reset_orders(request: Request, confirm: str = Query(..., description="
                                         ("DELETE FROM payrexx_payments", ()),
                                         ("DELETE FROM tab_payments", ()), ("DELETE FROM tabs", ()),
                                         ("UPDATE gast_orders SET order_id=NULL", ()),
+                                        ("UPDATE invoices SET order_id=NULL, tab_id=NULL", ()),    # T58: Rechnung bleibt
                                         ("DELETE FROM order_payments", ()),
                                         # Küchen-Monitor, Eigenverbrauch, Gutschein-Einlösungen hängen an der Nummer
-                                        ("DELETE FROM kds_done", ()), ("DELETE FROM selfuse_uses", ()),
+                                        ("DELETE FROM kds_done", ()), ("DELETE FROM kds_item_done", ()),
+                                        ("DELETE FROM selfuse_uses", ()),
                                         ("DELETE FROM voucher_uses", ())])
     except StoreError as e:
         if "NOT NULL constraint failed: audit_log.at" not in str(e):
@@ -538,6 +540,7 @@ async def delete_test_orders(request: Request, confirm: str = Query(..., descrip
         ("DELETE FROM tabs WHERE test=1 AND id NOT IN (SELECT tab_id FROM orders WHERE tab_id IS NOT NULL)", ()),
         ("DELETE FROM order_payments WHERE order_id NOT IN (SELECT id FROM orders)", ()),
         ("DELETE FROM kds_done WHERE order_id NOT IN (SELECT id FROM orders)", ()),
+        ("DELETE FROM kds_item_done WHERE item_id NOT IN (SELECT id FROM order_items)", ()),
         ("DELETE FROM selfuse_uses WHERE order_id NOT IN (SELECT id FROM orders)", ()),
         ("DELETE FROM voucher_uses WHERE order_id NOT IN (SELECT id FROM orders)", ()),
     ], transaction=True)

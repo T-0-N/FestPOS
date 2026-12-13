@@ -168,6 +168,8 @@ async function pollStatus() {
     festposNotice(j.notice || null);                  // Herunterfahren / Neustart angekündigt (T27)
     noteDoubles(j.payrexx_double || []);              // zweite Kartenbelastung, auch nach «Bezahlt ✓» (T44)
     noteMessages(j.messages || []);                   // F6: Mitteilung der Festleitung
+    S.msgSend = !!j.msg_send;                         // T91: darf selbst Mitteilungen senden (Menü)
+    noteReady(j.ready || []);                         // T65 E11: Bestellung an der Küche fertig
     // F7: Zeitpreis beginnt oder endet -> Preisliste gleich neu laden (sonst spätestens nach 20 Sekunden)
     if (typeof j.prices === "string" && PST.prices != null && j.prices !== PST.prices && !outbox.length) loadBoot();
     if (typeof j.prices === "string") PST.prices = j.prices;
@@ -194,9 +196,93 @@ function noteMessages(list) {
   const m = list.find((x) => !seen.has(x.id));
   if (!m || $(".sheet-bg") || S.view === "pay") return;
   buzz([200, 100, 200]);
+  const time = String(m.at || "").slice(11, 16);
+  // T91: vom Handheld – wer (Person · Rolle) und welches Gerät
+  const from = !m.from ? th("app.msg.from", { by: m.by || "–", time })
+    : m.by ? th("app.msg.from_phone_by", { by: m.role ? `${m.by} · ${t(ROLE_KEY[m.role] || ROLE_KEY.service)}` : m.by, device: m.from, time })
+      : th("app.msg.from_phone", { device: m.from, time });
   openSheet(`<h2>${th("app.msg.title")}</h2><p class="msgtext">${esc(m.text)}</p>
-    <p class="muted small">${th("app.msg.from", { by: m.by || "–", time: String(m.at || "").slice(11, 16) })}</p>
+    <p class="muted small">${from}</p>
     <div class="actions"><button class="go" data-act="msg-ok" data-id="${m.id}">${th("app.msg.ok")}</button></div>`, { outside: "ignore" });
+}
+// T91: Mitteilung vom Handheld senden – Menü «Mitteilung senden» (nur, wer darf: mit persönlicher Anmeldung die
+// Rolle, sonst die Gerätefunktion; entscheidet der Server, /api/phone/status meldet msg_send). An alle oder ein
+// Gerät, 15 Min, 1 Std oder bis Schluss (12 Stunden). Kein Ausgang: ohne Verbindung geht es nicht.
+const MSG_MIN = [[15, "app.msg.min_15"], [60, "app.msg.min_60"], [720, "app.msg.min_end"]];
+let MSGF = null;
+function msgFormHTML() {
+  const f = MSGF;
+  return `<h2>${th("app.msg.send_title")}</h2>
+    <label class="field">${th("app.msg.text")}<textarea id="msgtext" class="msg-in" maxlength="200" rows="3"
+      placeholder="${esc(t("app.msg.example"))}">${esc(f.text)}</textarea><span class="muted small msg-count" id="msgcount">${f.text.length} / 200</span></label>
+    <div class="field">${th("app.msg.to")}<div class="seg msg-to">
+      <button data-act="msg-to" data-v="all" aria-pressed="${f.to === "all"}">${th("app.msg.to_all")}</button>
+      <button data-act="msg-to" data-v="one" aria-pressed="${f.to === "one"}" ${f.phones.length ? "" : "disabled"}>${th("app.msg.to_one")}</button></div>
+      ${f.to === "one" ? `<select id="msgdev" class="msg-dev" aria-label="${esc(t("app.msg.to_one"))}">${f.phones.map((p) =>
+        `<option value="${esc(p.id)}" ${p.id === f.target ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>` : ""}</div>
+    <div class="field">${th("app.msg.minutes")}<div class="seg msg-min">${MSG_MIN.map(([n, k]) =>
+      `<button data-act="msg-min" data-v="${n}" aria-pressed="${f.minutes === n}">${th(k)}</button>`).join("")}</div></div>
+    <p class="muted small">${th("app.msg.send_hint")}</p>
+    <div class="actions"><button class="go" data-act="msg-send" ${f.busy ? "disabled" : ""}>${th("app.msg.send")}</button>
+      <button class="alt" data-act="settings">${th("app.common.back")}</button></div>`;
+}
+function msgKeep() {
+  const tx = $("#msgtext"), dev = $("#msgdev");
+  if (tx) MSGF.text = tx.value;
+  if (dev) MSGF.target = dev.value;
+}
+function msgDraw() {
+  const box = $("#msgsheet");
+  if (!box || !MSGF) return;
+  box.innerHTML = msgFormHTML();
+  $("#msgtext").addEventListener("input", (e) => { MSGF.text = e.target.value; $("#msgcount").textContent = `${e.target.value.length} / 200`; });
+}
+async function openMsgForm() {
+  const form = MSGF = { text: "", to: "all", target: "", minutes: 60, phones: [], busy: false };
+  openSheet(`<div id="msgsheet"></div>`, { outside: "warn" });
+  msgDraw();
+  $("#msgtext")?.focus();
+  try {                                            // Geräte für «Ein Gerät»
+    const r = await api("/api/phone/messages/targets");
+    const phones = r.ok ? (await r.json()).phones || [] : null;
+    if (phones && MSGF === form) {
+      const tx = $("#msgtext"), focus = document.activeElement === tx, sel = tx && [tx.selectionStart, tx.selectionEnd];
+      msgKeep();
+      MSGF.phones = phones;
+      msgDraw();
+      if (focus) { const nt = $("#msgtext"); nt.focus(); nt.setSelectionRange(...sel); }   // Tippen geht weiter
+    }
+  } catch { /* ohne Verbindung: nur «Alle» (Senden meldet dann den Fehler) */ }
+}
+function msgSet(key, v) {
+  msgKeep();
+  MSGF[key] = key === "minutes" ? +v : v;
+  if (key === "to" && v === "one" && !MSGF.target) MSGF.target = MSGF.phones[0]?.id || "";
+  buzz(8);
+  msgDraw();
+}
+async function msgSend() {
+  msgKeep();
+  const form = MSGF;                               // die Antwort gilt nur diesem Formular (nicht einem neu geöffneten)
+  const text = MSGF.text.trim();
+  if (!text) { toast(t("app.msg.empty"), true); $("#msgtext")?.focus(); return; }
+  MSGF.busy = true;
+  msgDraw();
+  let msg = t("app.msg.offline"), ok = false;
+  try {
+    const r = await api("/api/phone/messages", { method: "POST", body: JSON.stringify({ text,
+      target: MSGF.to === "one" ? MSGF.target : "", minutes: MSGF.minutes }) });
+    ok = r.ok;
+    if (!ok) { try { const j = await r.json(); if (typeof j.detail === "string") msg = j.detail; } catch { /* egal */ } }
+  } catch { /* offline */ }
+  form.busy = false;
+  if (ok) {
+    if (MSGF === form) { MSGF = null; closeSheet(); }
+    toast(t("app.msg.sent"));
+    return;
+  }
+  if (MSGF === form) msgDraw();
+  toast(msg, true);
 }
 async function msgOk(id) {
   const seen = new Set(store.get("msgSeen", []));
@@ -219,6 +305,26 @@ async function msgAckFlush() {
       if (r.ok || r.status === 404) store.set("msgAck", store.get("msgAck", []).filter((x) => x !== id));   // 404: Mitteilung weg
     }
   } finally { msgAcking = false; }
+}
+// T65 E11: Bestellungen dieses Handhelds, die eine Station (mit «Meldung ans Handheld») auf «Fertig» gesetzt hat –
+// vibriert und zeigt «Tisch 7 – Küche»; jede genau einmal (auf dem Gerät gemerkt). Wie Mitteilungen: wartet, solange
+// die Kasse oder ein anderes Fenster offen ist.
+function noteReady(list) {
+  const seen = new Set(store.get("readySeen", []));
+  const fresh = list.filter((x) => !seen.has(x.id));
+  if (!fresh.length || $(".sheet-bg") || S.view === "pay") return;
+  buzz([300, 120, 300]);
+  openSheet(`<h2>${th("app.ready.title")}</h2><ul class="readylist">${fresh.map((x) => `<li><b>${
+    esc(x.pickup ? tableTitle(x.counter ? COUNTER : TAKE, x.pickup) : tableTitle(x.table))}</b><span class="muted">${esc(x.station)}</span></li>`).join("")}</ul>
+    <p class="muted small">${th("app.ready.text")}</p>
+    <div class="actions"><button class="go" data-act="ready-ok" data-ids="${esc(fresh.map((x) => x.id).join(" "))}">${th("app.ready.ok")}</button></div>`,
+  { outside: "ignore" });
+}
+function readyOk(ids) {
+  const seen = new Set(store.get("readySeen", []));
+  ids.split(" ").filter(Boolean).forEach((i) => seen.add(i));
+  store.set("readySeen", [...seen].slice(-100));
+  closeSheet();
 }
 // T44: Doppelbelastung einer Kartenzahlung, die dieses Handy gestartet hat – jede genau einmal melden
 function noteDoubles(list) {
@@ -312,7 +418,7 @@ async function flush() {
       catch { setNet("off"); break; }
       if (r.ok) {
         const j = await r.json();
-        updateHist(o.client_uuid, { status: "sent", order_id: j.order_id, warnings: j.warnings || [] });
+        updateHist(o.client_uuid, { status: "sent", order_id: j.order_id, warnings: j.warnings || [], pickup: j.pickup || undefined });
         serverTotal(o.client_uuid, j.total_cents);
         outbox.shift(); store.set("outbox", outbox);
         // Zahlart erst unterwegs gewählt (oder Bestellung war schon da, z.B. Antwort verloren): nachreichen
@@ -348,7 +454,7 @@ async function flush() {
         rejected = [{ id: o.client_uuid, table: o.table, lines: o.lines, error: msg, ts: Date.now(), test: !!o.test, stock }, ...rejected];
         store.set("rejected", rejected);
         outbox.shift(); store.set("outbox", outbox);
-        toast(t("app.rejected.toast", { word: W().one, table: o.table || "?", msg }), true);
+        toast(t("app.rejected.toast", { word: isPick(o.table) ? "" : W().one, table: isPick(o.table) ? tableTitle(o.table) : o.table || "?", msg }).trim(), true);
         buzz([80, 60, 80]);
         refreshProb();
       }
@@ -377,7 +483,7 @@ function serverTotal(id, cents) {
   if (!h || typeof cents !== "number" || cents === h.total) return;
   const before = h.total;
   updateHist(id, { total: cents, localTotal: before });
-  toast(t("app.pay.price_changed_toast", { word: W().one, table: h.table, cur: cur(), total: chf(cents), before: chf(before) }), true);
+  toast(t("app.pay.price_changed_toast", { word: isPick(h.table) ? "" : W().one, table: isPick(h.table) ? tableTitle(h.table, h.pickup) : h.table, cur: cur(), total: chf(cents), before: chf(before) }), true);
   buzz([60, 40, 60]);
   if (S.view === "pay" && S.pay?.id === id) render();
 }

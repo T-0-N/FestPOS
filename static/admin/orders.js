@@ -2,6 +2,7 @@
 import { $, $$, api, can, chf, esc, fmtTime, guard, toast, wordOf } from "./core.js";
 import { newId, orderNo, PAY_OPTS, payName, REASON_OPTS } from "./ledger.js";
 import { page, RENDER } from "./shell.js";
+import { bindInvoiceBox, invoiceBox } from "./invoices.js";
 
 // ------------------------------------------------------------------ Kassenbuch: Bestellungen, Storno, Zahlart
 
@@ -51,7 +52,7 @@ async function loadOrders() {
       <th class="num">${th("admin.orders.items")}</th><th class="num">${th("admin.orders.amount")}</th><th class="num">${th("admin.orders.storno")}</th>
       <th>${th("admin.orders.payment")}</th><th>${th("admin.orders.closing")}</th></tr></thead><tbody>
     ${r.orders.map((o) => `<tr class="rowlink${o.test ? " testjob" : ""}${o.total_cents && o.storno_cents >= o.total_cents ? " inactive" : ""}" data-order="${o.id}" tabindex="0">
-      <td class="nowrap"><b>${orderNo(o.id)}</b>${o.test ? ` <span class="testtag">${th("admin.orders.test")}</span>` : ""}${o.no_print ? ` <span class="nbtag">${th("admin.orders.no_print")}</span>` : ""}</td>
+      <td class="nowrap"><b>${orderNo(o.id)}</b>${o.test ? ` <span class="testtag">${th("admin.orders.test")}</span>` : ""}${o.no_print ? ` <span class="nbtag">${th("admin.orders.no_print")}</span>` : ""}${o.takeaway ? ` <span class="nbtag">${th("admin.orders.takeaway")}</span>` : ""}</td>
       <td class="nowrap">${esc(fmtTime(o.created_at))}</td><td>${esc(o.table_label)}</td><td>${esc(o.device || "–")}</td>
       <td class="num">${o.items ?? ""}</td><td class="num">${chf(o.total_cents - o.storno_cents)}</td>
       <td class="num">${o.storno_cents ? `<span class="neg">−${chf(o.storno_cents)}</span>` : ""}</td>
@@ -77,7 +78,7 @@ async function openOrder(id) {
   const dlg = document.createElement("dialog");
   dlg.className = "dlg";
   dlg.innerHTML = `<form method="dialog" id="ordform">
-    <h3>${th("admin.orders.detail_title", { no: orderNo(o.id) })}${o.test ? ` <span class="testtag">${th("admin.orders.test")}</span>` : ""}${o.no_print ? ` <span class="nbtag">${th("admin.orders.no_print")}</span>` : ""}</h3>
+    <h3>${th("admin.orders.detail_title", { no: orderNo(o.id) })}${o.test ? ` <span class="testtag">${th("admin.orders.test")}</span>` : ""}${o.no_print ? ` <span class="nbtag">${th("admin.orders.no_print")}</span>` : ""}${o.takeaway ? ` <span class="nbtag">${th("admin.orders.takeaway")}</span>` : ""}</h3>
     ${o.no_print ? `<p class="hint">${th("admin.orders.no_print_hint")}</p>` : ""}
     <p class="hint">${th("admin.orders.detail_meta", { time: fmtTime(o.created_at), word: capFirst(w.one), table: o.table_label, device: o.device || "–" })}
       ${o.closing_id ? `<br><b>${th("admin.orders.detail_closed", { no: o.closing_id })}</b>` : ""}
@@ -105,8 +106,11 @@ async function openOrder(id) {
     <div class="form" style="margin-top:12px">
       <label>${th("admin.orders.payment")}<select id="ordpay" ${edit ? "" : "disabled"}>
         <option value="">${th("ledger.pay.none")}</option>
-        ${PAY_OPTS.map(([v, k]) => `<option value="${v}" ${o.payment === v ? "selected" : ""}>${th(k)}</option>`).join("")}</select></label>
+        ${PAY_OPTS.map(([v, k]) => `<option value="${v}" ${o.payment === v ? "selected" : ""}>${th(k)}</option>`).join("")}
+        ${o.payment === "invoice" ? `<option value="invoice" selected>${th("ledger.pay.invoice")}</option>` : ""}</select></label>
+      ${o.invoice_to ? `<span class="hint" style="margin:0">${th("admin.orders.invoice_to", { name: o.invoice_to })}</span>` : ""}
     </div>
+    ${invoiceBox(o)}
     ${edit && anyLeft ? `<fieldset class="plain stornobox"><legend>${th("admin.orders.storno_title")}</legend>
       <div class="form">
         <button type="button" class="btn sm" id="sqall">${th("admin.orders.storno_all")}</button>
@@ -123,6 +127,7 @@ async function openOrder(id) {
   $("#ordclose", dlg).addEventListener("click", () => dlg.close());
   const refresh = async () => { dlg.close(); await loadOrders(); openOrder(id); };
   bindReceiptBox(dlg, o, refresh);
+  bindInvoiceBox(dlg, o, refresh);
   $("#ordpay", dlg).addEventListener("change", async (e) => {
     if (await guard(() => api("PUT", `/orders/${id}/payment`, { payment: e.target.value || null }), t("admin.orders.payment_saved"))) loadOrders();
     else e.target.value = o.payment || "";

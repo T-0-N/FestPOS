@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.test_browser_p4 import AUTH, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import AUTH, browser, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 
 PW = "Ada-passwort-1"
@@ -129,18 +129,18 @@ def test_emergency_confirm_without_code_and_cancel(server, browser):  # noqa: F8
     page.reload()
     page.wait_for_selector("#idle-form")
     page.fill("#idle-min", "45")
-    page.click("#idle-form .btn.pri")
+    _save(page, "#idle-form")
     page.wait_for_selector(".confirm-dlg[open]")
     assert page.locator(".confirm-dlg [name=totp]").count() == 0
     page.click(".confirm-dlg [data-x]")                                  # Abbrechen: nichts geändert
     page.wait_for_selector(".toast.bad")
     assert "Nicht bestätigt" in page.inner_text(".toast")
-    page.click("#idle-form .btn.pri")
+    _save(page, "#idle-form")
     page.fill(".confirm-dlg [name=password]", "geheim")
     page.click(".confirm-dlg .btn.pri")
     page.wait_for_selector(".toast:not(.bad)")
     assert "45 Minuten" in page.inner_text(".toast")
-    page.click("#idle-form .btn.pri")                                    # 5 Minuten bestätigt: ohne Fenster
+    _save(page, "#idle-form")                                    # 5 Minuten bestätigt: ohne Fenster
     page.wait_for_selector(".toast:not(.bad)")
     assert page.locator(".confirm-dlg").count() == 0
     assert not [e for e in errs if "428" not in e], errs

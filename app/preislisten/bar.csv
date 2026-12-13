@@ -1,0 +1,12 @@
+name;preis;kategorie;drucker;einzelbon;sort;aktiv;optionen;freitext;farbe;lieferzeit;bestand;warnen_ab;ausverkauft;allergene;ab_alter
+Bier 3dl;5.00;Bier & Wein;{bar};0;1;1;;0;#e0a800;;;;;;16
+Bier 5dl;7.00;Bier & Wein;{bar};0;2;1;;0;#e0a800;;;;;;16
+Weisswein 1dl;5.50;Bier & Wein;{bar};0;3;1;;0;;;;;;;16
+Rotwein 1dl;5.50;Bier & Wein;{bar};0;4;1;;0;#a3245a;;;;;;16
+Prosecco 1dl;6.00;Bier & Wein;{bar};0;5;1;;0;;;;;;;16
+Longdrink;12.00;Drinks;{bar};0;1;1;"Spirituose: Gin|Wodka|Rum; Mit: Tonic|Cola|Orangensaft";1;#3a6ea5;;;;;;18
+Shot;5.00;Drinks;{bar};0;2;1;;1;;;;;;;18
+Cocktail alkoholfrei;8.00;Drinks;{bar};0;3;1;;1;;;;;;;
+Mineral 5dl;4.00;Alkoholfrei;{bar};0;1;1;;0;;;;;;;
+Süssgetränk 3.3dl;4.50;Alkoholfrei;{bar};0;2;1;;0;;;;;;;
+Energy Drink;5.50;Alkoholfrei;{bar};0;3;1;;0;;;;;;;

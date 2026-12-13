@@ -292,6 +292,12 @@ MIGRATIONS = [
     value       INTEGER NOT NULL,
     active      INTEGER NOT NULL DEFAULT 1
 )""",
+    # T70: Gästeanzeige (app/kunde.py)
+    """CREATE TABLE IF NOT EXISTS customer_display (                -- T70: letzter Stand der Bezahlseite pro Handheld (app/kunde.py)
+    device_id   TEXT    PRIMARY KEY,
+    data        TEXT    NOT NULL,
+    at          TEXT    NOT NULL
+)""",
     # F5: Küchen- und Bar-Monitor (app/kds.py)
     """CREATE TABLE IF NOT EXISTS kds_done (                         -- Küchen-/Bar-Monitor: Bestellung an Station fertig (app/kds.py, F5)
     order_id    INTEGER NOT NULL,
@@ -300,6 +306,14 @@ MIGRATIONS = [
     by_who      TEXT,
     PRIMARY KEY (order_id, station_id),
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+)""",
+    # T65: Küchen-Monitor, einzelne Positionen abgehakt (app/kds.py)
+    """CREATE TABLE IF NOT EXISTS kds_item_done (                    -- Küchen-Monitor: einzelne Position abgehakt (app/kds.py, T65)
+    item_id     INTEGER PRIMARY KEY,
+    station_id  INTEGER NOT NULL,
+    done_at     TEXT    NOT NULL,
+    by_who      TEXT,
+    FOREIGN KEY (item_id) REFERENCES order_items(id) ON DELETE CASCADE
 )""",
     # F6: Mitteilungen an die Handhelds (app/messages.py)
     """CREATE TABLE IF NOT EXISTS messages (                         -- Mitteilungen an die Handhelds (app/messages.py, F6)
@@ -329,6 +343,105 @@ MIGRATIONS = [
     "ALTER TABLE tab_payments ADD COLUMN staff_id INTEGER",
     "ALTER TABLE tab_payments ADD COLUMN staff TEXT",
     "ALTER TABLE staff ADD COLUMN pin_len INTEGER",
+    "ALTER TABLE closings ADD COLUMN sig TEXT",              # T50: Signatur des Abschlusses (ledger_base.sign_closing)
+    "ALTER TABLE products ADD COLUMN allergens TEXT",        # T56: Allergene (app/produktinfo.py)
+    "ALTER TABLE products ADD COLUMN min_age INTEGER",       # T57: Altersgrenze
+    "ALTER TABLE orders ADD COLUMN takeaway INTEGER",        # T52: Mitnehmen oder vor Ort
+    "ALTER TABLE products ADD COLUMN vat_code_takeaway TEXT",
+    "ALTER TABLE categories ADD COLUMN vat_code_takeaway TEXT",
+    "ALTER TABLE orders ADD COLUMN pickup_no INTEGER",       # T52: Abholnummer beim Mitnehmen
+    "ALTER TABLE orders ADD COLUMN pickup_day TEXT",
+    "ALTER TABLE orders ADD COLUMN invoice_to TEXT",         # T58: Rechnung an (vom Handheld, Name)
+    "ALTER TABLE printers ADD COLUMN monitor_only INTEGER NOT NULL DEFAULT 0",   # T65 E4: Station nur Monitor
+    """CREATE TABLE IF NOT EXISTS kds_seen (station_id INTEGER PRIMARY KEY, seen_at TEXT NOT NULL)""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_pickup ON orders(pickup_day, pickup_no) WHERE pickup_no IS NOT NULL",
+    "ALTER TABLE invoices ADD COLUMN tab_id INTEGER",        # T58: Sammelrechnung für einen offenen Tisch
+    "ALTER TABLE invoices ADD COLUMN reminders INTEGER NOT NULL DEFAULT 0",       # T58: Zahlungserinnerungen
+    "ALTER TABLE invoices ADD COLUMN reminded_at TEXT",
+    "ALTER TABLE invoices ADD COLUMN tab_label TEXT",
+    "ALTER TABLE orders ADD COLUMN counter INTEGER",         # T66: Theke (Abholnummer, vor Ort)
+    "ALTER TABLE products ADD COLUMN by_weight INTEGER NOT NULL DEFAULT 0",       # T68: Preis pro kg
+    "ALTER TABLE order_items ADD COLUMN grams INTEGER",      # T68: Gewicht der Position
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoice_tab ON invoices(tab_id) WHERE status <> 'cancelled'",
+    "ALTER TABLE products ADD COLUMN ean TEXT",              # T67: Strichcode pro Produkt
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_products_ean ON products(ean) WHERE ean IS NOT NULL",
+    "ALTER TABLE plan_areas ADD COLUMN kind TEXT NOT NULL DEFAULT 'table'",    # T69: eigene Pläne fürs Ticketing
+    "ALTER TABLE order_items ADD COLUMN ticket_id TEXT",     # T69: Ticket (ticket_seats.id)
+    """CREATE TABLE IF NOT EXISTS ticket_shows (                     -- T69: Vorstellungen (app/tickets.py)
+    id          TEXT    PRIMARY KEY,                          -- feste ID (auch für FestTICKET)
+    day         TEXT    NOT NULL,                             -- YYYY-MM-DD (Pflicht)
+    time        TEXT,                                         -- HH:MM, NULL = ohne Zeit
+    title       TEXT,
+    area_id     INTEGER,                                      -- Saalplan: Bereich des Tischplans oder eigener Plan
+    closed      INTEGER NOT NULL DEFAULT 0,                   -- 1 = von Hand als vergangen markiert
+    origin      TEXT    NOT NULL DEFAULT 'kasse',             -- kasse | import | online
+    updated_at  TEXT    NOT NULL
+)""",
+    """CREATE TABLE IF NOT EXISTS ticket_types (                     -- T69: Ticketarten und Preise pro Vorstellung
+    id          TEXT    PRIMARY KEY,
+    show_id     TEXT    NOT NULL,
+    name        TEXT    NOT NULL,
+    price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+    sort        INTEGER NOT NULL DEFAULT 0                    -- die erste Art ist der Standard (Erwachsene)
+)""",
+    """CREATE TABLE IF NOT EXISTS ticket_reservations (              -- T69: Reservationen (Import oder Kasse)
+    id          TEXT    PRIMARY KEY,
+    show_id     TEXT    NOT NULL,
+    name        TEXT    NOT NULL,
+    first_name  TEXT,
+    phone       TEXT,
+    email       TEXT,
+    address     TEXT,
+    note        TEXT,
+    origin      TEXT    NOT NULL DEFAULT 'kasse',             -- kasse | import | online
+    created_at  TEXT    NOT NULL,
+    updated_at  TEXT    NOT NULL
+)""",
+    """CREATE TABLE IF NOT EXISTS ticket_seats (                     -- T69: Platz einer Vorstellung, reserviert oder verkauft
+    id          TEXT    PRIMARY KEY,                          -- (frei = keine Zeile; verkauft = order_id gesetzt)
+    show_id     TEXT    NOT NULL,
+    seat        TEXT    NOT NULL COLLATE NOCASE,              -- Beschriftung wie im Plan («C4»)
+    res_id      TEXT,                                         -- Reservation (bleibt nach dem Verkauf: abgeholt)
+    order_id    INTEGER,                                      -- verkauft mit dieser Bestellung
+    type_id     TEXT,                                         -- Ticketart beim Verkauf
+    code        TEXT    UNIQUE,                               -- Code im QR (Einlass)
+    used_at     TEXT,                                         -- beim Einlass geprüft
+    origin      TEXT    NOT NULL DEFAULT 'kasse',
+    updated_at  TEXT    NOT NULL,
+    UNIQUE (show_id, seat)
+)""",
+    """CREATE TABLE IF NOT EXISTS ticket_plan_seats (                -- T69: Plätze eigener Pläne (nur fürs Ticketing)
+    area_id     INTEGER NOT NULL,
+    label       TEXT    NOT NULL COLLATE NOCASE,
+    px INTEGER NOT NULL, py INTEGER NOT NULL, pw INTEGER NOT NULL, ph INTEGER NOT NULL,
+    rot         INTEGER NOT NULL DEFAULT 0,
+    shape       TEXT    NOT NULL DEFAULT 'rect',
+    PRIMARY KEY (area_id, label)
+)""",
+    "CREATE INDEX IF NOT EXISTS idx_ticket_res_show ON ticket_reservations(show_id)",
+    "CREATE INDEX IF NOT EXISTS idx_ticket_seats_res ON ticket_seats(res_id)",
+    "ALTER TABLE invoices ADD COLUMN creditor TEXT",      # T58: Konto und Adresse beim Erstellen festhalten
+    "ALTER TABLE messages ADD COLUMN from_device TEXT",     # T91: Mitteilung vom Handheld – Name des Handhelds
+    "ALTER TABLE messages ADD COLUMN from_device_id TEXT",  # T91: … seine Geräte-ID (bekommt die eigene nicht)
+    "ALTER TABLE messages ADD COLUMN from_role TEXT",       # T91: … Rolle der angemeldeten Person
+    "ALTER TABLE ticket_shows ADD COLUMN tpl INTEGER NOT NULL DEFAULT 0",   # T84: 1 = Kategorien wie die Vorlage
+    """CREATE TABLE IF NOT EXISTS ticket_free (                     -- T88: Freibillette (app/freibillette.py)
+    id          TEXT    PRIMARY KEY,
+    nr          INTEGER NOT NULL UNIQUE,                      -- gedruckte Nummer (nur zum Wiederfinden)
+    code        TEXT    NOT NULL UNIQUE,                      -- Code im QR («festpos-free:<Code>», 96 Bit)
+    entries     INTEGER NOT NULL CHECK (entries BETWEEN 1 AND 20),   -- Eintritte (ein Scan für alle)
+    show_id     TEXT,                                         -- NULL = alle Vorstellungen
+    name        TEXT,                                         -- selten: für wen
+    blocked     INTEGER NOT NULL DEFAULT 0,                   -- 1 = gesperrt (z.B. verloren)
+    used_at     TEXT,                                         -- eingelöst (alle Eintritte zusammen)
+    used_by     TEXT,                                         -- Handheld am Eingang
+    used_show   TEXT,                                         -- an welcher Vorstellung (Zähler am Einlass)
+    created_at  TEXT    NOT NULL,
+    created_by  TEXT,
+    updated_at  TEXT    NOT NULL
+)""",
+    "ALTER TABLE ticket_seats ADD COLUMN free_id TEXT",     # T88 vorbereitet: Platz für ein Freibillett
+    "CREATE INDEX IF NOT EXISTS idx_ticket_free_used ON ticket_free(used_show)",   # T88: Zähler am Einlass
 ]
 
 Params = Sequence[Any]
@@ -364,6 +477,15 @@ class Result:
 def now_iso() -> str:
     """Zeitstempel setzt immer die App (deterministisch für die Replikation)."""
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+_NOCASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def nocase(s: str) -> str:
+    """Vergleichsschlüssel wie SQLite COLLATE NOCASE: nur A–Z ohne Unterschied, «Ä1» und «ä1» bleiben verschieden.
+    Entscheid: Python und Datenbank müssen denselben Platz für gleich halten, sonst prüft UNIQUE etwas anderes."""
+    return s.translate(_NOCASE)
 
 
 def schema_statements() -> list[str]:
@@ -418,6 +540,7 @@ class Store:
                     raise
         from . import device_ids                    # Geräte-ID nachtragen (T1) – wiederholbar
         device_ids.backfill(self)
+        _rename_old_takeaway_table(self)
 
     def setting(self, key: str, default: str = "") -> str:
         v = self.scalar("SELECT value FROM settings WHERE key=?", (key,))
@@ -427,6 +550,30 @@ class Store:
             if v is None:                                              # verschlüsselt, aber nicht lesbar
                 logging.getLogger("festpos").warning("Einstellung %s nicht lesbar (anderes CLUSTER_SECRET?)", key)
         return default if v is None else v
+
+
+
+def _rename_old_takeaway_table(store: "Store") -> None:
+    """T52: «@M» heisst jetzt «Mitnehmen». Ein Tisch dieses Namens (auch «@m») aus einer älteren Version bekommt den
+    ersten freien Namen «M», «M-2», «M-3» … – frei bei den Tischen und bei offenen Tischen (open_key, auch Übungen);
+    sein offener Tisch geht mit, auch wenn der Tisch selbst nicht mehr in der Liste steht (dann kommt der neue Name in
+    die Liste, sofern sie nicht leer ist – ohne erfasste Tische prüft «nur erfasste Tische» nicht, siehe
+    orders._check_table). Bestellungen behalten
+    ihren Namen (Teil der Prüfsumme). Wiederholbar."""
+    old_tab = "closed_at IS NULL AND open_key IS NOT NULL AND substr(open_key, 3)='@m'"
+    if not (store.scalar("SELECT 1 FROM tables WHERE label='@M'") or store.scalar(f"SELECT 1 FROM tabs WHERE {old_tab}")):
+        return
+    keys = {str(r["open_key"]).split(":", 1)[-1] for r in store.query(
+        "SELECT open_key FROM tabs WHERE open_key IS NOT NULL")}
+    labels = {str(r["label"]).casefold() for r in store.query("SELECT label FROM tables")}
+    new = next(n for n in ("M", *(f"M-{i}" for i in range(2, 10000))) if n.casefold() not in labels | keys)
+    store.batch([
+        (f"UPDATE tabs SET table_label=?, open_key=substr(open_key, 1, 2) || ? WHERE {old_tab}", (new, new.casefold())),
+        ("UPDATE tables SET label=? WHERE label='@M'", (new,)),
+        # offener Tisch ohne Tisch in der Liste: eintragen, sonst ist er bei «nur erfasste Tische» nicht erreichbar
+        ("INSERT INTO tables(label, sort) SELECT ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM tables) WHERE EXISTS("
+         "SELECT 1 FROM tables) AND NOT EXISTS(SELECT 1 FROM tables WHERE label=?) AND EXISTS(SELECT 1 FROM tabs WHERE "
+         "closed_at IS NULL AND table_label=?)", (new, new, new))], transaction=True)
 
 
 def _secret_keys() -> frozenset:

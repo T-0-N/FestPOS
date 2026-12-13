@@ -12,10 +12,16 @@ import { $, $$, api, esc, guard, toast } from "./core.js";
 import { pageHead, RENDER, view } from "./shell.js";
 
 let V = null;                    // Antwort des Servers (gespeicherter Stand, Schema, Vorlagen, Drucker …)
-let S = null;                    // Arbeitskopie: { receipt: {blocks, template}, ticket: {…}, receipt_printer_id }
+let S = null;                    // Arbeitskopie: { receipt: {blocks, template}, ticket: {…}, pickup, seat, voucher, receipt_printer_id }
 let saved = "";                  // gespeicherter Stand (JSON) – Vergleich für «Geändert»
 let kind = "receipt";
-const sel = { receipt: 0, ticket: 0 };
+// Bonarten: Quittung, Küchen-/Getränkebon und (T89) Abholbon, Ticket, Gutschein
+const KINDS = [["receipt", "admin.bon.prev_receipt"], ["ticket", "admin.bon.kind_ticket"], ["pickup", "admin.bon.kind_pickup"],
+  ["seat", "admin.bon.kind_seat"], ["voucher", "admin.bon.kind_voucher"]];
+const RULES = { receipt: "admin.bon.rules_receipt", ticket: "admin.bon.rules_ticket", pickup: "admin.bon.rules_pickup",
+  seat: "admin.bon.rules_seat", voucher: "admin.bon.rules_voucher" };
+const sel = Object.fromEntries(KINDS.map(([k]) => [k, 0]));
+const parts = (o) => Object.fromEntries(KINDS.map(([k]) => [k, o[k]]));
 let width = 48, when = null, prevTimer = null, prevUrl = null, hits = [], seq = 0, dropped = false;
 
 const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -31,7 +37,7 @@ RENDER.bon = async () => {
 // ------------------------------------------------------------------ Hilfen
 const spec = (typ) => V.schema[kind][typ] || { props: [], l: typ };
 const blocks = () => S[kind].blocks;
-const state = () => JSON.stringify({ receipt: S.receipt, ticket: S.ticket, rp: S.receipt_printer_id });
+const state = () => JSON.stringify({ ...parts(S), rp: S.receipt_printer_id });
 const dirty = () => state() !== saved;
 const word = () => t(V.table_word === "Platz" ? "admin.word.seat" : "admin.word.table");
 const lbl = (key) => th(key, { word: word() });
@@ -41,7 +47,7 @@ const sameAs = (a, b) => JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 
 function fromView(v) {
   V = v;
-  S = JSON.parse(JSON.stringify({ receipt: v.receipt, ticket: v.ticket, receipt_printer_id: v.receipt_printer_id }));
+  S = JSON.parse(JSON.stringify({ ...parts(v), receipt_printer_id: v.receipt_printer_id }));
   saved = state();
   if (when == null || !v.delivery_times.includes(when)) when = v.delivery_times[0];
 }
@@ -149,7 +155,7 @@ function propsHtml() {
   const fields = s.props.map((p) => fieldHtml(p, k)).join("");
   const free = s.add ? `<div class="form bk-acts"><button type="button" class="btn" data-act="dup" ${blocks().filter((x) => x.type === k.type).length >= s.max ? "disabled" : ""}>${th("admin.bon.duplicate")}</button>
     <button type="button" class="btn danger" data-act="del">${th("admin.bon.remove")}</button></div>` : "";
-  const note = s.fixed || s.req ? `<p class="bk-note">${th(kind === "receipt" ? "admin.bon.rules_receipt" : "admin.bon.rules_ticket")}</p>` : "";
+  const note = s.fixed || s.req ? `<p class="bk-note">${th(RULES[kind])}</p>` : "";
   return head + (k.type === "logo" ? logoHtml() : "") + fields + free + note;
 }
 
@@ -164,8 +170,7 @@ function frame() {
   const printers = V.printers.map((p) => `<option value="${p.id}" ${p.id === S.receipt_printer_id ? "selected" : ""}>${esc(p.name)}${p.enabled ? "" : ` (${t("admin.receipt.printer_off")})`}</option>`).join("");
   return `<div class="bk-top">
       <div class="pe-sg bk-kind" role="group" aria-label="${th("admin.bon.kind")}">
-        <button type="button" data-kind="receipt" aria-pressed="${kind === "receipt"}">${th("admin.bon.prev_receipt")}</button>
-        <button type="button" data-kind="ticket" aria-pressed="${kind === "ticket"}">${th("admin.bon.kind_ticket")}</button></div>
+        ${KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${kind === k}">${th(l)}</button>`).join("")}</div>
       <div class="form bk-opts">
         ${kind === "receipt" ? `<label>${th("admin.receipt.printer")}<select id="bk-printer"><option value="0">${th("admin.receipt.off")}</option>${printers}</select></label>` : ""}
         <label>${th("admin.bon.template")}<select id="bk-tpl">${tplHtml()}</select></label>
@@ -177,7 +182,7 @@ function frame() {
       <section class="bk-col bk-list"><h3>${th("admin.bon.blocks")}</h3><p class="hint">${th("admin.bon.blocks_hint")}</p>
         <ol id="bk-blocks">${listHtml()}</ol>
         <div class="bk-add"><b>${th("admin.bon.add")}</b><div class="bk-addrow">${addHtml()}</div></div>
-        ${kind === "receipt" ? `<p class="hint">${th("admin.receipt.rules")}</p>` : ""}
+        ${kind === "receipt" ? `<p class="hint">${th("admin.receipt.rules")}</p><p class="hint">${th("admin.notice.short")}</p>` : ""}
       </section>
       <section class="bk-col bk-prev"><h3>${th("admin.bon.preview")}</h3><p class="hint">${th("admin.bon.preview_tap")}</p>
         <div class="bd-paper"><div class="bk-sheet"><img id="bk-img" alt="${th("admin.bon.preview")}"><div class="bk-hits" id="bk-hits"></div></div></div>
@@ -567,7 +572,7 @@ async function mountBonDesign() {
       case "sample": sampleDialog(); break;
       case "discard": fromView(V); draw(); break;
       case "save": {
-        const r = await guard(() => api("PUT", "/bon-design", { receipt: S.receipt, ticket: S.ticket,
+        const r = await guard(() => api("PUT", "/bon-design", { ...parts(S),
           receipt_printer_id: S.receipt_printer_id }), t("admin.common.saved"));
         if (r) { fromView(r); draw(); }
         break;

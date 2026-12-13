@@ -67,11 +67,14 @@ function setSending(on) {
 }
 function orderBody(id, lines) {
   const body = { client_uuid: id, table: S.table, device: S.device || null,
-    lines: lines.map((l) => ({ product_id: l.p.id, qty: l.q, options: l.opts, note: l.note || null, when: l.when || null })),
+    lines: lines.map((l) => ({ product_id: l.p.id, qty: l.q, options: l.opts, note: l.note || null, when: l.when || null,
+      ...(l.g ? { grams: l.g } : {}) })),
     // was das Handy beim Kassieren zeigt: weicht der Preis auf dem Server inzwischen ab, steht es im Tagesabschluss
     client_total: lines.reduce((s, l) => s + l.p.price_cents * l.q, 0) + depotTotal(lines), client_at: Date.now() };
   if (Object.keys(depotBack()).length) body.depot_back = depotBack();   // F2: Depot zurück, verrechnet
   if (S.test) body.test = true;
+  if (S.table === TAKE) body.takeaway = true;          // Mitnehmen: Abholnummer statt Tisch (T52)
+  if (S.table === COUNTER) body.counter = true;        // Theke, hier essen: Abholnummer, MWST vor Ort (T66)
   if (nbOn()) body.no_print = true;
   if (staffOn() && S.staff?.token) body.staff = S.staff.token;    // wer bestellt hat – reist im Ausgang mit (staff.js)
   return body;
@@ -112,7 +115,7 @@ function addHist(id, lines, extra, table = S.table, dlines = depotLines(lines)) 
   const items = lines.map((l, i) => ({ id: i + 1, pid: l.p.id, name: l.p.name, opt: optText(l), price: l.p.price_cents, qty: l.q }));
   dlines.forEach((d) => items.push({ id: items.length + 1, pid: null, depot: d.depot, name: d.name, opt: "", price: d.price, qty: d.qty }));   // F2
   const total = items.reduce((s, i) => s + i.price * i.qty, 0);
-  const tabMode = tabsOn() || undefined;             // Tisch bleibt offen (static/app/tabs.js)
+  const tabMode = (tabsOn() && !isPick(table)) || undefined;   // Tisch bleibt offen (tabs.js); Mitnehmen: nie
   history_ = trimHist([{ id, table, items, total, ts: Date.now(), test: S.test || undefined, tabMode, ...extra }, ...history_]);
   store.set("history", history_);
 }
@@ -122,8 +125,23 @@ function clearSentCart(key) {
   if (key === cartKey("cart")) { S.cart = {}; saveCart(); }
   else { store.set(key, {}); store.set(key.replace(/^cart/, "depot"), null); }   // verrechnetes Depot ging mit
 }
+// T57: Rückfrage «Alter geprüft?», wenn Positionen eine Altersgrenze haben (nur eingeschaltet). Nur Erinnerung.
+function ageAsk(lines) {
+  if (!ageCheck()) return false;
+  const by = {};
+  lines.filter((l) => l.p.min_age).forEach((l) => { (by[l.p.min_age] ||= []).push(`${l.q}× ${l.p.name}`); });
+  const ages = Object.keys(by).sort((a, b) => b - a);
+  if (!ages.length) return false;
+  buzz([40, 30, 40]);
+  openSheet(`<h2>${th("app.age.title")}</h2>
+    ${ages.map((a) => `<p class="sheet-warn">${th("app.age.line", { age: a, items: by[a].join(", ") })}</p>`).join("")}
+    <p class="muted">${th("app.age.text")}</p>
+    <div class="actions"><button class="go" data-act="age-ok">${th("app.age.ok")}</button>
+      <button class="alt" data-act="close-sheet">${th("app.common.back")}</button></div>`);
+  return true;
+}
 let sending = false;
-async function send() {
+async function send(ageOk = false) {
   if (S.tour || sending) return;                   // Einführung: nie wirklich senden; Doppeltipp während des Wartens
   const lines = cartLines();
   if (!lines.length) return;
@@ -136,6 +154,7 @@ async function send() {
   // ausverkauft oder nicht mehr genug (laut Handy): gar nicht erst senden
   if (cartTotal() < 0) { buzz([60, 40, 60]); openCart(); return; }   // F2: mehr Depot zurück als die Bestellung
   if (cartProblems().length) { S.check = { problems: S.check?.problems || [] }; buzz([60, 40, 60]); openCart(); return; }
+  if (!ageOk && ageAsk(lines)) return;
   const id = uuid(), body = orderBody(id, lines), sentKey = cartKey("cart"), dsent = depotLines(lines);   // Warenkorb der Person, die sendet; Depot wie gesendet
   if (waitForServer(lines)) {
     sending = true;
@@ -160,7 +179,8 @@ async function send() {
       try { j = await r.json(); } catch { j = null; }
       if (j) {
         const nb = S.nb;
-        addHist(id, lines, { status: "sent", order_id: j.order_id, warnings: j.warnings || [], nb: nb ? true : undefined }, body.table, dsent);
+        addHist(id, lines, { status: "sent", order_id: j.order_id, warnings: j.warnings || [], nb: nb ? true : undefined,
+          pickup: j.pickup || undefined }, body.table, dsent);
         serverTotal(id, j.total_cents);
         if (tabsOn()) loadTabs(true);
         clearSentCart(sentKey); S.check = null; S.nb = null;

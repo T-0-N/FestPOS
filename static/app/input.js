@@ -2,7 +2,7 @@
 "use strict";
 
 // ------------------------------------------------------------------ Eingaben (ein Listener für alles)
-const VIEWS = { table: renderTable, order: renderOrder, pay: renderPay, history: renderHistory };
+const VIEWS = { table: renderTable, order: renderOrder, pay: renderPay, history: renderHistory, tickets: renderTickets };
 let swipeAt = 0;
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
@@ -18,16 +18,27 @@ document.addEventListener("click", (e) => {
   if (act === "done" && !b.dataset.force && !S.pay?.tab && partOpen()) { askLeavePart(act); return; }
   if (act === "back" && !b.dataset.force && S.view === "pay" && !S.pay?.tab && partBusy()) { askLeavePart("back"); return; }
   if (act === "done" && S.pay?.tab && S.view === "pay") { settleTab(); return; }          // offener Tisch: Rest buchen, schliessen
+  if (act.startsWith("tk-")) { tkAct(act, b); return; }                                // Ticketing (tickets.js, T69)
+  if (act === "done" && S.pay?.ticket && tkOn()) {                                     // nach dem Kassieren: zurück zum Saalplan
+    closeSheet(); S.table = null; history.replaceState({ view: "tickets" }, ""); S.view = "tickets"; render(); return;
+  }
   switch (act) {
     case "back": closeSheet(); history.back(); break;
     case "settings": closeSheet(); openSettings(); break;
     case "settings-name": closeSheet(); openSettings(); setTimeout(() => { const n = $("#devname"); if (n) { n.focus(); n.select(); } }, 60); break;
     case "status": openStatus(); break;
+    // Mitteilung vom Handheld (T91, net.js)
+    case "msg-new": closeSheet(); openMsgForm(); break;
+    case "msg-to": msgSet("to", b.dataset.v); break;
+    case "msg-min": msgSet("minutes", b.dataset.v); break;
+    case "msg-send": msgSend(); break;
     // Tisch
     case "digit": if (S.input.length < 4) { S.input += b.dataset.d; buzz(8); refreshTableInput(); } break;
     case "digit-del": S.input = S.input.slice(0, -1); refreshTableInput(); break;
     case "digit-clear": S.input = ""; buzz(8); refreshTableInput(); break;      // QR fürs Personal aus: ✕ löscht alles
     case "table-ok": setTable(S.input); break;
+    case "takeaway": setTable(TAKE); break;                                          // Mitnehmen (T52)
+    case "counter-mode": setCounterMode(b.dataset.v); break;                         // Theke: hier essen / mitnehmen (T66)
     case "table-view": store.set("tableView", b.dataset.v); buzz(8); render(); break;   // Plan | Nummer
     case "plan-area": store.set("planArea", id); PZ.area = null; buzz(8); render(); break;
     case "plan-zoom": planZoomBtn(b.dataset.d); break;
@@ -50,6 +61,7 @@ document.addEventListener("click", (e) => {
         ${(S.boot?.tables || []).map((x) => `<button class="chip" data-act="pick-table" data-t="${esc(x)}">${esc(x)}</button>`).join("")}</div>`); break;
     case "tabs-all": tabsListSheet(); break;                        // offene Tische als Liste (T35)
     case "scan": startScan(); break;
+    case "ean-scan": startScan("ean"); break;                       // T67: Strichcodes der Produkte
     case "scan-stop": stopScan(); history.back(); break;
     case "torch": toggleTorch(b); break;
     // Bestellen
@@ -58,7 +70,7 @@ document.addEventListener("click", (e) => {
       if (e.target.closest(".minus")) break;
       if (longPress?.fired) { longPress = null; break; }
       if (Date.now() - swipeAt < 450) break;             // Ende einer Wischbewegung ist kein Antippen
-      { const pr = productById(id); if (needsOpts(pr) || needsWhen(pr)) openOpts(id); else changeQty(id, +1); }
+      { const pr = productById(id); if (pr?.by_weight) openWeight(id); else if (needsOpts(pr) || needsWhen(pr)) openOpts(id); else changeQty(id, +1); }
       break;
     case "sub": e.stopPropagation(); changeQty(id, -1); break;
     case "opts": e.stopPropagation(); openOpts(id); break;
@@ -70,6 +82,10 @@ document.addEventListener("click", (e) => {
     case "cart-add": changeQty(id, +1, b.dataset.key); openCart(); break;
     case "cart-sub": changeQty(id, -1, b.dataset.key); openCart(); break;
     case "cart-edit": openOpts(S.cart[b.dataset.key]?.pid, b.dataset.key); break;
+    case "w-digit": weightKey(b.dataset.d); break;                                  // T68: Gewicht eintippen
+    case "w-quick": weightSet(+b.dataset.g); break;
+    case "w-ok": weightOk(); break;
+    case "w-when": weightWhen(b.dataset.v); break;
     case "depot-open": openDepot(); break;                 // F2: Depot (static/app/depot.js)
     case "depot-add": depotStep(+b.dataset.id, 1); break;
     case "depot-sub": depotStep(+b.dataset.id, -1); break;
@@ -81,6 +97,7 @@ document.addEventListener("click", (e) => {
     case "close-sheet": closeSheet(); break;
     case "renew": renewCert(); break;
     case "send": send(); break;
+    case "age-ok": closeSheet(); send(true); break;                                  // T57: Alter geprüft
     case "nb-on": S.nb = { table: S.table }; buzz(15); render(); openCart(); break;      // Nachbuchen ohne Bon (send.js)
     case "nb-off": S.nb = null; buzz(8); render(); openCart(); break;
     case "nb-cancel": nbCancel(); break;
@@ -161,6 +178,8 @@ document.addEventListener("click", (e) => {
     case "done": closeSheet(); S.input = ""; S.table = null; history.replaceState({ view: "table" }, ""); S.view = "table"; render(); break;
     case "open-pay": openHistEntry(b.dataset.id); break;
     case "pay-kind": setPayment(b.dataset.v); break;
+    case "pay-invoice": openInvoice(); break;                                        // T58
+    case "invoice-go": invoiceGo(); break;
     case "pay-more": openPayMore(); break;                         // F1: Eigenverbrauch, Gutschein
     case "selfuse-open": closeSheet(); openSelfuse(); break;
     case "selfuse-pick": selfusePick(+b.dataset.id); break;
@@ -185,8 +204,13 @@ document.addEventListener("click", (e) => {
     // Einstellungen
     case "theme": store.set("theme", b.dataset.v); applyTheme(); openSettingsMore(); break;
     case "wake": store.set("wake", b.dataset.v === "1"); applyWake(); openSettingsMore(); break;
+    case "counter-default":                                                         // Theke: Standard (T66)
+      store.set("counterDefault", b.dataset.v);
+      if (cartCount() === 0 && isPick(S.table)) { S.table = counterDefault(); store.set(cartKey("cartTable"), S.table); VIEWS[S.view](); }
+      openSettingsMore(); break;
     case "soldout-open": openSoldout(); break;
     case "msg-ok": msgOk(+b.dataset.id); break;                    // F6: Mitteilung gelesen
+    case "ready-ok": readyOk(b.dataset.ids || ""); break;            // T65 E11: «fertig» gesehen
     case "soldout-toggle": toggleSoldout(id); break;
     case "stock-edit": openStockEdit(id); break;
     case "stock-q": if (S.stockEdit) { S.stockEdit.v = Math.max(0, (+S.stockEdit.v || 0) + +b.dataset.d); buzz(8); refreshSoldout(); } break;
@@ -252,7 +276,8 @@ document.addEventListener("pointerdown", (e) => {
     return;
   }
   const tile = e.target.closest(".tile");
-  if (!tile || e.target.closest(".minus") || !configurable(productById(+tile.dataset.id))) { longPress = null; return; }
+  if (!tile || e.target.closest(".minus") || productById(+tile.dataset.id)?.by_weight
+    || !(configurable(productById(+tile.dataset.id)) || hasInfo(productById(+tile.dataset.id)))) { longPress = null; return; }
   const pid = +tile.dataset.id;
   longPress = { x: e.clientX, y: e.clientY, fired: false,
     timer: setTimeout(() => { if (longPress) { longPress.fired = true; buzz(30); openOpts(pid); } }, 450) };

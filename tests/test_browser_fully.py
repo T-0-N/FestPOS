@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.test_browser_p4 import AUTH, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import AUTH, browser, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 
 
@@ -118,17 +118,18 @@ def test_admin_sets_up_fully_per_phone(server, browser):  # noqa: F811
     assert page.locator("#wiz-next").is_disabled()
     assert "Fully-Passwort" in page.inner_text(".warnbox")
     page.click('.warnbox [data-goto="devices/setup"]')
-    page.wait_for_selector("#fullyform")
+    page.wait_for_selector("#fullyform")                               # T81: gleich Schritt 3 «Einstellungen & Passwort»
     assert page.locator('.tabs [data-tab="setup"]').get_attribute("aria-selected") == "true"
     page.fill('#fullyform input[name="pw"]', "geheim-fully")
-    page.click("#fullyform button.pri")
+    _save(page, "#fullyform")
     _until(page, "!!document.querySelector('.toast:not(.bad)')")
     assert c.get("/api/admin/settings", auth=AUTH).json()["fully_password_set"]
     page.wait_for_selector("details:has(#fullyform) .status.ok")  # erst nach dem Neuzeichnen mit gespeichertem Passwort
-    # FestPOS-WLAN für den WLAN-QR
+    # FestPOS-WLAN für den WLAN-QR (Schritt 1)
+    page.click('#fsetup .fs-steps [data-fs="0"]')
     page.fill('#fwlan-form input[name="ssid"]', "FestPOS")
     page.fill('#fwlan-form input[name="wifi_password"]', "wlan-geheim-1")
-    page.click("#fwlan-form button.pri")
+    _save(page, "#fwlan-form")
     page.wait_for_selector("#fwlan .status.ok")
     # jetzt: Angaben -> WLAN-QR -> Einmal-Passwort und IP des Handys
     _wizard(page, "fully", "XCover 7")
@@ -172,8 +173,8 @@ def test_admin_sets_up_fully_per_phone(server, browser):  # noqa: F811
     assert len([d for d in stored if d.get("fully_pin")]) == 1
     # Vorlage für alle Handys (Handys › Einrichtung): das Handy steht zur Auswahl
     _go(page, "devices/setup")
-    page.wait_for_selector("#ftpl")
-    page.click("#ftpl > summary")
+    page.wait_for_selector("#fsetup")
+    page.click('#fsetup .fs-steps [data-fs="2"]')
     assert page.locator("#ftpl-src option").all_inner_texts() == ["XCover 7"]
     assert page.locator("#ftpl-all").is_disabled() and page.locator("#ftpl-down").is_disabled()
     # «Im Einsatz» in der Liste: gleich gespeichert, die Statusanzeige zeigt das Handy nicht mehr
@@ -197,19 +198,22 @@ def test_factory_reset_uses_the_settings_for_all(server, browser):  # noqa: F811
     assert c.put("/api/admin/settings", auth=AUTH, json={"fully_password": "geheim-fully"}).status_code == 200
     ctx, page, errs = _admin(browser, base)
     _go(page, "devices/setup")
-    page.wait_for_selector("#fprov")
+    page.wait_for_selector("#fsetup")
     assert "keine Fully-APK" in page.inner_text("#fprov summary")
     if not page.locator("#fwlan .status.ok").count():                  # WLAN (evtl. schon vom Test oben)
+        page.click('#fsetup .fs-steps [data-fs="0"]')
         page.fill('#fwlan-form input[name="ssid"]', "FestPOS")
-        page.click("#fwlan-form button.pri")
+        _save(page, "#fwlan-form")
         page.wait_for_selector("#fwlan .status.ok")
     _wizard(page, "reset", "XCover 8")
     page.fill('#wiz-data input[name="ip"]', "127.0.0.8")
     assert page.locator("#wiz-next").is_disabled() and "Einrichtungs-QR" in page.inner_text(".warnbox")
-    _go(page, "devices/setup")
+    page.click('.warnbox [data-goto="devices/setup"]')                 # T81: keine APK – öffnet Schritt 2 «Fully-App»
+    page.wait_for_selector("#fapk-btn")
+    page.click('#fsetup .fs-steps [data-fs="3"]')                    # APK aus dem Internet: Schritt 4 «QR-Code»
     page.wait_for_selector("#fprov-form")
     page.select_option('#fprov-form select[name="apk_local"]', "0")      # APK aus dem Internet
-    page.click("#fprov-form button.pri")
+    _save(page, "#fprov-form")
     page.wait_for_selector("#fprov .status.ok")
     assert "aus dem Internet" in page.inner_text("#fprov summary")
     _wizard(page, "reset", "XCover 8")

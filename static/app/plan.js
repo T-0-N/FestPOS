@@ -30,7 +30,7 @@ function renderPlanTable() {
   const w = W(), a = planArea(), areas = planAreas();
   if (PZ.area !== a.id) PZ = { z: 1, x: 0, y: 0, area: a.id };
   const pct = (v, total) => `${(v / total) * 100}%`;
-  const labels = (a.labels || []).map((l) => `<div class="pl-fx" style="left:${pct(l.x, 1000)};top:${pct(l.y, a.ratio)};width:${pct(l.w, 1000)};height:${pct(l.h, a.ratio)}"><span>${esc(l.t)}</span></div>`).join("");
+  const labels = (a.labels || []).map((l) => `<div class="pl-fx" style="left:${pct(l.x, 1000)};top:${pct(l.y, a.ratio)};width:${pct(l.w, 1000)};height:${pct(l.h, a.ratio)}${l.r ? `;transform:rotate(${l.r}deg)` : ""}"><span>${esc(l.t)}</span></div>`).join("");
   const tables = a.tables.map((x) => { const st = tabClass(x.l);             // offener Tisch (tabs.js)
     return `<button class="pl-t ${x.s} ${st.cls}" data-act="plan-table" data-t="${esc(x.l)}"
       style="left:${pct(x.x, 1000)};top:${pct(x.y, a.ratio)};width:${pct(x.w, 1000)};height:${pct(x.h, a.ratio)}"
@@ -51,6 +51,8 @@ function renderPlanTable() {
       </div>
     </div>
     ${tabLegendHTML()}
+    ${takeBtnHTML()}
+    ${tkBtnHTML()}
     ${openTableHTML()}
     <button class="go" disabled>${th("app.plan.tap", { word: w.one })}</button>
   </section>`;
@@ -60,7 +62,7 @@ function renderPlanTable() {
 
 // Grösse des Plans: passt ganz in die Fläche (Zoom 1), mal Zoom; Verschiebung begrenzen, damit er nie verschwindet
 function planBase() {
-  const wrap = $("#plwrap"), a = planArea();
+  const wrap = $("#plwrap"), a = S.view === "tickets" ? TK.data?.plan : planArea();   // Saalplan im Ticketing (T69)
   if (!wrap || !a) return null;
   const W0 = wrap.clientWidth, H0 = wrap.clientHeight;
   const k = Math.min(W0 / 1000, H0 / a.ratio);
@@ -183,4 +185,4 @@ document.addEventListener("wheel", (e) => {                 // am PC (Vorschau):
   const r = wrap.getBoundingClientRect();
   zoomAt(PZ.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX - r.left, e.clientY - r.top);
 }, { passive: false });
-window.addEventListener("resize", () => { if (S.view === "table" && $("#pl")) layoutPlan(); });
+window.addEventListener("resize", () => { if ((S.view === "table" || S.view === "tickets") && $("#pl")) layoutPlan(); });

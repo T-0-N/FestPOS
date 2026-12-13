@@ -35,6 +35,17 @@ def today() -> str:
     return dt.datetime.now(dt.timezone.utc).date().isoformat()
 
 
+# Zähler der Gerätefunktionen (app/funktionen.py): wer eine der gemeinsamen Zuordnungen schreibt (Ticketing pro
+# Gerät, Theke, Gästeanzeige, Mitteilungen), erhöht ihn – ein Speichern der Funktionen, das vorher gelesen hat,
+# merkt es so und liest neu
+FN_REV = "fn_rev"
+
+
+def fn_rev_bump():
+    return ("INSERT INTO settings(key,value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE "
+            "SET value=CAST(CAST(settings.value AS INTEGER) + 1 AS TEXT)", (FN_REV,))
+
+
 def cert_valid(row: dict, day: str | None = None) -> bool:
     """Zertifikat gilt: nicht gesperrt, nicht gelöscht, nicht abgelaufen."""
     return not row.get("revoked_at") and not row.get("removed_at") and \

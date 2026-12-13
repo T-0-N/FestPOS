@@ -3,6 +3,7 @@
    «Offene Bons umleiten» steht auch unter Druckaufträge (jobs.js). Darunter das Drucker-Netz (Drucker in eigenem VLAN,
    app/printer_net.py; nur Admin). */
 import { $, $$, api, can, errLabel, esc, guard, LANGS, netEx, piName, toast } from "./core.js";
+import { watchForm } from "./savebar.js";
 import { pageHead, RENDER, view } from "./shell.js";
 import { editDialog } from "./dlg.js";
 import { switchHTML } from "./monitor.js";
@@ -33,12 +34,13 @@ function row(p) {
     p.pending || p.failed || p.uncertain ? th("admin.printers.queue", { pending: p.pending, problems: p.failed + p.uncertain }) : ""].filter(Boolean);
   return `<tr data-id="${p.id}" class="${p.enabled ? "" : "inactive"}">
     <td class="pr-name"><b>${esc(p.name)}</b>${notes.length ? `<small>${notes.join(" · ")}</small>` : ""}<p class="hint pr-out" data-out hidden></p></td>
-    <td class="pr-addr">${esc(p.host)}:${p.port}<small>${th(CHARS.find(([v]) => v === p.chars_per_line)?.[1] || "admin.printers.chars_48")}</small></td>
+    <td class="pr-addr">${p.monitor_only ? `${th("admin.printers.monitor_only_short")}${p.host ? `<small>${th("admin.printers.monitor_spare", { addr: `${esc(p.host)}:${p.port}` })}</small>` : ""}`
+      : `${esc(p.host)}:${p.port}<small>${th(CHARS.find(([v]) => v === p.chars_per_line)?.[1] || "admin.printers.chars_48")}</small>`}</td>
     <td><span class="status ${cls}">${esc(txt)}</span></td>
     <td><label class="sw"><input type="checkbox" data-active ${p.enabled ? "checked" : ""}><i aria-hidden="true"></i>
       <span class="sw-txt">${th("admin.printers.active")}</span></label></td>
     <td class="acts"><button class="btn sm" type="button" data-a="test">${th("admin.printers.test")}</button>
-      <button class="btn sm" type="button" data-a="status">${th("admin.printers.check")}</button>
+      ${p.monitor_only && !p.host ? "" : `<button class="btn sm" type="button" data-a="status">${th("admin.printers.check")}</button>`}
       <button class="btn sm" type="button" data-a="edit">${th("admin.common.edit")}</button>
       <a class="btn sm" href="/kds.html?station=${p.id}" target="_blank" rel="opener">${th("admin.printers.kds")}</a></td></tr>`;
 }
@@ -47,12 +49,14 @@ function body(p, printers) {
   return `<div class="form printer" data-id="${p ? p.id : ""}">
       <label>${th("admin.printers.name")}<input name="name" value="${esc(p?.name || "")}" required maxlength="32"
         placeholder="${th("admin.printers.name_placeholder")}"></label>
-      <label>${th("admin.printers.ip")}<input name="host" value="${esc(p?.host || "")}" required placeholder="${esc(PN?.vlan ? `${PN.net}.21` : netEx("printer"))}" style="width:160px"></label>
+      <label>${th("admin.printers.ip")}<input name="host" value="${esc(p?.host || "")}" ${p?.monitor_only ? "" : "required"} placeholder="${esc(PN?.vlan ? `${PN.net}.21` : netEx("printer"))}" style="width:160px"></label>
       <label>${th("admin.printers.port")}<input name="port" type="number" value="${p?.port || 9100}" style="width:90px"></label>
       ${p ? `<label>${th("admin.printers.chars")}<select name="chars_per_line">${CHARS.map(([v, k]) =>
         `<option value="${v}" ${v === (p.chars_per_line ?? 48) ? "selected" : ""}>${th(k)}</option>`).join("")}</select></label>
       ${LANGS.length > 1 ? `<label>${th("admin.printers.language")}<select name="language">${langOptions(p.language || "")}</select></label>` : ""}` : ""}
+      <label class="check"><input type="checkbox" name="monitor_only" ${p?.monitor_only ? "checked" : ""}> ${th("admin.printers.monitor_only")}</label>
     </div>
+    <p class="hint" data-mo>${th("admin.printers.monitor_only_hint")}</p>
     ${p && others.length ? `<div class="form failover">
       <label>${th("admin.printers.if_down")}<select name="fail_mode">
         ${[["wait", "admin.printers.fail_wait"], ["reroute", "admin.printers.fail_reroute"], ["warn", "admin.printers.fail_warn"]]
@@ -65,10 +69,19 @@ function body(p, printers) {
     <h4>${th("admin.printers.reroute")}</h4>
     <div class="form"><select data-reroute>${others.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
       <button class="btn" type="button" data-a="reroute">${th("admin.printers.reroute")}</button></div>` : ""}
+    ${p ? `<h4>${th("admin.printers.kds_title")}</h4>
+    <div class="form kds-cfg">
+      <label>${th("admin.printers.kds_warn")}<input name="kds_warn" type="number" min="1" max="240" value="10" style="width:90px"></label>
+      <label>${th("admin.printers.kds_late")}<input name="kds_late" type="number" min="1" max="480" value="20" style="width:90px"></label>
+      <label class="check"><input type="checkbox" name="kds_table" checked> ${th("admin.printers.kds_table")}</label>
+      <label class="check"><input type="checkbox" name="kds_notify"> ${th("admin.printers.kds_notify")}</label>
+    </div><p class="hint">${th("admin.printers.kds_hint")} ${th("admin.printers.kds_notify_hint")}</p>` : ""}
     ${p?.last_error ? `<p class="err">${esc(p.last_error)}</p>` : ""}
     <p class="hint">${th("admin.printers.add_hint")}</p>`;
 }
 function openEdit(p, printers) {
+  let kdsOk = false;                                   // Monitor-Einstellungen nur speichern, wenn sie geladen sind
+  const KDS_F = ["kds_warn", "kds_late", "kds_table", "kds_notify"];
   editDialog({
     title: p ? esc(p.name) : th("admin.printers.add"),
     body: body(p, printers),
@@ -76,8 +89,24 @@ function openEdit(p, printers) {
     saveLabel: p ? null : th("admin.common.add"),
     onOpen: (dlg) => {
       const f = $("form", dlg);
-      const sync = () => $$("[data-fo]", dlg).forEach((el) => { el.hidden = f.fail_mode?.value === "wait"; });
-      f.fail_mode?.addEventListener("change", sync); sync();
+      if (p) {                                         // T65: Einstellungen des Küchen-Monitors dieser Station
+        KDS_F.forEach((n) => { f[n].disabled = true; });  // bis geladen: keine Standardwerte überschreiben lassen
+        api("GET", `/kds/${p.id}`).then((c) => {
+          f.kds_warn.value = c.warn; f.kds_late.value = c.late; f.kds_table.checked = !!c.pickup_table;
+          f.kds_notify.checked = !!c.notify;
+          KDS_F.forEach((n) => { f[n].disabled = false; });
+          kdsOk = true;
+        }).catch(() => toast(t("admin.printers.kds_load_failed"), true));
+      }
+      // «Nur Monitor» (T65 E4): Adresse freiwillig, der Drucker unter «Wenn nicht erreichbar» ist der Ersatz
+      const sync = () => {
+        const mo = f.monitor_only.checked;
+        f.host.required = !mo;
+        $$("[data-fo]", dlg).forEach((el) => { el.hidden = f.fail_mode?.value === "wait" && !mo; });
+        $("[data-mo]", dlg).hidden = !mo;
+      };
+      f.fail_mode?.addEventListener("change", sync);
+      f.monitor_only.addEventListener("change", sync); sync();
       $('[data-a="reroute"]', dlg)?.addEventListener("click", async () => {
         const r = await guard(() => api("POST", `/printers/${p.id}/reroute?to=${+$("[data-reroute]", dlg).value}`));
         if (r) toast(t("admin.printers.rerouted", { count: r.moved }));
@@ -90,17 +119,24 @@ function openEdit(p, printers) {
     onSave: async (f) => {
       if (!p) {
         const ok = await guard(() => api("POST", "/printers", { name: f.name.value.trim(), host: f.host.value.trim(),
-          port: +f.port.value || 9100 }), t("admin.printers.created"));     // Preise: Bons & Quittung
+          port: +f.port.value || 9100, monitor_only: f.monitor_only.checked }), t("admin.printers.created"));     // Preise: Bons & Quittung
         if (ok) RENDER.printers();
         return !!ok;
       }
+      const warn = +f.kds_warn.value || 10, late = +f.kds_late.value || 20;
+      // Entscheid und Werte vor dem ersten await festhalten: lädt die Station erst danach, bleibt sie unverändert
+      const kdsLoaded = kdsOk, kdsBody = { warn, late, pickup_table: f.kds_table.checked, notify: f.kds_notify.checked };
+      if (kdsLoaded && late <= warn) { toast(t("err.kds.limits"), true); return false; }   // vor dem ersten Speichern prüfen
       const ok = await guard(() => api("PUT", `/printers/${p.id}`, { name: f.name.value.trim(), host: f.host.value.trim(),
         port: +f.port.value || 9100, chars_per_line: +f.chars_per_line.value, show_prices: !!p.show_prices, enabled: !!p.enabled,
         fail_mode: f.fail_mode?.value || "wait", fail_target: f.fail_target ? +f.fail_target.value : null,
-        fail_after: f.fail_after ? +f.fail_after.value : 60, language: f.language ? f.language.value : (p.language || "") }),
+        fail_after: f.fail_after ? +f.fail_after.value : 60, language: f.language ? f.language.value : (p.language || ""),
+        monitor_only: f.monitor_only.checked }),
       t("admin.common.saved"));
-      if (ok) RENDER.printers();
-      return !!ok;
+      if (!ok) return false;
+      if (kdsLoaded && !await guard(() => api("PUT", `/kds/${p.id}`, kdsBody))) return false;
+      RENDER.printers();
+      return true;
     },
   });
 }
@@ -159,6 +195,7 @@ function bindPnet(pn) {
   const f = $("#pnetcard");
   if (!f) return;
   const box = $(".pn-on", f);
+  const w = watchForm(f, $(".btn.pri", f));
   const sync = () => $$("[data-pn]", f).forEach((el) => { el.hidden = !box.checked; });
   box.addEventListener("change", sync); sync();
   f.addEventListener("submit", async (e) => {
@@ -167,6 +204,7 @@ function bindPnet(pn) {
     if (!on && pn.vlan && !confirm(t("admin.printers.vlan_off_confirm"))) return;
     const body = { vlan: on ? +f.vlan.value : 0, net: f.net.value.trim().replace(/\.x?$/i, "") };
     if (!await guard(() => api("PUT", "/printer-net", body), t("admin.common.saved"))) return;
+    w?.saved([], e);
     pnetSaved = Date.now();
     RENDER.printers();
     // jeder Pi richtet es innert Sekunden ein (die anderen lesen die Einstellung alle 10 s): dann nur diese Karte
@@ -190,8 +228,10 @@ RENDER.printers = async () => {
   if (!printers) return;
   if (view !== "printers") return;                     // inzwischen andere Seite (REV-048)
   PN = pn;
-  $("#main").innerHTML = `${pageHead(`<button type="button" class="btn pri" id="prn-add">${th("admin.printers.add_btn")}</button>`)}
-    <div class="card">${printers.length ? `<div class="scroll"><table class="tbl prtbl"><thead><tr>
+  $("#main").innerHTML = `${pageHead()}
+    <div class="card"><div class="card-head"><h3>${th("admin.printers.list_title", { count: printers.length })}</h3>
+      <button type="button" class="btn sm pri" id="prn-add">${th("admin.printers.add_btn")}</button></div>
+      ${printers.length ? `<div class="scroll"><table class="tbl prtbl"><thead><tr>
       <th>${th("admin.printers.name")}</th><th>${th("admin.printers.ip")}</th><th>${th("admin.printers.state")}</th>
       <th>${th("admin.printers.active")}</th><th></th></tr></thead><tbody>${printers.map(row).join("")}</tbody></table></div>`
       : `<p class="hint">${th("admin.printers.none")}</p>`}</div>
@@ -214,6 +254,7 @@ RENDER.printers = async () => {
     $("[data-active]", tr).addEventListener("change", async (e) => {
       const on = e.target.checked;
       const ok = await guard(() => api("PUT", `/printers/${p.id}`, { ...p, show_prices: !!p.show_prices, enabled: on,
+        monitor_only: !!p.monitor_only,
         fail_target: p.fail_target ?? null, language: p.language || "" }), t(on ? "admin.printers.on_saved" : "admin.printers.off_saved", { name: p.name }));
       if (ok) RENDER.printers(); else e.target.checked = !on;
     });

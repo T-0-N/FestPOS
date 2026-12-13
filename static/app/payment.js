@@ -106,7 +106,7 @@ function receiptPart(n) {
 const payModeCfg = () => (["optional", "required"].includes(S.boot?.payment_mode) ? S.boot.payment_mode : "off");
 const PAY_KINDS = [["cash", "ledger.pay.cash"], ["card", "ledger.pay.card"], ["twint", "ledger.pay.twint"]];
 const payLabel = (v) => (v === "other" ? t("ledger.pay.other") : v === "payrexx" ? t("ledger.pay.payrexx")
-  : v === "selfuse" ? t("ledger.pay.selfuse") : v === "voucher" ? t("ledger.pay.voucher")
+  : v === "selfuse" ? t("ledger.pay.selfuse") : v === "voucher" ? t("ledger.pay.voucher") : v === "invoice" ? t("ledger.pay.invoice")
   : t(PAY_KINDS.find(([x]) => x === v)?.[1] || "ledger.pay.none"));
 // F1: Eigenverbrauch und Gutscheine (Verwaltung › Kasse › Zusatzfunktionen) – hinter «Mehr …» in der Zahlart
 const extras = () => S.boot?.extras || {};
@@ -115,15 +115,67 @@ const moreOn = () => !!(extras().selfuse || extras().vouchers);
 const payMissing = () => payModeCfg() === "required" && !!S.pay && !S.pay.payment && S.pay.status !== "rejected" && !S.tour
   && !(S.pay.tabMode && !S.pay.tab)                  // Tisch bleibt offen: bezahlt wird beim Abrechnen
   && !(partState().rest <= 0 && S.part.paid.length && S.part.paid.every((p) => p.payment));   // jede Person mit Zahlart
+// T58: «Rechnung» (Konto in der Verwaltung eingetragen): ganze Bestellung, nicht offener Tisch, keine Übung, nichts
+// schon teilweise bezahlt. Am Handheld nur der Name – Adresse und QR-Rechnung erstellt der Kassier in der Verwaltung.
+const invoiceOn = () => !!S.boot?.invoice && !!S.pay && !S.pay.tab && !S.pay.tabMode && !S.pay.test && !S.tour
+  && S.payMode === "change" && !S.part.paid.length && S.pay.payment !== "payrexx";
+function invoiceBtn(h) {
+  if (!invoiceOn() && h.payment !== "invoice") return "";
+  return `<button data-act="pay-invoice" aria-pressed="${h.payment === "invoice" || !!S.inv}" ${h.payment === "invoice" ? "disabled" : ""}>${
+    h.payment === "invoice" ? `${th("ledger.pay.invoice")} ✓` : th("ledger.pay.invoice")}</button>`;
+}
+function invoicePanel() {
+  const h = S.pay;
+  if (h.payment === "invoice") return `<div class="panel"><p class="inv-done">${th("app.invoice.done", { name: h.invoice_to || "" })}</p>
+    <p class="muted">${th("app.invoice.text")}</p></div>`;
+  return `<div class="panel"><label class="field">${th("app.invoice.to")}<input id="invname" maxlength="70" autocomplete="off"
+      enterkeyhint="done" value="${esc(S.inv?.name || "")}"></label><p class="muted">${th("app.invoice.text")}</p></div>`;
+}
+function openInvoice() {
+  const h = S.pay;
+  if (!h || !invoiceOn() || h.payment === "invoice") return;
+  if (h.status !== "sent") { toast(t("app.invoice.wait_sent"), true); return; }
+  S.inv = { name: "" };
+  S.given = "";
+  buzz(15);
+  refreshPanel();
+  const row = $("#payrow"); if (row) row.outerHTML = payRowHTML();
+  $("#invname")?.focus();
+}
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "invname" || !S.inv) return;
+  S.inv.name = e.target.value;
+  const b = $('#payfoot [data-act="invoice-go"]'); if (b) b.disabled = !S.inv.name.trim();
+});
+let invBusy = false;
+async function invoiceGo() {
+  const h = S.pay, name = (S.inv?.name || "").trim();
+  if (!h || !name || invBusy) return;
+  invBusy = true;
+  let r = null, j = null;
+  try { r = await api("/api/orders/invoice", { method: "POST", body: JSON.stringify({ client_uuid: h.id, name }) }); }
+  catch { r = null; }
+  invBusy = false;
+  if (!r) { toast(t("app.invoice.offline"), true); return; }
+  try { j = await r.json(); } catch { j = null; }
+  if (!r.ok) { toast(typeof j?.detail === "string" ? j.detail : t("app.net.error_status", { status: r.status }), true); return; }
+  payq = payq.filter((x) => x.id !== h.id); store.set("payq", payq);     // eine vorher getippte Zahlart nicht nachreichen
+  const o = outbox.find((x) => x.client_uuid === h.id); if (o) { delete o.payment; store.set("outbox", outbox); }
+  updateHist(h.id, { payment: "invoice", invoice_to: name });
+  S.inv = null;
+  buzz(40);
+  toast(t("app.invoice.done", { name }));
+  closeSheet(); S.input = ""; S.table = null; history.replaceState({ view: "table" }, ""); S.view = "table"; render();
+}
 function payRowHTML() {
   const h = S.pay, mode = payModeCfg();
-  if (!h || h.status === "rejected" || (mode === "off" && !tapOn() && !moreOn())) return "";
+  if (!h || h.status === "rejected" || (mode === "off" && !tapOn() && !moreOn() && !invoiceBtn(h))) return "";
   // T13: Karte/TWINT mit NFC (Payrexx) – bezahlt: grün statt Knopf
   const qr = h.payment === "payrexx" ? `<span class="status ok qrdone">${th("app.payrexx.paid_row")}</span>`
     : tapBtn("payrexx-all", t("ledger.pay.payrexx"));
   return `<div class="payrow${mode === "required" && !h.payment ? " need" : ""}" id="payrow">
     <span>${th("app.payment.title")}${mode === "optional" ? ` <small>${th("app.payment.optional")}</small>` : ""}</span>
-    ${mode === "off" && !moreOn() ? "" : `<div class="seg">${mode === "off" ? "" : PAY_KINDS.map(([v, k]) => `<button data-act="pay-kind" data-v="${v}" aria-pressed="${h.payment === v}" ${h.payment === "payrexx" ? "disabled" : ""}>${th(k)}</button>`).join("")}${moreOn()
+    ${mode === "off" && !moreOn() && !invoiceBtn(h) ? "" : `<div class="seg">${mode === "off" ? "" : PAY_KINDS.map(([v, k]) => `<button data-act="pay-kind" data-v="${v}" aria-pressed="${h.payment === v && !S.inv}" ${h.payment === "payrexx" || h.payment === "invoice" ? "disabled" : ""}>${th(k)}</button>`).join("")}${invoiceBtn(h)}${moreOn()
       ? `<button data-act="pay-more" aria-pressed="${h.payment === "selfuse" || h.payment === "voucher"}" ${h.payment === "payrexx" ? "disabled" : ""}>${
         h.payment === "selfuse" || h.payment === "voucher" ? `${esc(payLabel(h.payment))} ✓` : th("app.extra.more")}</button>` : ""}</div>`}
     ${qr}
@@ -263,7 +315,8 @@ function voucherScan() {
 }
 function setPayment(v) {
   const h = S.pay;
-  if (!h || S.tour || h.payment === v || h.payment === "payrexx") return;   // Karte/TWINT bestätigt: bleibt (Server ebenso)
+  if (S.inv) { S.inv = null; refreshPanel(); }      // «Rechnung» gewählt, dann doch bar: zurück zum Rückgeld
+  if (!h || S.tour || h.payment === v || h.payment === "payrexx" || h.payment === "invoice") return;   // Karte/TWINT bestätigt: bleibt (Server ebenso)
   updateHist(h.id, { payment: v });
   buzz(15);
   const o = outbox.find((x) => x.client_uuid === h.id);

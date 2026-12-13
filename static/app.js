@@ -57,6 +57,7 @@ const ICON = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
   hist: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>',
   qr: '<svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2v2M18 18h2v2h-2"/></svg>',
+  barcode: '<svg viewBox="0 0 24 24"><path d="M4 5v11M7 5v11M9.5 5v11M13 5v11M15 5v11M18 5v11M20 5v11"/></svg>',
   del: '<svg viewBox="0 0 24 24"><path d="M21 5H9l-6 7 6 7h12z"/><path d="M17 9l-6 6M11 9l6 6"/></svg>',
   clear: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
@@ -68,6 +69,7 @@ const ICON = {
   map: '<svg viewBox="0 0 24 24"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg>',
   pad: '<svg viewBox="0 0 24 24"><path d="M5 4h2M11 4h2M17 4h2M5 10h2M11 10h2M17 10h2M5 16h2M11 16h2M17 16h2M11 21h2"/></svg>',
   fit: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  ticket: '<svg viewBox="0 0 24 24"><path d="M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z"/><path d="M14 7v10" stroke-dasharray="2 2"/></svg>',
   opts: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
 };
 
@@ -134,7 +136,7 @@ function loadCart() {
   const raw = store.get(cartKey("cart"), {}), out = {};
   for (const [k, v] of Object.entries(raw || {})) {
     if (typeof v === "number") { if (v > 0) out[`p${k}`] = { pid: +k, q: v, opts: [], note: "" }; }  // altes Format
-    else if (v && v.pid && v.q > 0) out[k] = { pid: v.pid, q: v.q, opts: v.opts || [], note: v.note || "", when: v.when || null };
+    else if (v && v.pid && v.q > 0) out[k] = { pid: v.pid, q: v.q, opts: v.opts || [], note: v.note || "", when: v.when || null, g: +v.g || 0 };
   }
   return out;
 }
@@ -160,18 +162,28 @@ function defaultWhenOf(p) {
   if (p.delivery_required) return null;
   return a.includes(defWhen()) ? defWhen() : a[0];
 }
-const lineKey = (pid, opts = [], note = "", when = null) => {
+const lineKey = (pid, opts = [], note = "", when = null, g = 0) => {
   const w = isLater(when) ? when : null;
+  if (g) return `p${pid}#g${g}${w ? `@${w}` : ""}`;                   // T68: nach Gewicht, pro Gewicht und Lieferzeit eine Position
   return (opts.length || note || w) ? `p${pid}|${JSON.stringify(w ? [opts, note, w] : [opts, note])}` : `p${pid}`;
 };
-const optText = (l) => [...(isLater(l.when) ? [`⏱ ${l.when}`] : []), ...(l.opts || []), ...(l.note ? [t("app.opts.note_quoted", { note: l.note })] : [])].join(", ");
+// T68: Verkauf nach Gewicht – Preis pro kg × Gramm, auf 5 Rappen gerundet (gleich wie weight_price in app/orders.py)
+const weightPrice = (perKg, g) => Math.floor((perKg * g * 2 + 5000) / 10000) * 5;
+const weightText = (g) => (g < 1000 ? `${g} g` : `${String(+(g / 1000).toFixed(3))} kg`);
+const optText = (l) => [...(l.g ? [t("app.weight.line", { weight: weightText(l.g), price: chf(l.p.per_kg) })] : []),
+  ...(isLater(l.when) ? [`⏱ ${l.when}`] : []), ...(l.opts || []), ...(l.note ? [t("app.opts.note_quoted", { note: l.note })] : [])].join(", ");
 const prodOpts = (p) => p?.options || null;
-const configurable = (p) => !!prodOpts(p) || choiceOf(p);
-const needsOpts = (p) => !!prodOpts(p)?.groups?.some((g) => g.required);
+const configurable = (p) => !p?.by_weight && (!!prodOpts(p) || choiceOf(p));     // nach Gewicht: eigenes Blatt
+const needsOpts = (p) => !p?.by_weight && !!prodOpts(p)?.groups?.some((g) => g.required);
+function cartLine(key, l) {
+  const p = productById(l.pid), g = p?.by_weight ? +l.g || 0 : 0;
+  return { key, p: g ? { ...p, per_kg: p.price_cents, price_cents: weightPrice(p.price_cents, g) } : p, q: l.q, g,
+    opts: l.opts || [], note: l.note || "", when: isLater(l.when) ? l.when : null };
+}
 function cartLines() {
   return Object.entries(S.cart)
-    .map(([key, l]) => ({ key, p: productById(l.pid), q: l.q, opts: l.opts || [], note: l.note || "", when: isLater(l.when) ? l.when : null }))
-    .filter((l) => l.p && l.q > 0)
+    .map(([key, l]) => cartLine(key, l))
+    .filter((l) => l.p && l.q > 0 && !(l.p.by_weight && !l.g))
     .sort((a, b) => (catSort(a.p.category_id) - catSort(b.p.category_id)) || (a.p.sort - b.p.sort) ||
       a.p.name.localeCompare(b.p.name) || (times().indexOf(a.when || defWhen()) - times().indexOf(b.when || defWhen())) ||
       (optText(a) ? 1 : 0) - (optText(b) ? 1 : 0));

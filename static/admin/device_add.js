@@ -4,7 +4,7 @@
    Einmal-Passwort bzw. das Gerätezertifikat. Ab Festleitung; die Einstellungen für alle ändert nur der Admin. */
 import { $, $$, api, can, esc, fmtDate, guard, netEx } from "./core.js";
 import { pairTimer, RENDER, setPairTimer, show } from "./shell.js";
-import { FULLY, provisionState, runRollout, setFully, setHasTemplate, stopRollout } from "./fully.js";
+import { FULLY, provisionState, runRollout, setFully, setHasTemplate, setSetupStep, stopRollout } from "./fully.js";
 
 export const ROLES = [["service", "admin.devices.role_service"], ["storno", "admin.devices.role_storno"], ["lead", "admin.devices.role_lead"],
   ["status", "admin.devices.role_status"]];                 // nur die Statusanzeige
@@ -55,9 +55,10 @@ function bigQr(svg, title) {
   addEventListener("keydown", esc_);
   document.body.append(box);
 }
-function warnBox(keys, settingsLink) {
+// step: welcher Schritt der Kachel «Handhelds einrichten» offen sein soll (T81)
+function warnBox(keys, settingsLink, step = null) {
   return `<div class="warnbox">${[].concat(keys).map((k) => `<p>${th(k)}</p>`).join("")}
-    ${can("admin") ? `<button type="button" class="btn" data-goto="${settingsLink}">${th("admin.devices.open_settings")}</button>`
+    ${can("admin") ? `<button type="button" class="btn" data-goto="${settingsLink}" ${step === null ? "" : `data-step="${step}"`}>${th("admin.devices.open_settings")}</button>`
       : `<p>${th("admin.devices.ask_admin")}</p>`}</div>`;
 }
 
@@ -77,7 +78,11 @@ function bind(onNext) {
   $("#wiz-back")?.addEventListener("click", () => { stopRollout(); W.step--; draw(); });
   $("#wiz-next")?.addEventListener("click", onNext);
   $$("#main .qr-full-btn").forEach((b) => b.addEventListener("click", () => bigQr(b.previousElementSibling.innerHTML, b.dataset.title)));
-  $$("#main [data-goto]").forEach((b) => b.addEventListener("click", () => { stop(); show(b.dataset.goto); }));
+  $$("#main [data-goto]").forEach((b) => b.addEventListener("click", () => {
+    stop();
+    if (b.dataset.step) setSetupStep(+b.dataset.step);
+    show(b.dataset.goto);
+  }));
 }
 
 // -- 1. Art -------------------------------------------------------------------------------------------------
@@ -110,7 +115,8 @@ async function drawData() {
     else ready = `<div class="readyline"><span class="status ok">${th("admin.devices.qr_ready")}</span> <span>${esc(txt)}</span></div>`;
   }
   const ok = !missing.length;
-  let warn = ok ? "" : warnBox(missing, "devices/setup");
+  const step = missing[0] === "admin.devices.need_fully_pw" ? 2 : !prov?.ssid ? 0 : prov.apk_local !== "0" && !(apk?.meta || apk?.apk) ? 1 : 3;
+  let warn = ok ? "" : warnBox(missing, "devices/setup", step);
   if (W.kind === "reset" && prov && !prov.dhcp) warn += `<p class="err">${th("admin.fully.roll_no_dhcp")}</p>`;
   const title = KINDS.find(([v]) => v === W.kind)[1];
   $("#main").innerHTML = frame(`<h3>${th(title)}</h3>${warn}${ready}
@@ -147,7 +153,7 @@ async function drawWlan() {
   const body = r?.svg ? `<div class="qrrow">${qrBlock(r.svg, t("admin.devices.wlan_qr_title", { ssid: r.ssid }))}
       <div class="qrtxt"><p>${th("admin.devices.wlan_scan", { ssid: r.ssid })}</p>
         <p class="hint">${th("admin.devices.wlan_mac", { ssid: r.ssid })}</p><p class="hint">${th("admin.devices.qr_secret")}</p></div></div>`
-    : warnBox("admin.devices.need_wlan", "devices/setup");
+    : warnBox("admin.devices.need_wlan", "devices/setup", 0);
   $("#main").innerHTML = frame(`<h3>${th("admin.devices.wlan_step", { name: W.name })}</h3>${body}`, t("admin.devices.next"));
   bind(() => { W.step++; draw(); });
 }

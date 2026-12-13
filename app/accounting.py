@@ -32,7 +32,8 @@ admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
 KEY = "acct_accounts"
 DEFAULTS = {"cash": "1000", "card": "1091", "twint": "1092", "other": "1099", "payrexx": "1093",
             "clearing": "1098", "revenue": "3200", "revenue_reduced": "3210", "revenue_lodging": "3220",
-            "tips": "2060", "difference": "3809", "selfuse": "5820", "voucher": "2030", "depot": "2040"}
+            "tips": "2060", "difference": "3809", "selfuse": "5820", "voucher": "2030", "depot": "2040",
+            "invoice": "1100"}                                      # T58: auf Rechnung = Forderung (Debitoren)
 # MWST-Codes für den Import (Banana Schweiz: Umsatz mit Satz): Code des Satzes -> Kürzel
 VAT_CODES = {"normal": "V81", "reduced": "V26", "lodging": "V38"}
 ACCOUNT_RE = r"^[A-Za-z0-9.\-]{1,20}$"

@@ -14,7 +14,8 @@ ignore = ["B008", "B905"]
 # Typprüfung der Module, an denen Geld hängt (Bestellung, Kassenbuch, Tische, Quittungen, Datenbank). Weitere Module
 # nach und nach dazunehmen; importierte Module werden mitgelesen, aber nicht gemeldet.
 files = ["app/orders.py", "app/ledger.py", "app/ledger_base.py", "app/ledger_calc.py", "app/ledger_pdf.py",
-         "app/tabs.py", "app/store.py", "app/options.py", "app/tips.py", "app/stock.py", "app/receipts.py"]
+         "app/tabs.py", "app/store.py", "app/options.py", "app/tips.py", "app/stock.py", "app/receipts.py",
+         "app/tickets.py"]
 python_version = "3.13"
 follow_imports = "silent"
 ignore_missing_imports = true

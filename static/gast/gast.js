@@ -66,6 +66,28 @@ function tipHTML() {
     ${tip ? `<div class="g-total"><span>${th("app.gast.total_tip")}</span><span>${money(sum + tip)}</span></div>` : ""}`;
 }
 
+/* -- Produkt-Infos (T56, T57): Allergene und Altersgrenze wie am Handheld; Angaben des Veranstalters ------------ */
+const ALLG = { gluten: "common.allergen.gluten", crustaceans: "common.allergen.crustaceans", eggs: "common.allergen.eggs",
+  fish: "common.allergen.fish", peanuts: "common.allergen.peanuts", soy: "common.allergen.soy", milk: "common.allergen.milk",
+  nuts: "common.allergen.nuts", celery: "common.allergen.celery", mustard: "common.allergen.mustard",
+  sesame: "common.allergen.sesame", sulphites: "common.allergen.sulphites", lupin: "common.allergen.lupin",
+  molluscs: "common.allergen.molluscs" };
+const ageOf = (p) => (G.menu.age_check && p.min_age ? p.min_age : 0);
+const hasInfo = (p) => p.allergens != null || !!ageOf(p);
+function infoHTML(p) {
+  if (!hasInfo(p)) return "";
+  const codes = p.allergens == null ? null : p.allergens.split(",").filter((c) => ALLG[c]);
+  return `<div class="pinfo">
+    ${ageOf(p) ? `<p class="allg-n"><b>${th("app.info.age_title", { age: ageOf(p) })}</b> ${th("app.gast.age_text")}</p>` : ""}
+    ${codes ? `<div class="allg-h">${th("app.info.allergens")}</div>${codes.length
+      ? `<div class="allg">${codes.map((c) => `<b>${th(ALLG[c])}</b>`).join("")}</div>` : `<p class="allg-n">${th("app.info.none")}</p>`}` : ""}
+    <p class="allg-n">${th("app.gast.info_note")}</p></div>`;
+}
+function ageHint() {
+  const max = Math.max(0, ...G.cart.map((x) => { const p = product(x.product_id); return p ? ageOf(p) : 0; }));
+  return max ? `<p class="g-small g-age">${th("app.gast.age_cart", { age: max })}</p>` : "";
+}
+
 function viewMenu() {
   const m = G.menu;
   if (m.closed) return viewClosed();
@@ -77,8 +99,11 @@ function viewMenu() {
     const right = p.soldout ? `<span class="g-so">${th("app.gast.soldout")}</span>`
       : q && simple ? `<div class="qty"><button data-act="minus" data-p="${p.id}" aria-label="−">−</button><output>${q}</output><button data-act="plus" data-p="${p.id}" aria-label="+">+</button></div>`
       : `<button class="g-add" data-act="plus" data-p="${p.id}" aria-label="${th("app.gast.add")}">${q ? `${q} +` : "+"}</button>`;
-    return `<div class="g-p${p.soldout ? " out" : ""}"><span class="nm">${esc(p.name)}</span>${right}
-      <span class="ds">${p.left != null && !p.soldout ? esc(t("app.gast.left", { n: p.left })) : ""}</span>
+    const ds = [ageOf(p) ? t("app.info.age_title", { age: ageOf(p) }) : "",
+      p.left != null && !p.soldout ? t("app.gast.left", { n: p.left }) : ""].filter(Boolean).join(" · ");
+    return `<div class="g-p${p.soldout ? " out" : ""}"><span class="nm">${esc(p.name)}${hasInfo(p)
+      ? ` <button class="g-i" data-act="info" data-p="${p.id}" aria-label="${th("app.gast.info")}">i</button>` : ""}</span>${right}
+      <span class="ds">${esc(ds)}</span>
       <span class="pr">${money(p.price)}</span></div>`;
   };
   render(`${cats.length > 1 ? `<div class="g-cats">${cats.map((c) => `<button class="cat" data-act="cat" data-c="${c.id}"
@@ -110,7 +135,7 @@ function viewCart() {
       <span class="sum">${chf(x.price * x.qty)}</span></div>`).join("")}
     <div class="g-total"><span>${th("app.gast.total")}</span><span>${money(cartSum())}</span></div>
     ${cartSum() > m.max_cents ? `<p class="g-err">${esc(t("app.gast.max", { amount: money(m.max_cents) }))}</p>` : ""}
-    ${tipHTML()}
+    ${tipHTML()}${ageHint()}
     <div class="g-info">${th("app.gast.pay_info", { word: m.table_word, table: m.table })}</div>`,
     `${legalHTML()[0]}<button class="go" data-act="pay" ${cartSum() > m.max_cents || (m.terms && !G.agreed) ? "disabled" : ""}>${esc(t("app.gast.pay_btn", { amount: money(cartSum() + tipCents()) }))}</button>
      <button class="alt" data-act="menu">${th("app.gast.more")}</button>
@@ -166,7 +191,7 @@ function draw() {
 /* -- Optionen (z.B. «Zucker») ----------------------------------------------------------------------------------- */
 // Auswahl pro Gruppe (Nummer der Auswahl): gleichnamige Auswahl in zwei Gruppen («Beilage › Pommes», «Extra › Pommes»)
 // bleibt getrennt – die Gruppe zählt, nicht der Text
-function openSheet(p) { G.sheet = { p, picked: p.groups.map(() => []) }; drawSheet(); }
+function openSheet(p, info = false) { G.sheet = { p, info, picked: p.groups.map(() => []) }; drawSheet(); }
 // Text wie in der Bestell-App: gleichnamige Auswahl mit Gruppennamen («Extra: Pommes»), sonst weiss die Küche nicht, was gemeint ist
 function optLabel(p, gi, c) {
   const g = p.groups[gi], lc = c.toLowerCase();
@@ -179,9 +204,10 @@ function drawSheet() {
   const el = document.createElement("div");
   el.className = "sheet-bg";
   el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><h2>${esc(p.name)}</h2>
-    ${p.groups.map((g, gi) => `<p class="g-small g-left">${esc(g.name)}${g.required ? " *" : ""}</p><div class="g-choices">
+    ${G.sheet.info ? "" : p.groups.map((g, gi) => `<p class="g-small g-left">${esc(g.name)}${g.required ? " *" : ""}</p><div class="g-choices">
       ${g.choices.map((c, ci) => `<button class="chip" data-act="pick" data-g="${gi}" data-c="${ci}" aria-pressed="${picked[gi].includes(ci)}">${esc(c)}</button>`).join("")}</div>`).join("")}
-    <div class="actions"><button class="go" data-act="sheet-add" ${ok ? "" : "disabled"}>${th("app.gast.add")}</button>
+    ${infoHTML(p)}
+    <div class="actions">${G.sheet.info ? "" : `<button class="go" data-act="sheet-add" ${ok ? "" : "disabled"}>${th("app.gast.add")}</button>`}
     <button class="alt" data-act="sheet-close">${th("app.gast.close")}</button></div></div>`;
   document.querySelector(".sheet-bg")?.remove();
   document.body.appendChild(el);
@@ -250,6 +276,7 @@ document.addEventListener("click", (ev) => {
   const act = b.dataset.act, p = b.dataset.p ? product(Number(b.dataset.p)) : null;
   if (act === "cat") { G.cat = Number(b.dataset.c); draw(); }
   else if (act === "plus" && p && !p.soldout) { if (p.groups.length) openSheet(p); else { add(p); draw(); } }
+  else if (act === "info" && p) openSheet(p, true);
   else if (act === "minus" && p) {
     const i = G.cart.findIndex((x) => x.product_id === p.id);
     if (i >= 0 && --G.cart[i].qty <= 0) G.cart.splice(i, 1);

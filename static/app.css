@@ -32,6 +32,7 @@
   --bad-ink: #c8102e;     /* fehlt noch (rote Zahl auf Weiss) */
   --ok: #08752f;
   --warn: #a84300;
+  --take: #a84300;        /* Mitnehmen (T52): Knopf und Abholnummer, orange */
   --bad: #c8102e;
   --bon: #ffffff;
   --display: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
@@ -47,7 +48,7 @@
     --paper: #000000; --ink: #ffffff; --muted: #b0b0b0; --line: #3a3a3a; --surface: #161616;
     --bon: #f4f4f4; --hi-text: #5fd47c; --sel: #12361c; --faded: #6e6e6e;
     --ok-ink: #4cd26b; --bad-ink: #ff5a6a; --warn-bg: #5a3300; --warn-ink: #ffd6a3; color-scheme: dark;
-    --low-bg: #3f3200; --low-ink: #ffe07a; --plan-img: invert(1) hue-rotate(180deg);
+    --low-bg: #3f3200; --low-ink: #ffe07a; --plan-img: invert(1) hue-rotate(180deg); --take: #ff9a4d;
   }
 }
 :root[data-theme="dark"] {
@@ -55,7 +56,7 @@
   --paper: #000000; --ink: #ffffff; --muted: #b0b0b0; --line: #3a3a3a; --surface: #161616;
   --bon: #f4f4f4; --hi-text: #5fd47c; --sel: #12361c; --faded: #6e6e6e;
     --ok-ink: #4cd26b; --bad-ink: #ff5a6a; --warn-bg: #5a3300; --warn-ink: #ffd6a3; color-scheme: dark;
-  --low-bg: #3f3200; --low-ink: #ffe07a;
+  --low-bg: #3f3200; --low-ink: #ffe07a; --take: #ff9a4d;
 }
 
 * { box-sizing: border-box; }
@@ -193,9 +194,20 @@ button:disabled { opacity: .35; cursor: default; }
 .pad.small button { min-height: 56px; font-size: 30px; }
 
 .spacer { flex: 1; }
+/* Mitnehmen (T52): Knopf bei der Tischeingabe (nicht grün – der grüne Hauptknopf bleibt «Tisch eingeben»),
+   Abholnummer in der Kasse */
+.takebtn { display: block; width: 100%; min-height: var(--tap); margin: 0 0 var(--gap); border: 3px solid var(--take);
+  border-radius: var(--r); background: transparent; color: var(--take); font: 700 24px/1 var(--display); cursor: pointer; }
+.takebtn:active { background: var(--warn-bg); }
+.pickno { text-align: center; padding: 12px 10px 4px; }
+.pickno small { display: block; font: 600 18px/1.2 var(--body); color: var(--muted); }
+.pickno b { display: block; font: 700 96px/1 var(--display); color: var(--take); }
+.pickno.wait small { color: var(--take); }
 
 /* ---------- Bestellen ---------- */
 .ordhead { position: sticky; top: calc(58px + var(--notice-h, 0px)); background: var(--paper); z-index: 4; border-bottom: 1px solid var(--line); }
+.ordhead .thk { margin: 6px 10px 4px; }   /* Theke (T66): hier essen / mitnehmen */
+.ordhead .thk button { min-height: 44px; font-size: 18px; }
 .cats {
   display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 8px; overflow-x: auto; scrollbar-width: none;
 }
@@ -281,6 +293,10 @@ button:disabled { opacity: .35; cursor: default; }
 @keyframes up { from { transform: translateY(30%); opacity: .4; } }
 .sheet h2 { font: 700 30px/1.1 var(--display); margin: 8px 0 10px; }
 .sheet .msgtext { font: 600 24px/1.3 var(--body); margin: 4px 0 10px; overflow-wrap: anywhere; }   /* F6: Mitteilung */
+.sheet .readylist { list-style: none; margin: 4px 0 10px; padding: 0; }                           /* T65 E11: fertig */
+.sheet .readylist li { display: flex; gap: 10px; align-items: baseline; justify-content: space-between;
+  padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sheet .readylist b { font: 700 26px/1.2 var(--display); overflow-wrap: anywhere; min-width: 0; }
 .sheet .row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .sheet .row .nm { flex: 1; font-weight: 600; }
 .sheet .row .sum { font: 600 22px/1 var(--display); min-width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -289,6 +305,12 @@ button:disabled { opacity: .35; cursor: default; }
 .qty output { font: 700 28px/1 var(--display); min-width: 34px; text-align: center; }
 .sheet .actions { display: grid; gap: 10px; margin-top: 14px; }
 .field { display: grid; gap: 6px; margin: 10px 0; font-size: 16px; color: var(--muted); }
+/* Mitteilung vom Handheld (T91) */
+.sheet textarea.msg-in { width: 100%; min-height: 96px; font: 500 20px/1.3 var(--body); padding: 10px 12px; border: 2px solid var(--ink);
+  border-radius: var(--r); background: var(--paper); color: var(--ink); resize: none; }
+.sheet .msg-count { justify-self: end; font-size: 14px; }
+.sheet .seg.msg-to button, .sheet .seg.msg-min button { font-size: 18px; min-height: 48px; }
+.sheet .msg-dev { margin-top: 6px; }
 .field input, .field select {
   font: 600 22px/1.2 var(--body); color: var(--ink); background: var(--paper);
   border: 2px solid var(--ink); border-radius: var(--r); padding: 12px; min-height: 56px; width: 100%;
@@ -493,6 +515,18 @@ button:disabled { opacity: .35; cursor: default; }
 .scan .ctl { position: relative; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); background: #000; }
 .scan .ctl .alt { background: #000; color: #fff; border-color: #fff; }
 .scan .ctl .alt[aria-pressed="true"] { background: var(--hi); color: var(--hi-ink); border-color: var(--hi); }
+.scan.ean .frame { height: 34vw; max-height: 170px; }                     /* T67: Strichcode breit statt quadratisch */
+.ean-res { position: absolute; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 2; display: grid; gap: 2px;
+  padding: 10px 14px; border-radius: var(--r); font: 600 16px/1.3 var(--body); }
+.ean-res b { font: 700 22px/1.15 var(--display); }
+.ean-res.ok { background: var(--hi-edge); color: var(--hi-ink); }
+.ean-res.bad { background: var(--bad); color: var(--lock-bar-ink); }
+.grid:has(~ .eanbtn) { padding-bottom: 190px; }                              /* letzte Kacheln nicht unter dem Knopf */
+.eanbtn { position: fixed; right: 14px; bottom: calc(100px + env(safe-area-inset-bottom)); z-index: 5; width: 64px; height: 64px; min-height: 0; padding: 0;
+  border-radius: 50%; border: 3px solid var(--ink); background: var(--paper); color: var(--ink); display: grid; place-items: center;
+  align-content: center; gap: 0; box-shadow: 0 2px 8px rgb(0 0 0 / .25); }
+.eanbtn svg { width: 34px; height: 24px; stroke: currentColor; stroke-width: 1.8; fill: none; }
+.eanbtn small { font: 700 12px/1 var(--display); }
 
 /* ---------- Meldungen ---------- */
 .toast {
@@ -529,6 +563,18 @@ button:disabled { opacity: .35; cursor: default; }
 .optg-c { display: flex; flex-wrap: wrap; gap: 8px; }
 .optg-c .chip { font-size: 20px; }
 .optq { justify-content: flex-end; margin: 14px 0 4px; }
+/* Produkt-Infos (T56, T57): «i» auf der Kachel, Altersgrenze zuoberst, Allergene unter den Optionen */
+.infotag { display: inline-block; vertical-align: 2px; width: 20px; height: 20px; border-radius: 50%; font-style: normal;
+  border: 2px solid currentColor; font: 700 13px/16px var(--body); text-align: center; opacity: .75; }
+.agechk { margin: 0 0 12px; padding: 10px 12px; border-radius: var(--r); border: 3px solid var(--take); font: 600 18px/1.3 var(--body); }
+.agechk b { display: block; font: 700 22px/1.1 var(--display); color: var(--take); margin-bottom: 4px; }
+.pinfo { margin-top: 14px; }
+.allg-h { font: 600 16px/1.2 var(--body); color: var(--muted); }
+.allg { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.allg b { padding: 6px 10px; border-radius: 999px; border: 2px solid var(--line); font: 600 17px/1 var(--body); }
+.allg-n { font-size: 14px; color: var(--muted); margin: 4px 0 0; }
+.allg-n b { color: var(--ink); font-size: 16px; }
+.inv-done { font: 700 22px/1.2 var(--display); margin: 4px 0 8px; }   /* T58: auf Rechnung an … */
 .optq span { flex: 1; color: var(--muted); }
 .qty button:disabled { opacity: .35; }
 .sheet .row .nm small { display: block; font-weight: 400; color: var(--muted); font-size: 15px; }
@@ -688,7 +734,7 @@ body:not(.admin) .bigpw { -webkit-user-select: all; user-select: all; }
 .sheet.nudge { animation: nudge .32s ease-in-out; }
 @keyframes nudge { 20% { transform: translateX(-8px); } 40% { transform: translateX(8px); } 60% { transform: translateX(-5px); }
   80% { transform: translateX(4px); } }
-.sheet .alt.hint { border-color: var(--warn); box-shadow: 0 0 0 3px var(--warn); }
+.sheet .alt.hint, .sheet .go.hint { border-color: var(--warn); box-shadow: 0 0 0 3px var(--warn); }
 @media (prefers-reduced-motion: reduce) { .sheet.nudge { animation: none; } }
 
 /* ---------- Kasse: Zahlart (nur wenn in der Verwaltung eingeschaltet) ---------- */
@@ -771,6 +817,10 @@ body.gast { min-height: 100dvh; }
   padding: 0 10px; }
 .g-p.out { opacity: .5; }
 .g-so { font-weight: 700; color: var(--bad-ink); font-size: 15px; }
+/* Produkt-Infos (T56, T57) in der QR-Bestellung: «i» neben dem Namen öffnet Allergene und Altersgrenze */
+.g-i { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-left: 4px; vertical-align: 1px;
+  border-radius: 50%; border: 2px solid currentColor; background: none; color: var(--muted); font: 700 14px/1 var(--body); }
+.g-age { margin: 10px 0 0; font-weight: 600; color: var(--ink); }
 .g-foot { display: grid; gap: 8px; padding: 10px 12px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
   background: var(--paper); }
 .g-link { display: grid; place-items: center; text-decoration: none; }
@@ -972,3 +1022,153 @@ p.tipline { margin: -6px 0 0; }
 .pwnotice .pwcancel { min-height: 36px; padding: 0 14px; border-radius: 8px; border: 2px solid #fff; color: #fff;
   font: 700 17px/1 var(--display); background: transparent; }
 .pwnotice .pwcancel:hover { background: rgb(255 255 255 / .15); }
+
+/* ---------- T68: Verkauf nach Gewicht (Gewicht eintippen) ---------- */
+.kgp { font: 600 18px/1.3 var(--body); color: var(--muted); margin: 0 0 8px; }
+.kgv { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 14px;
+  border: 3px solid var(--hi); border-radius: var(--r); margin-bottom: 10px; }
+.kgv b { font: 700 44px/1 var(--display); }
+.kgv span { font: 700 28px/1 var(--display); }
+.kgq { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+.kgq button { min-height: 48px; padding: 0 4px; font: 700 18px/1 var(--display); }
+
+/* ---------- T70: Gästeanzeige (kunde.html, static/kunde.js) ---------- */
+body.kunde { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); }
+body.kunde main { flex: 1; display: flex; flex-direction: column; min-height: 100vh; }
+.kd-top { padding: 14px 18px; border-bottom: 2px solid var(--ink); font: 700 26px/1.1 var(--display); }
+.kd-list { padding: 6px 18px; flex: 1; overflow: hidden; }
+.kd-note { padding: 8px 18px; background: var(--warn-bg); color: var(--warn-ink); font: 700 20px/1.2 var(--display); }   /* T90: noch nicht bestellt */
+.kd-list div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line);
+  font: 600 22px/1.2 var(--body); }
+.kd-list small { display: block; font: 500 16px/1.25 var(--body); color: var(--muted); }
+.kd-list div span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kd-sum { padding: 14px 18px 22px; background: var(--surface); }
+.kd-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font: 700 28px/1.3 var(--display); }
+.kd-row b { font-variant-numeric: tabular-nums; }
+.kd-row.total b { font-size: 60px; }
+.kd-row.change { color: var(--ok-ink); }
+.kd-row.change b { font-size: 68px; }
+.kd-thanks { text-align: center; font: 700 26px/1.2 var(--display); color: var(--hi-text); margin-top: 6px; }
+.kd-idle { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  text-align: center; padding: 20px; }
+.kd-idle img { max-width: 60vw; max-height: 30vh; }
+.kd-idle img.plate { background: #fff; padding: 10px; border-radius: var(--r); }
+.kd-idle b { font: 700 44px/1.1 var(--display); }
+.kd-idle em { font: 600 24px/1.2 var(--display); font-style: normal; }
+.kd-idle span { font: 600 20px/1.3 var(--body); color: var(--muted); max-width: 34ch; }
+.kd-pay { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 16px 18px; text-align: center; }
+.kd-pay small { font: 600 22px/1.2 var(--body); color: var(--muted); }
+.kd-pay b { font: 700 min(96px, 19vw)/1 var(--display); font-variant-numeric: tabular-nums; }
+.kd-off { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 14px; background: var(--warn-bg); color: var(--warn-ink);
+  font: 600 18px/1.3 var(--body); text-align: center; }
+
+/* ---------- Ticketing (T69, static/app/tickets.js) ---------- */
+.tk-view { padding: 0 14px 14px; gap: 10px; }
+.tk-view > .top { margin-inline: -14px; }
+.tkbtn { display: flex; align-items: center; justify-content: center; gap: 10px; border-color: var(--ink); color: var(--ink); }
+.tkbtn svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linejoin: round; }
+.tkbtn:active { background: var(--surface); }
+.tk-shows { display: grid; gap: 10px; overflow-y: auto; }
+.tk-gate .tk-shows { flex: 1; align-content: start; }     /* nur Einlass (T80): Knopf unten */
+.tk-gate .go { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.tk-gate .go svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 2.2; }
+/* Einlass (T88): Zähler der jetzigen Vorstellung und die letzten Scans dieses Handhelds */
+.tk-gstat { border: 2px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; gap: 4px; }
+.tk-gstat .lbl { font-size: 14px; color: var(--muted); }
+.tk-gstat .show { font: 700 22px/1.1 var(--display); overflow-wrap: anywhere; }
+.tk-gstat .nums { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+.tk-gstat .nums div { display: grid; min-width: 0; }
+.tk-gstat .nums b { font: 700 40px/1 var(--display); }
+.tk-gstat .nums span { font-size: 14px; color: var(--muted); }
+.tk-glast { margin: 8px 0 0; font-size: 18px; }
+.tk-glist { list-style: none; padding: 0; margin: 0; }
+.tk-glist li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line);
+  align-items: center; font-size: 16px; }
+.tk-glist li span { overflow-wrap: anywhere; }
+.tk-glist .ok { color: var(--ok-ink); } .tk-glist .bad { color: var(--bad-ink); } .tk-glist time { color: var(--muted); }
+.ean-res b.tk-big { font-size: 44px; line-height: 1; }
+.tk-show { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; padding: 12px 14px;
+  border: 2px solid var(--line); border-radius: var(--r); background: var(--paper); color: var(--ink); min-height: var(--tap); }
+.tk-show > span:first-child { display: grid; gap: 4px; min-width: 0; }
+.tk-show b { font: 700 24px/1.1 var(--display); }
+.tk-show small { font-size: 16px; color: var(--muted); }
+.tk-show em { font-style: normal; font-size: 14px; font-weight: 600; color: var(--warn-ink); background: var(--warn-bg);
+  border-radius: 6px; padding: 2px 6px; width: fit-content; }
+.tk-show[aria-pressed="true"] { border: 3px solid var(--hi); background: var(--sel); }
+.tk-free { display: grid; justify-items: end; flex: none; }
+.tk-free b { font-size: 22px; }
+.tk-free small { font-size: 14px; }
+.tk-bar { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
+.tk-bar > b { font: 700 22px/1.1 var(--display); flex: 1 1 auto; }
+.tk-bar > small { flex-basis: 100%; order: 3; color: var(--muted); font-size: 15px; }
+.tk-mini { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 2px solid var(--ink);
+  border-radius: var(--r); background: var(--paper); color: var(--ink); font: 600 18px/1 var(--display); }
+.tk-mini svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2.2; }
+.tk-q { flex: none; min-height: 52px; border: 2px solid var(--ink); border-radius: var(--r); padding: 0 12px; font-size: 20px;
+  background: var(--paper); color: var(--ink); width: 100%; }
+.tk-q:focus { outline: 3px solid var(--hi); outline-offset: 0; }
+.tk-hits { display: grid; gap: 6px; flex: none; max-height: 40vh; overflow-y: auto; }
+.tk-hits:empty { display: none; }
+.tk-hit { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; padding: 8px 12px;
+  border: 2px solid var(--line); border-radius: var(--r); background: var(--paper); color: var(--ink); }
+.tk-hit span { display: grid; gap: 2px; min-width: 0; }
+.tk-hit b { font: 700 20px/1.1 var(--display); }
+.tk-hit small { color: var(--muted); font-size: 15px; overflow-wrap: anywhere; }
+.tk-hit em { font-style: normal; font-weight: 700; flex: none; }
+.tk-pl .tk-s { position: absolute; padding: 0; display: grid; place-items: center; container-type: size;
+  border: 2px solid var(--ink); border-radius: 4px; background: var(--paper); color: var(--ink); }
+.tk-pl .tk-s.round { border-radius: 50%; }
+.tk-pl .tk-s b { font: 700 min(55cqh, 38cqw)/1 var(--display); white-space: nowrap; }
+.tk-grid { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; overflow-y: auto; flex: 1 1 auto; min-height: 160px; }
+.tk-grid .tk-s { min-width: 52px; min-height: 48px; padding: 0 8px; border: 2px solid var(--ink); border-radius: 8px;
+  background: var(--paper); color: var(--ink); font: 700 20px/1 var(--display); }
+.tk-s.res { background: var(--warn-bg); border-color: var(--warn); color: var(--warn-ink); }
+.tk-s.res.late { border-style: dashed; }
+.tk-s.sold { background: var(--line); border-color: var(--muted); color: var(--muted); }
+.tk-s.sel { background: var(--hi); border-color: var(--hi-edge); color: var(--hi-ink); }
+.tk-s.hit { outline: 3px solid var(--ink); outline-offset: 1px; z-index: 1; }
+.tk-legend i.res { background: var(--warn-bg); border-color: var(--warn); }
+.tk-legend i.sold { background: var(--line); border-color: var(--muted); }
+.tk-legend i.sel { background: var(--hi); border-color: var(--hi-edge); }
+.tk-legend i.late { background: var(--warn-bg); border-color: var(--warn); border-style: dashed; }
+.tk-band { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 6px 12px;
+  border-left: 5px solid var(--hi); background: var(--surface); border-radius: 8px; font-size: 17px; }
+.tk-band .link { padding: 8px 2px; }
+.tk-info { overflow-wrap: anywhere; }
+.tk-rseats { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+.tk-rs { display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; border: 2px solid var(--warn);
+  background: var(--warn-bg); color: var(--warn-ink); border-radius: var(--r); font: 700 22px/1 var(--display); }
+.tk-rs.paid { border-color: var(--muted); background: var(--line); color: var(--muted); padding-right: 10px; }
+.tk-rs small { font: 600 13px/1 var(--body); }
+.tk-x { width: 40px; height: 40px; border-radius: 20px; border: 2px solid var(--bad); color: var(--bad-ink); background: var(--paper);
+  font-size: 18px; font-weight: 700; }
+.tk-cnt .tk-fix { font: 700 28px/1 var(--display); min-width: 52px; text-align: center; }
+.tk-tot .nm, .tk-tot .sum { font-size: 22px; }
+/* T86: Tablet quer – Plan links über die ganze Höhe, rechts eine feste Spalte statt der Blätter von unten */
+.tk-wide { display: grid; grid-template-columns: minmax(0, 1fr) min(400px, 38vw); grid-template-rows: auto auto minmax(0, 1fr) auto;
+  column-gap: 0; row-gap: 10px; height: 100dvh; padding: 0 0 0 14px; }
+.tk-wide > .top { grid-column: 1 / -1; margin-inline: -14px 0; }
+.tk-wide > .tk-bar { grid-column: 1; grid-row: 2; padding-right: 14px; }
+.tk-wide > .pl-wrap, .tk-wide > .tk-grid { grid-column: 1; grid-row: 3; margin-right: 14px; min-height: 0; }
+.tk-wide > .tk-legend { grid-column: 1; grid-row: 4; padding-bottom: 14px; }
+.tk-side { grid-column: 2; grid-row: 2 / 5; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto;
+  border-left: 2px solid var(--line); padding: 0 14px 14px; }
+.tk-side .tk-hits { max-height: 45%; }
+.tk-panel { display: flex; flex-direction: column; gap: 10px; flex: 1 0 auto; }
+.tk-panel h2 { font: 700 26px/1.1 var(--display); margin: 4px 0 0; }
+.tk-panel p { margin: 0; }
+.tk-panel .row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.tk-panel .row .nm { flex: 1; font-weight: 600; }
+.tk-panel .row .nm small { display: block; font-weight: 400; color: var(--muted); font-size: 15px; }
+.tk-panel .row .sum { font: 600 22px/1 var(--display); min-width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
+.tk-panel .actions { display: grid; gap: 10px; }
+.tk-panel > .actions:last-child:not(:first-child) { margin-top: auto; }   /* Reservation: Knöpfe unten */
+.tk-panel .tk-rseats { margin: 0; }
+.tk-panel .tk-band { flex-wrap: wrap; }
+.tk-grow { flex: 1; }
+.tk-panel .tk-alt { align-self: center; padding: 8px; }
+.tk-hint { border: 2px dashed var(--line); border-radius: var(--r); padding: 18px; color: var(--muted); text-align: center; font-size: 17px; }
+.tk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tk-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 22px;
+  border: 2px solid var(--hi-edge); background: var(--sel); color: var(--ink); font: 700 20px/1 var(--display); }
+.tk-chip i { font-style: normal; color: var(--muted); font-size: 16px; }

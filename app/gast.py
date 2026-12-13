@@ -138,13 +138,14 @@ def menu(table: str, sig: str) -> dict:
     prods = []
     from . import pricing                                    # F7: Zeitpreise wie an der Kasse
     for p in pricing.apply_to_products(rt.store, rt.store.query(
-            "SELECT id, name, price_cents, category_id, image_id, sort, options, soldout, stock "
-            "FROM products WHERE active=1 ORDER BY sort, name")):
+            "SELECT id, name, price_cents, category_id, image_id, sort, options, soldout, stock, allergens, min_age "
+            "FROM products WHERE active=1 AND by_weight=0 ORDER BY sort, name")):   # T68: nach Gewicht nur an der Kasse
         opts = options_mod.loads(p["options"])
         prods.append({"id": p["id"], "name": p["name"], "price": p["price_cents"], "category_id": p["category_id"],
                       "image": f"/media/{p['image_id']}" if p["image_id"] else None,
                       "soldout": bool(p["soldout"]) or (p["stock"] is not None and p["stock"] <= 0),
                       "left": p["stock"] if p["stock"] is not None and p["stock"] < 10 else None,
+                      "allergens": p["allergens"], "min_age": p["min_age"],       # T56/T57 wie am Handheld
                       "groups": [{"name": g["name"], "choices": g["choices"], "required": g["required"],
                                   "multi": g["multi"]} for g in (opts or {}).get("groups") or []]})
     used = {p["category_id"] for p in prods}
@@ -152,6 +153,7 @@ def menu(table: str, sig: str) -> dict:
             "logo": bool(rt.store.setting("logo_image", "")), "max_cents": cfg["max_cents"], "max_qty": MAX_QTY,
             "table_word": rt.store.setting("table_word", "Tisch") or "Tisch",
             "tips": tips.enabled(rt.store),                     # Trinkgeld anbieten (Verwaltung › Kasse)
+            "age_check": rt.store.setting("age_check", "0") == "1",   # T57: Altersgrenze zeigen, Hinweis im Warenkorb
             "legal": web.legal_links(), "terms": web.terms_required(),   # Rechtsseiten, AGB akzeptieren (web.py)
             "categories": [c for c in cats if c["id"] in used], "products": prods}
 
@@ -184,7 +186,8 @@ def _validate_lines(lines: list[LineIn]) -> tuple[list[dict], int]:
     marks = ",".join("?" * len(pids))
     from . import pricing                                    # F7: Zeitpreise wie an der Kasse
     prods = {p["id"]: p for p in pricing.apply_to_products(rt.store, rt.store.query(
-        f"SELECT id, name, price_cents, category_id, options, soldout, stock FROM products WHERE active=1 AND id IN ({marks})",
+        "SELECT id, name, price_cents, category_id, options, soldout, stock FROM products "
+        f"WHERE active=1 AND by_weight=0 AND id IN ({marks})",       # T68: nach Gewicht nur an der Kasse
         tuple(pids)))}
     out, total, need = [], 0, {}
     for x in lines:

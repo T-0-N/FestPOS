@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 
 from tests.fake_router import PASSWORD, USER, FakeRouter  # noqa: E402
-from tests.test_browser_p4 import AUTH, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import AUTH, browser, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
 
 
 @pytest.fixture(scope="module")
@@ -52,7 +52,7 @@ def test_admin_sets_up_router_and_status_shows_signal(server, router, browser): 
     f.locator('input[name="port"]').fill(str(router.port))
     f.locator('input[name="user"]').fill(USER)
     f.locator('input[name="pw"]').fill(PASSWORD)
-    f.locator("button.pri").click()
+    _save(page, "#upform")
     page.wait_for_selector("#up-trust")                                   # gleich verbunden: Zertifikat anbieten
     assert router.pin in page.inner_text("#up-result") and not router.authorized
     assert "/ip service set www-ssl" in page.text_content(".up-setup pre")  # Einrichtung zum Kopieren (zugeklappt)

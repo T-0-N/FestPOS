@@ -14,7 +14,7 @@ function renderHistory() {
         const st = h.status === "sent" ? `#${String(h.order_id).padStart(4, "0")}` : h.status === "rejected" ? t("app.history.rejected") : t("app.history.waiting");
         const n = h.items.reduce((s, i) => s + i.qty, 0);
         return `<button data-act="open-pay" data-id="${h.id}" data-s="${h.status}"${HIST_DONE.includes(h.srv) ? " data-old" : ""}>
-          <span class="t">${esc(h.table)}</span>
+          <span class="t">${esc(isPick(h.table) ? tableTitle(h.table, h.pickup) : h.table)}</span>
           <span class="meta">${h.test ? `<span class="testtag">${th("app.test.tag")}</span> ` : ""}${h.storno || h.srv === "storno" ? `<span class="stornotag">${th("app.history.storno")}</span> ` : ""}${th("app.history.meta", { time: I18n.fmtTime(h.ts), count: n })}<br><b>${esc(st)}</b>${SRV_TAG[h.srv] ? ` <span class="paytag srvtag">${th(SRV_TAG[h.srv])}</span>` : ""}${h.payment ? ` <span class="paytag">${esc(payLabel(h.payment))}</span>` : ""}${h.receipts?.length ? ` <span class="paytag">${th("app.receipt.tag")}</span>` : ""}</span>
           <span class="s">${chf(netOf(h))}</span></button>`;
       }).join("") : `<p class="empty">${th("app.history.empty")}</p>`}
@@ -83,7 +83,7 @@ async function openHistEntry(id) {
   else openPay(id);
 }
 function openHistView(h) {
-  openSheet(`<h2>${esc(h.table)}${h.order_id ? ` · #${String(h.order_id).padStart(4, "0")}` : ""}</h2>
+  openSheet(`<h2>${esc(isPick(h.table) ? tableTitle(h.table, h.pickup) : h.table)}${h.order_id ? ` · #${String(h.order_id).padStart(4, "0")}` : ""}</h2>
     <p class="muted small">${th(h.srv === "gone" ? "app.history.gone_hint" : "app.history.closed_hint")}</p>
     <div class="bon${h.test ? " test" : ""}"><div class="lines">${h.items.map((i) => bonLine(i, h)).join("")}</div>
       <div class="total"><span>${th("app.pay.total", { cur: cur() })}</span><b>${chf(netOf(h))}</b></div></div>
@@ -100,6 +100,7 @@ function openSettings() {
     ${staffOn() && S.staff ? staffSettingsHTML() : `<label class="field">${th("app.settings.name")}
       <input id="devname" value="${esc(S.device)}" placeholder="${th("app.settings.name_placeholder")}" maxlength="40" autocomplete="off" enterkeyhint="done"></label>`}
     <div class="actions">
+      ${S.msgSend ? `<button class="alt msg-new" data-act="msg-new">${th("app.msg.send_open")}</button>` : ""}
       <button class="alt" data-act="tour-start">${th("app.tour.start")}</button>
       ${S.test ? `<button class="alt testbtn" data-act="test-exit">${th("app.test.exit")}</button>`
         : tc.enabled ? `<button class="alt" data-act="test-start">${th("app.test.start")}</button>` : ""}
@@ -223,6 +224,11 @@ function openSettingsMore() {
         <button data-act="wake" data-v="1" aria-pressed="${!!store.get("wake", false)}">${th("app.settings.screen_on")}</button>
         <button data-act="wake" data-v="0" aria-pressed="${!store.get("wake", false)}">${th("app.settings.screen_normal")}</button>
       </div>${BRIGHT.bound ? `<p class="muted small" style="margin:6px 0 0">${th("app.settings.brightness_keys")}</p>` : ""}</div>
+    ${counterOn() && takeOn() ? `<div class="field">${th("app.counter.default")}
+      <div class="seg">
+        <button data-act="counter-default" data-v="here" aria-pressed="${store.get("counterDefault", "here") !== "take"}">${th("app.counter.here")}</button>
+        <button data-act="counter-default" data-v="take" aria-pressed="${store.get("counterDefault", "here") === "take"}">${th("app.counter.take")}</button>
+      </div></div>` : ""}
     <div class="actions">
       <button class="alt" data-act="app-reload">${th("app.settings.app_reload")}</button>
     </div>

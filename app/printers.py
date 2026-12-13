@@ -18,7 +18,7 @@ admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
 # -- Drucker ----------------------------------------------------------------
 class PrinterIn(BaseModel):
     name: str = Field(min_length=1, max_length=32)
-    host: str = Field(min_length=1, max_length=64)
+    host: str = Field(default="", max_length=64)                             # leer nur bei «nur Monitor»
     port: int = Field(default=9100, ge=1, le=65535)
     chars_per_line: int = Field(default=48, ge=24, le=64)
     show_prices: bool = True
@@ -27,6 +27,7 @@ class PrinterIn(BaseModel):
     fail_target: int | None = None                                           # Ersatz-/Warndrucker
     fail_after: int = Field(default=60, ge=10, le=3600)                      # Sekunden bis dahin
     language: str = Field(default="", max_length=12)                         # Bon-Sprache, "" = Standard
+    monitor_only: bool = False                                               # T65 E4: nur Küchen-Monitor, Papier als Ersatz
 
 
 # Dienste dieses Pi: nie als «Drucker» (Review 2026-11, S11). Sonst schickte FestPOS Bons und Statusabfragen an die
@@ -37,6 +38,8 @@ OWN_PORTS = frozenset({22, 53, 80, 443, 4001, 4002, 8090, 8443})
 def _check_addr(p: PrinterIn) -> None:
     """Adresse eines Druckers: IP oder Hostname, und kein Dienst dieses Pi."""
     host = p.host.strip()
+    if p.monitor_only and not host:                       # Station nur Monitor: ohne Adresse erlaubt (T65 E4)
+        return
     if not monitor_mod.HOST_RE.match(host):
         raise HTTPException(422, t("err.printer.host"))
     own = {*LOCAL_HOSTS, Config.node_ip, os.environ.get("FESTPOS_VIP", ""), "0.0.0.0"} - {""}
@@ -64,9 +67,9 @@ async def list_printers():
 async def add_printer(p: PrinterIn):
     _check_addr(p)
     r = await db(rt.store.execute, "INSERT INTO printers(name,host,port,chars_per_line,show_prices,enabled,"
-                                "fail_mode,fail_target,fail_after,language) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                                "fail_mode,fail_target,fail_after,language,monitor_only) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
                  (p.name, p.host.strip(), p.port, p.chars_per_line, int(p.show_prices), int(p.enabled),
-                  p.fail_mode, p.fail_target, p.fail_after, _printer_lang(p)))
+                  p.fail_mode, p.fail_target, p.fail_after, _printer_lang(p), int(p.monitor_only)))
     rt.spooler.notify(r.rows[0]["id"])
     return {"id": r.rows[0]["id"]}
 
@@ -78,10 +81,10 @@ async def update_printer(pid: int, p: PrinterIn):
     _check_addr(p)
     # Andere Adresse = womöglich ein anderer Drucker: ob er die Statusabfrage beantwortet, neu lernen (T15)
     r = await db(rt.store.execute, "UPDATE printers SET name=?, host=?, port=?, chars_per_line=?, show_prices=?, "
-                                "enabled=?, fail_mode=?, fail_target=?, fail_after=?, language=?, "
+                                "enabled=?, fail_mode=?, fail_target=?, fail_after=?, language=?, monitor_only=?, "
                                 "status_seen=CASE WHEN host=? AND port=? THEN status_seen ELSE 0 END WHERE id=?",
                  (p.name, p.host.strip(), p.port, p.chars_per_line, int(p.show_prices), int(p.enabled),
-                  p.fail_mode, p.fail_target, p.fail_after, _printer_lang(p), p.host, p.port, pid))
+                  p.fail_mode, p.fail_target, p.fail_after, _printer_lang(p), int(p.monitor_only), p.host, p.port, pid))
     if not r.rows_affected:
         raise HTTPException(404)
     rt.spooler.notify(pid)
@@ -108,9 +111,11 @@ async def delete_printer(pid: int):
 
 @admin_router.get("/printers/{pid}/status")
 async def printer_status(pid: int):
-    p = await db(rt.store.query_one, "SELECT host, port, status_seen FROM printers WHERE id=?", (pid,))
+    p = await db(rt.store.query_one, "SELECT host, port, status_seen, monitor_only FROM printers WHERE id=?", (pid,))
     if not p:
         raise HTTPException(404)
+    if p["monitor_only"] and not p["host"]:              # T65 E4: kein Drucker zum Abfragen
+        raise HTTPException(409, t("err.printer.monitor_only"))
     st = await query_status(PrinterAddr(p["host"], p["port"]))
     if st.online and not st.no_answer and not p["status_seen"]:
         await db(ps.mark_status_seen, rt.store, pid)

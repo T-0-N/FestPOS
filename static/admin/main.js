@@ -22,6 +22,7 @@ import "./bondesign.js";
 import "./devices.js";
 import "./settings.js";
 import "./kassepage.js";
+import "./tickets.js";
 import "./users.js";
 import "./staff.js";
 import "./update.js";

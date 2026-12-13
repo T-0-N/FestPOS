@@ -61,7 +61,7 @@ if command -v node >/dev/null; then
   # Skripte einer Seite teilen sich die globalen Namen (t, $ …): zusammen prüfen, sonst fällt eine doppelte
   # Deklaration erst im Browser auf
   app_skripte=$(grep -o '<script src="[^"]*"' static/index.html | sed 's/<script src="//; s/"$//' | tr '\n' ' ')
-  for seite in "$app_skripte" "status-frame.js i18n.js status.js" "common.js i18n.js kds.js"; do
+  for seite in "$app_skripte" "status-frame.js i18n.js status.js" "common.js i18n.js kds.js" "common.js i18n.js kunde.js"; do
     (cd static && cat $seite) | node --check --input-type=commonjs - || { echo "Seite: $seite"; fehler=1; }
   done
   # Verwaltung: ES-Module (jedes hat seinen eigenen Namensraum)

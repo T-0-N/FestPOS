@@ -17,7 +17,8 @@ const padLen = () => (SL.step === "pin" ? personOf(SL.id)?.pin_len : SL.step ===
   : null) || staffLen();
 const staffValid = () => !!S.staff?.token && S.staff.exp > Date.now();
 const staffLead = () => staffOn() && staffValid() && S.staff.role === "lead";
-const ROLE_KEY = { service: "app.staff.role_service", storno: "app.staff.role_storno", lead: "app.staff.role_lead" };
+const ROLE_KEY = { service: "app.staff.role_service", storno: "app.staff.role_storno", lead: "app.staff.role_lead", gate: "app.staff.role_gate" };
+const LEAD_GRANTS = ["service", "storno", "gate"];        // was die Festleitung am Handheld vergeben darf
 const roleText = (r) => th(ROLE_KEY[r] || ROLE_KEY.service);
 const personOf = (id) => staffPeople().find((p) => p.id === id);
 // Anmelde-Bildschirm: Schritt (pick, pin, newpin, newpin2, enrol, wait, approve, approvepin), gewählte Person, Eingabe
@@ -373,7 +374,7 @@ function openStaffPerson(p) {
   openSheet(`<h2>${esc(p.name)} · ${esc(p.short)}</h2>
     <p class="muted">${roleText(p.role)}${p.last_login ? ` · ${th("app.staff.last", { when: fmtWhen(p.last_login) })}` : ""}</p>
     ${lead && !self ? `<p class="muted">${th("app.staff.lead_admin")}</p>` : `<div class="actions">
-      ${!self ? `<div class="seg">${["service", "storno"].map((r) => `<button data-act="st-role" data-id="${p.id}" data-v="${r}" aria-pressed="${p.role === r}">${roleText(r)}</button>`).join("")}</div>` : ""}
+      ${!self ? `<div class="seg">${LEAD_GRANTS.map((r) => `<button data-act="st-role" data-id="${p.id}" data-v="${r}" aria-pressed="${p.role === r}">${roleText(r)}</button>`).join("")}</div>` : ""}
       <button class="alt" data-act="st-reset" data-id="${p.id}">${th("app.staff.reset")}</button>
       ${!self ? `<button class="alt${p.state === "blocked" ? "" : " danger"}" data-act="${p.state === "blocked" ? "st-unblock" : "st-block"}" data-id="${p.id}">${th(p.state === "blocked" ? "app.staff.unblock" : "app.staff.block")}</button>` : ""}
     </div>`}
@@ -387,7 +388,7 @@ function openStaffAdd() {
   openSheet(`<h2>${th("app.staff.add")}</h2>
     <label class="field">${th("app.staff.first_name")}<input id="stname" value="${esc(a.name)}" maxlength="30" autocomplete="off"></label>
     <label class="field">${th("app.staff.short")}<input id="stshort" value="${esc(a.short)}" maxlength="6" autocomplete="off" autocapitalize="characters"></label>
-    <div class="seg">${["service", "storno"].map((r) => `<button data-act="st-add-role" data-v="${r}" aria-pressed="${a.role === r}">${roleText(r)}</button>`).join("")}</div>
+    <div class="seg">${LEAD_GRANTS.map((r) => `<button data-act="st-add-role" data-v="${r}" aria-pressed="${a.role === r}">${roleText(r)}</button>`).join("")}</div>
     <p class="muted small">${th("app.staff.add_hint")}</p>
     <p id="stmsg" class="pinmsg"></p>
     <div class="actions"><button class="go" data-act="st-add-next">${th("app.staff.add_next")}</button>

@@ -37,7 +37,7 @@ def test_kasse_cards_status_and_one_save_bar(server, browser):  # noqa: F811
     ctx, page, errs = _admin(browser, base)
     page.wait_for_selector("#kpage .k-card")
     titles = [" ".join(x.split()) for x in page.locator("#kpage .k-card > summary h3").all_inner_texts()]
-    assert titles == ["Abrechnen", "Zahlarten & Trinkgeld", "Zusatzfunktionen", "MWST", "Karte/TWINT (Payrexx)", "QR-Bestellung am Tisch",
+    assert titles == ["Abrechnen", "Zahlarten & Trinkgeld", "Zusatzfunktionen", "Mitnehmen und Theke", "Gästeanzeige", "MWST", "Karte/TWINT (Payrexx)", "QR-Bestellung am Tisch",
                       "Webseite & Rechtliches"]
     assert page.inner_text("#kst-tab") == "Sofort kassieren" and page.inner_text("#kst-pay") == "Nur bar · ohne Trinkgeld"
     assert page.inner_text("#kst-vat") == "aus" and page.inner_text("#kst-gast") == "geschlossen"
@@ -106,7 +106,7 @@ def test_new_menu_tabs_and_no_old_addresses(server, browser):  # noqa: F811
     page.wait_for_selector("#set [data-k=event_name]")
     assert page.inner_text("#main h2") == "Kasse & App"
     assert [b.inner_text() for b in page.locator("#main .tabs [data-tab]").all()] == [
-        "Veranstalter", "Kasse", "Bestell-App", "Bons & Quittung"]
+        "Veranstalter", "Kasse", "Bestell-App", "Bons & Quittung"]       # T83: Ticketing eigener Menüpunkt
     for tab, sel in [("kasse", "#kpage .k-card"), ("app", "#appsettings"), ("bon", "#bondesign .bk-item"), ("event", "#set")]:
         page.click(f'#main .tabs [data-tab="{tab}"]')
         page.wait_for_selector(sel)
@@ -118,7 +118,7 @@ def test_new_menu_tabs_and_no_old_addresses(server, browser):  # noqa: F811
     assert [b.inner_text() for b in page.locator("#main .tabs [data-tab]").all()] == [
         "Pi", "Handhelds & PC", "Einstellungen", "Drucker", "Netz & Internet"]
     assert not page.locator("#netform").count()                               # Netzwerk: unter Netz & Internet
-    for tab, sel in [("list", "#dev-add"), ("setup", "#fapk"), ("printers", "#prn-add"), ("net", "#netform")]:
+    for tab, sel in [("list", "#dev-add"), ("setup", "#fsetup"), ("printers", "#prn-add"), ("net", "#netform")]:
         page.click(f'#main .tabs [data-tab="{tab}"]')
         page.wait_for_selector(sel)
         assert page.evaluate("location.hash") == f"#devices/{tab}"
@@ -153,7 +153,8 @@ def test_festpos_tap_card_under_handhelds_setup(server, browser):  # noqa: F811
     """die App «FestPOS Tap» auch unter Handhelds › Einrichtung – Stand, hochladen, installieren."""
     base, _ = server
     ctx, page, errs = _admin(browser, base, hash_="devices/setup")
-    page.wait_for_selector("#ftap")
+    page.wait_for_selector("#fsetup")
+    page.click('#fsetup .fs-steps [data-fs="1"]')                         # T81: Schritt 2 «Fully-App»
     assert "noch keine App" in page.inner_text("#ftap summary")
     assert page.locator("#ftap-install").is_disabled() and page.locator("#ftap-pick").count() == 1
     assert not [e for e in errs if "Failed to load resource" not in e], errs
@@ -344,4 +345,24 @@ def test_payrexx_untested_hint_and_confirm(server, browser):  # noqa: F811
     assert page.is_checked('#prxform [data-k="enabled"]')
     page.click("#save-discard")
     assert not errs
+    ctx.close()
+
+
+def test_vat_number_warning(server, browser):  # noqa: F811
+    """T54: Form und Prüfziffer der MWST-Nummer – Warnung beim Tippen, kein Sperren."""
+    base, c = server
+    ctx, page, errs = _admin(browser, base, width=360)
+    page.wait_for_selector("#kpage .k-card")
+    page.click('[data-card="vat"] > summary')
+    num = '[data-k="number"][data-api="vat"]'
+    page.fill(num, "CHE-116.281.711 MWST")
+    _until(page, "!document.getElementById('vat-numcheck').hidden")
+    assert "Prüfziffer" in page.inner_text("#vat-numcheck")
+    page.fill(num, "CHE-116.281.710")
+    assert "MWST" in page.inner_text("#vat-numcheck")
+    page.fill(num, "CHE-116.281.710 MWST")
+    _until(page, "document.getElementById('vat-numcheck').hidden")
+    assert "250 000" in page.inner_text('[data-card="vat"]')
+    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    assert [e for e in errs if "Failed to load resource" not in e] == []
     ctx.close()

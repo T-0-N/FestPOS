@@ -62,10 +62,12 @@ def _wide(page) -> bool:
 def test_apk_card_and_only_the_fields_of_the_chosen_source(server, browser, width):  # noqa: F811
     base, _ = server
     ctx, page, errs = _login(browser, base, "devices/setup", w=width)
-    page.wait_for_selector("#fapk")
+    page.wait_for_selector("#fsetup")
+    page.click('#fsetup .fs-steps [data-fs="1"]')                         # T81: Schritt 2 «Fully-App»
     card = page.inner_text("#fapk")
     assert "1.61.2-emm" in card and "Code 1612" in card and "2 Handhelds abweichend" in card
     assert page.locator("#fapk .apk-pis .status.ok").count() == 1 and page.locator("#fapk-push").count() == 1
+    page.click('#fsetup .fs-steps [data-fs="3"]')                         # Schritt 4 «QR-Code»
     f = "#fprov-form"
     assert page.locator(f'{f} input[name="apk_url"]').is_hidden() and page.locator(f'{f} input[name="checksum"]').is_hidden()
     assert "rechnet der Pi" in page.inner_text("#fprov")

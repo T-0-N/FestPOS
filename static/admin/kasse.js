@@ -4,6 +4,20 @@ import { $, api, esc, fmtDate, guard, toast } from "./core.js";
 import { pct, VAT_OPTS, vatName } from "./ledger.js";
 import { editDialog } from "./dlg.js";
 
+const UID_TEXT = { format: "admin.vat.uid_format", checksum: "admin.vat.uid_checksum", suffix: "admin.vat.uid_suffix" };
+
+// T54: wie ledger_base.uid_problem – CHE-123.456.789 MWST, Prüfziffer Modulo 11 (Gewichte 5,4,3,2,7,6,5,4)
+export function uidProblem(number) {
+  const n = String(number || "").toUpperCase().split(/\s+/).filter(Boolean).join(" ");
+  if (!n) return null;
+  const m = /^CHE-?(\d{3})\.?(\d{3})\.?(\d{3})(?:\s*(MWST|TVA|IVA|VAT))?$/.exec(n);
+  if (!m) return "format";
+  const d = (m[1] + m[2] + m[3]).split("").map(Number);
+  const c = 11 - ([5, 4, 3, 2, 7, 6, 5, 4].reduce((a, w, i) => a + w * d[i], 0) % 11);
+  if (c === 10 || (c === 11 ? 0 : c) !== d[8]) return "checksum";
+  return m[4] ? null : "suffix";
+}
+
 // T28: «MWST ausweisen» und die Nummer speichert der Balken der Seite (data-api="vat"); Sätze hinzufügen/löschen
 // wirkt sofort (Liste). after: nach dem Neuzeichnen (Seite markiert die Felder neu).
 export function renderVat(v, after) {
@@ -15,7 +29,11 @@ export function renderVat(v, after) {
       <label class="sw"><input type="checkbox" data-k="enabled" data-api="vat" data-type="bool" data-label="admin.vat.enable" ${v.enabled ? "checked" : ""}><i aria-hidden="true"></i> ${th("admin.vat.enable")}</label>
       <label>${th("admin.vat.number")}<input data-k="number" data-api="vat" data-type="str" data-label="admin.vat.number" value="${esc(v.number)}" maxlength="40" placeholder="${th("admin.vat.number_placeholder")}" style="width:240px"></label>
     </div>
+    <div class="warnbox" id="vat-numcheck" hidden></div>
     <p class="hint">${th("admin.vat.hint")}</p>
+    <p class="hint">${th("admin.vat.duty_hint")}</p>
+    ${v.takeaway ? `<p class="hint">${th("admin.vat.takeaway_hint")}</p>` : ""}
+    <p class="hint">${th("admin.notice.short")}</p>
     <div class="scroll"><table class="tbl" style="max-width:640px"><thead><tr><th>${th("admin.vat.code")}</th><th class="num">${th("admin.vat.rate")}</th>
       <th>${th("admin.vat.valid_from")}</th><th></th></tr></thead><tbody>
       ${v.rates.map((r) => `<tr class="${r.valid_from > v.today || cur[r.code] === r ? "" : "inactive"}">
@@ -24,6 +42,15 @@ export function renderVat(v, after) {
         <td>${r.valid_from > v.today ? `<button type="button" class="btn sm danger" data-vatdel="${r.id}">${th("admin.common.delete")}</button>` : ""}</td></tr>`).join("")}
     </tbody></table></div>
     <div class="form" style="margin-top:10px"><button type="button" class="btn" id="vat-add">${th("admin.vat.add_btn")}</button></div>`;
+  // T54: Form und Prüfziffer der MWST-Nummer – nur Warnung, Speichern geht trotzdem
+  const num = box.querySelector("[data-k=number]"), warn = $("#vat-numcheck");
+  const check = () => {
+    const p = uidProblem(num.value);
+    warn.hidden = !p;
+    warn.textContent = p ? t(UID_TEXT[p]) : "";
+  };
+  num.addEventListener("input", check);
+  check();
   // T28 Stufe 2: neuer Satz im Fenster (Liste wirkt sofort, wie bisher)
   $("#vat-add").addEventListener("click", () => editDialog({
     title: th("admin.vat.add"),

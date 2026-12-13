@@ -626,6 +626,7 @@ BODY_LIMITS = (                                   # (Pfadanfang, Höchstgrösse)
     ("/api/admin/payrexx/apk", 31 * MB),             # Begleit-App «FestPOS Tap» (T13, wenige MB)
     ("/api/admin/import/images", 70 * MB),
     ("/api/admin/import/products", 9 * MB),
+    ("/api/admin/settlement", 5 * MB),               # Abrechnung von Karte/TWINT als CSV (T61)
     ("/api/admin/products/", 9 * MB),             # Produktbild
     ("/api/admin/plan/areas/", 16 * MB),             # Grundriss für den Tischplan (Foto oder Scan, höchstens 15 MB)
     ("/api/admin/bon-design/logo", 9 * MB),          # Logo für den Bondrucker

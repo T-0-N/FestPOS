@@ -256,7 +256,7 @@ def test_delivery_per_product(client):
     assert rows["Bratwurst"]["delivery"] is None
     # CSV: Text-Format hin und zurück
     exp = client.get("/api/admin/export/products.csv", auth=AUTH).content.decode("utf-8-sig")
-    tail = ";;;\r\n"                                     # danach: bestand, warnen_ab, ausverkauft (leer)
+    tail = ";;;;;;;\r\n"          # danach: bestand, warnen_ab, ausverkauft, allergene, ab_alter, nach_gewicht, ean
     assert all(f";{x}{tail}" in exp for x in ("alle", "alle*", "Schluss", "Pause|Schluss"))
     csv = "name;preis;lieferzeit\r\nFrei;5.00;Schluss\r\nPflicht;5.00;Pause|Schluss*\r\nNurSchluss;5.00;nein\r\nX;1.00;Mittag\r\n"
     r = client.post("/api/admin/import/products?commit=false", auth=AUTH, files={"file": ("p.csv", csv.encode())}).json()

@@ -118,6 +118,10 @@ def test_lead_adds_person(server, browser):  # noqa: F811
     page.click('.sheet [data-act="st-add"]')
     page.fill("#stname", "Tim")
     page.fill("#stshort", "ti")
+    roles = page.locator('.sheet [data-act="st-add-role"]')
+    assert roles.count() == 3 and "Einlass" in roles.nth(2).inner_text()           # T88: Rolle «Einlass»
+    assert page.evaluate("[...document.querySelectorAll('.sheet [data-act=\"st-add-role\"]')]"
+                         ".every(b => b.scrollWidth <= b.clientWidth + 1)")          # nichts abgeschnitten
     page.click('.sheet [data-act="st-add-role"][data-v="storno"]')
     page.click('.sheet [data-act="st-add-next"]')
     for pin in ("7410", "7410"):

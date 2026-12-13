@@ -1,9 +1,10 @@
 /* FestPOS – Verwaltung › Seite «Übersicht». */
 import { $, api, can, chf, errLabel, esc, fmtTime, guard, piName } from "./core.js";
-import { page, refreshBadge, RENDER, setProblems } from "./shell.js";
+import { busyInput, page, refreshBadge, RENDER, setProblems } from "./shell.js";
 import { hardenOpen, piKpi, setSystem } from "./system.js";
 import { kryptOff, kryptPending } from "./krypt.js";
 import { osOld } from "./update.js";
+import { bindFirstSteps, firstStepsCard } from "./einstieg.js";
 
 // ------------------------------------------------------------------ Übersicht
 // Hinweise des Servers (stats.warnings): Code -> Text; rot = etwas funktioniert nicht, sonst orange
@@ -17,6 +18,7 @@ const WARN_KEY = {
   secret_derived: "admin.warn.secret_derived",
   device_names_dup: "admin.warn.device_names_dup",
   season_due: "admin.warn.season_due",                 // Saison abschliessen (#12)
+  season_check_due: "admin.warn.season_check_due",     // Saison-Archiv einmal im Jahr prüfen (T51)
   phone_certs_off: "admin.warn.phone_certs_off",       // Handy-Port ohne Gerätezertifikat
   raft_tls_off: "admin.warn.raft_tls_off",             // 3 Pi ohne Verschlüsselung untereinander
 };
@@ -57,7 +59,8 @@ function msgCard(m) {
   if (!m) return "";
   const act = m.messages.filter((x) => x.active), old = m.messages.filter((x) => !x.active).slice(0, 5);
   const line = (x) => `<li class="${x.active ? "" : "muted"}"><b>${esc(x.text)}</b>
-    <span class="hint">${esc(x.target_name ? t("admin.msg.to_one", { name: x.target_name }) : t("admin.msg.to_all"))} · ${esc(fmtTime(x.created_at))}
+    <span class="hint">${x.from_device ? `${esc(x.by_user ? t("admin.msg.from_phone_by", { by: x.by_user, device: x.from_device })
+      : t("admin.msg.from_phone", { device: x.from_device }))} · ` : ""}${esc(x.target_name ? t("admin.msg.to_one", { name: x.target_name }) : t("admin.msg.to_all"))} · ${esc(fmtTime(x.created_at))}
       · ${esc(x.seen.length ? t("admin.msg.seen", { list: x.seen.join(", ") }) : t("admin.msg.seen_none"))}</span>
     ${x.active ? `<button type="button" class="btn sm" data-msg-end="${x.id}">${th("admin.msg.end")}</button>` : ""}</li>`;
   return `<form class="card" id="msgform"><h3>${th("admin.msg.title")}</h3>
@@ -69,17 +72,21 @@ function msgCard(m) {
     <p class="hint">${th("admin.msg.hint")}</p>
     ${act.length || old.length ? `<ul class="msg-list">${[...act, ...old].map(line).join("")}</ul>` : ""}</form>`;
 }
-RENDER.overview = async () => {
-  const [stats, printers, sys, system, sec, msgs] = await Promise.all([
+RENDER.overview = async (refresh = false) => {
+  const [stats, printers, sys, system, sec, msgs, first] = await Promise.all([
     guard(() => api("GET", "/stats")), guard(() => api("GET", "/printers")),
     can("admin") ? api("GET", "/system/certs").catch(() => null) : null, api("GET", "/system").catch(() => null),
     can("audit") ? api("GET", "/security").catch(() => null) : null,
     msgOk() ? api("GET", "/messages").catch(() => null) : null,
+    can("admin") ? api("GET", "/first-steps").catch(() => null) : null,           // T62: Erster Anlass
   ]);
   setSystem(system);
   if (!stats) return;
   setProblems(stats.problems);
   if (page !== "overview" || !$("#main")) return;      // inzwischen andere Seite (REV-048) oder abgemeldet
+  if (refresh && busyInput()) return;                  // T73: während des Ladens zu tippen begonnen – nicht wegwischen
+  // T73: beim Auffrischen gewähltes Ziel und Dauer der Mitteilung behalten (sonst wieder «alle» und 60 Minuten)
+  const keep = refresh && $("#msgform") ? { target: $("#msgform").target.value, minutes: $("#msgform").minutes.value } : null;
   // T28 Stufe 2: oben nur Zahlen, alles mit «!» (Hinweise, Warnungen) gesammelt in «Zu erledigen»
   const show = (pg) => ` – <a href="#${pg}" data-page="${pg}">${th("admin.common.show")}</a>`;
   const todo = [
@@ -87,6 +94,10 @@ RENDER.overview = async () => {
     can(["catalog", "stock"]) && stats.stock_low?.length ? ["warn", "stock-low", th("admin.overview.stock_low", {
       list: stats.stock_low.map((p) => (p.soldout ? t("admin.overview.stock_out", { name: p.name }) : t("admin.overview.stock_left", { name: p.name, count: p.stock }))).join(", ") })
       + show("products/products")] : null,
+    // T87: persönliche Anmeldung ausgeschaltet – Vorstellung wechseln braucht jetzt die Ticketing-PIN (bis «Gesehen»)
+    can("tickets") && stats.ticket_lock_note ? ["warn", "tk-lock-note", `${th("admin.tickets.lock_note", { at: fmtTime(stats.ticket_lock_note.at),
+      by: stats.ticket_lock_note.by || "?" })} – <a href="#tickets/settings" data-page="tickets/settings">${th("admin.tickets.t_settings")}</a>
+      <button type="button" class="btn sm" id="tk-note-ok">${th("admin.tickets.lock_note_ok")}</button>`] : null,
     stats.test_devices?.length ? ["warn", "", th("admin.overview.test_devices", { count: stats.test_devices.length }) + show("devices/list")] : null,
     can("admin") && stats.restore ? [stats.restore.bad ? "bad" : stats.restore.open ? "warn" : "ok", "restore-open",
       `${stats.restore.open ? th("admin.overview.restore_open", { count: stats.restore.open }) : `${th("admin.overview.restore_ok")} ✓`} – <a href="#maint/backup" data-page="maint/backup">${th("admin.overview.restore_link")}</a>`] : null,
@@ -119,7 +130,12 @@ RENDER.overview = async () => {
       ${piKpi(system)}
       ${backupKpi(stats.backup)}
     </div>
+    ${stats.notice_open ? `<div class="card" id="notice-card"><h3>${th("admin.notice.title")}</h3>
+      <div class="warnbox"><p>${th("admin.notice.text")}</p></div>
+      ${can("admin") ? `<div class="form"><button type="button" class="btn pri" id="notice-ack">${th("admin.notice.ack")}</button></div>`
+        : `<p class="hint">${th("admin.notice.admin_only")}</p>`}</div>` : ""}
     ${secCard(can("audit") ? sec : null)}
+    ${firstStepsCard(first)}
     ${todo.length ? `<div class="card todo"><h3>${th("admin.overview.todo")}</h3><ul class="chk">
       ${todo.map(([cls, extra, html]) => `<li class="${cls} ${extra}"><span class="todo-t">${html}</span></li>`).join("")}</ul></div>` : ""}
     ${msgCard(msgs)}
@@ -133,6 +149,19 @@ RENDER.overview = async () => {
         }).join("")}</tbody></table></div>` : `<p class="hint">${th("admin.overview.no_printer")} <a href="#devices/printers" data-page="devices/printers">${th("admin.overview.add_printer")}</a></p>`}
     </div>
 `;
+  $("#notice-ack")?.addEventListener("click", async () => {         // T47: Hinweis gelesen (Protokoll)
+    if (await guard(() => api("POST", "/notice/ack"), t("admin.notice.acked"))) RENDER.overview();
+  });
+  $("#tk-note-ok")?.addEventListener("click", async () => {
+    if (await guard(() => api("DELETE", "/tickets/lock-note"))) RENDER.overview();
+  });
+  bindFirstSteps(RENDER.overview);
+  if (keep && $("#msgform")) {
+    const f = $("#msgform");
+    for (const k of ["target", "minutes"]) {           // gibt es den Wert nicht mehr (Gerät entfernt): Standard lassen
+      if ([...f[k].options].some((o) => o.value === keep[k])) f[k].value = keep[k];
+    }
+  }
   $("#msgform")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, btn = f.querySelector(".btn.pri");

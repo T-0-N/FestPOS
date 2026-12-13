@@ -13,12 +13,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from datetime import date
 
 from .store import Store, Stmt, now_iso
 
-PAYMENTS = ("cash", "card", "twint", "other", "payrexx", "selfuse", "voucher")   # payrexx: über Payrexx (T13);
-# selfuse: Eigenverbrauch der Helfer (app/selfuse.py), voucher: Gutschein (app/vouchers.py) – beide kein Geld in der Kasse
+PAYMENTS = ("cash", "card", "twint", "other", "payrexx", "selfuse", "voucher", "invoice")   # payrexx: über Payrexx (T13);
+# selfuse: Eigenverbrauch der Helfer (app/selfuse.py), voucher: Gutschein (app/vouchers.py) – beide kein Geld in der Kasse;
+# invoice: auf Rechnung (app/rechnung.py, T58) – offener Posten, kein Geld in der Kasse
 PAYMENT_MODES = ("off", "optional", "required")
 VAT_CODES = ("normal", "reduced", "lodging")
 DEVICE_ROLES = ("service", "storno", "lead", "status")   # lead = Festleitung: Storno + Ausverkauft
@@ -36,6 +38,124 @@ def _key() -> bytes:
 def key_id() -> str:
     """Kennung des Schlüssels (nicht geheim): zeigt, ob eine Prüfsumme mit dem heutigen Schlüssel prüfbar ist."""
     return hashlib.sha256(b"id\0" + _key()).hexdigest()[:8]
+
+
+# -- T50: Signatur der Abschlüsse (Ed25519) ------------------------------------------------------------------
+# Der Schlüssel folgt aus demselben Geheimnis wie die Prüfsummen: auf allen Pi gleich, nirgends gespeichert. Den
+# öffentlichen Schlüssel bekommt die Revisionsstelle; damit prüft sie jeden Abschluss ohne Pi (tools/archiv.py).
+SIG_KIND = "festpos-closing-v1"
+SIG_KIND_V2 = "festpos-closing-v2"     # zusätzlich Wechselgeld und Kartenbeträge (die Kasse rechnet damit)
+SIG_V2 = "v2:"                         # Vorsatz der Signatur: so weiss die Prüfung, welches Format galt
+SIGN_FROM = "sign_from"                # Einstellung: erster signierter Abschluss – danach fehlt keine Signatur
+
+
+def sign_epoch() -> int:
+    """T60: Schlüssel-Epoche – jede Übergabe an einen anderen Betreiber zählt sie hoch, damit jeder Betreiber einen
+    eigenen öffentlichen Schlüssel hat (die Prüfsummen der Kette bleiben, siehe app/uebergabe.py)."""
+    try:
+        from .core import rt
+    except ImportError:                                  # Werkzeuge ohne App: Epoche 0
+        return 0
+    if rt.store is None:                                 # ohne Datenbank (Werkzeuge, Tests ohne Store): Epoche 0
+        return 0
+    # Lesefehler nicht verschlucken: sonst würde ein Abschluss mit dem Schlüssel der Epoche 0 signiert
+    return max(0, int(rt.store.setting("sign_epoch", "0") or 0))
+
+
+def _sign_key(epoch: int | None = None):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    n = sign_epoch() if epoch is None else epoch
+    extra = f"\0epoch{n}".encode() if n else b""        # Epoche 0: derselbe Schlüssel wie vor T60
+    return Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"festpos-sign\0" + _key() + extra).digest())
+
+
+def public_key(epoch: int | None = None) -> bytes:
+    """Öffentlicher Prüfschlüssel der aktuellen (oder der genannten) Epoche."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    return _sign_key(epoch).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def fingerprint(pub: bytes | None = None) -> str:
+    """Fingerabdruck des öffentlichen Schlüssels zum Vergleichen auf Papier: 4 Gruppen à 4 Zeichen."""
+    h = hashlib.sha256(pub if pub is not None else public_key()).hexdigest()[:16].upper()
+    return " ".join(h[i:i + 4] for i in range(0, 16, 4))
+
+
+HEAD_V1 = ("id", "created_at", "period_from", "period_to", "first_order", "last_order", "orders", "gross_cents",
+           "storno_cents", "net_cents", "counted_cents", "expected_cents", "difference_cents")
+HEAD_V2 = HEAD_V1 + ("float_cents", "card_cents", "twint_cents", "other_cents")
+
+
+def closing_message(rec: dict, summary_json: str, csv_bytes: bytes, prev_sig: str | None, version: int = 2) -> bytes:
+    """Was signiert wird: Kopf des Abschlusses, SHA-256 von Auswertung und Bestell-CSV, Signatur des vorherigen
+    (Kette). Ohne Geheimnis nachrechenbar – tools/archiv.py macht dasselbe. Version 2 (Signatur «v2:…») nimmt
+    Wechselgeld und Kartenbeträge in den Kopf; ältere Abschlüsse bleiben mit Version 1 prüfbar."""
+    head = {k: rec.get(k) for k in (HEAD_V2 if version >= 2 else HEAD_V1)}
+    return canon({"kind": SIG_KIND_V2 if version >= 2 else SIG_KIND, "head": head,
+                  "summary": hashlib.sha256(summary_json.encode()).hexdigest(),
+                  "csv": hashlib.sha256(csv_bytes).hexdigest(), "prev": prev_sig})
+
+
+def sig_version(sig: str | None) -> int:
+    return 2 if (sig or "").startswith(SIG_V2) else 1
+
+
+def sign_closing(rec: dict, summary_json: str, csv_bytes: bytes, prev_sig: str | None) -> str:
+    import base64
+    return SIG_V2 + base64.b64encode(_sign_key().sign(closing_message(rec, summary_json, csv_bytes, prev_sig))).decode()
+
+
+def check_sig(pub: bytes, msg: bytes, sig: str | None) -> str:
+    """ok | bad | none (Abschluss vor T50). msg im Format, das sig_version(sig) nennt."""
+    if not sig:
+        return "none"
+    import base64
+    import binascii
+
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    try:
+        raw = sig.removeprefix(SIG_V2)
+        Ed25519PublicKey.from_public_bytes(pub).verify(base64.b64decode(raw, validate=True), msg)
+        return "ok"
+    except (InvalidSignature, ValueError, binascii.Error):
+        return "bad"
+
+
+def check_closing_sig(pub: bytes, rec: dict, summary_json: str, csv_bytes: bytes, prev_sig: str | None,
+                      signed_from: int | None = None, signed_before: bool = False) -> str:
+    """Signatur eines Abschlusses -> ok | bad | none. Ohne Signatur nur «none», wenn er vor dem ersten signierten
+    liegt (signed_from) und keiner davor signiert ist – sonst wurde sie entfernt: «bad»."""
+    sig = rec.get("sig")
+    if not sig:
+        late = signed_before or (signed_from is not None and int(rec["id"]) >= signed_from)
+        return "bad" if late else "none"
+    return check_sig(pub, closing_message(rec, summary_json, csv_bytes, prev_sig, sig_version(sig)), sig)
+
+
+def check_sigs(pub: bytes, closings: list[dict], csv_of, prev_sig: str | None = None,
+               signed_from: int | None = None) -> dict[int, str]:
+    """Signaturen einer lückenlosen Folge von Abschlüssen prüfen -> {Nummer: ok | bad | none}. csv_of(abschluss)
+    liefert die Bestell-CSV (Bytes); prev_sig = Signatur des Abschlusses vor dem ersten; signed_from = Nummer des
+    ersten signierten Abschlusses (falls bekannt)."""
+    import zlib
+    out: dict[int, str] = {}
+    signed = bool(prev_sig)
+    for c in sorted(closings, key=lambda x: int(x["id"])):
+        try:
+            out[int(c["id"])] = check_closing_sig(pub, c, c["summary"], csv_of(c), prev_sig, signed_from, signed)
+        except (KeyError, TypeError, ValueError, OSError, EOFError, zlib.error):   # CSV beschädigt
+            out[int(c["id"])] = "bad"
+        prev_sig = c.get("sig")
+        signed = signed or bool(prev_sig)
+    return out
+
+
+def unpack_csv(text: str) -> bytes:
+    """Bestell-CSV eines Abschlusses aus der Datenbank (base64(gzip))."""
+    import base64
+    import gzip
+    return gzip.decompress(base64.b64decode(text))
 
 
 def canon(obj) -> bytes:
@@ -59,6 +179,8 @@ def order_body(order: dict, items: list[dict]) -> dict:
                       for i in sorted(items, key=lambda x: (x.get("line_no") or 0, x["name"]))]}
     if order.get("device_cert"):            # erst ab 2026.10.10-21 – ältere Prüfsummen bleiben gültig
         body["cert"] = order["device_cert"]
+    if order.get("takeaway"):               # T52: nur bei Mitnehmen – ältere Prüfsummen bleiben gültig
+        body["takeaway"] = 1
     return body
 
 
@@ -139,6 +261,26 @@ def check_digest(stored: str | None, body: dict) -> str:
 
 
 # -- MWST -----------------------------------------------------------------------------------------------
+UID_RE = re.compile(r"^CHE-?(\d{3})\.?(\d{3})\.?(\d{3})(?:\s*(MWST|TVA|IVA|VAT))?$")
+UID_WEIGHTS = (5, 4, 3, 2, 7, 6, 5, 4)
+
+
+def uid_problem(number: str) -> str | None:
+    """T54: MWST-Nummer prüfen – nur als Warnung. None = in Ordnung (oder leer), sonst format | checksum | suffix.
+    Form CHE-123.456.789 MWST; Prüfziffer der UID: Gewichte 5,4,3,2,7,6,5,4, Modulo 11."""
+    n = " ".join((number or "").upper().split())
+    if not n:
+        return None
+    m = UID_RE.match(n)
+    if not m:
+        return "format"
+    digits = [int(x) for x in "".join(m.group(1, 2, 3))]
+    check = 11 - sum(d * w for d, w in zip(digits[:8], UID_WEIGHTS)) % 11
+    if check == 10 or (0 if check == 11 else check) != digits[8]:
+        return "checksum"
+    return None if m.group(4) else "suffix"
+
+
 def vat_enabled(store: Store) -> bool:
     return store.setting("vat_enabled", "0") == "1"
 

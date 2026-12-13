@@ -282,7 +282,7 @@ def cash_check(net: int, *, float_cents: int | None, counted: int | None, card: 
     """Bargeld laut Kasse = Wechselgeld + Umsatz + Trinkgeld − Karte − TWINT − Andere − Payrexx (T13, genau bekannt)
     − Trinkgeld ausbezahlt. Karte, TWINT und Payrexx enthalten ihr Trinkgeld (wie auf deren Abrechnung), darum zählt
     hier das ganze Trinkgeld. Differenz = gezählt − erwartet."""
-    # no_cash: Eigenverbrauch und Gutscheine (genau bekannt) – kein Geld in der Kasse
+    # no_cash: Eigenverbrauch, Gutscheine und Rechnungen (genau bekannt) – kein Geld in der Kasse
     expected = ((float_cents or 0) + net + (tip or 0) - (card or 0) - (twint or 0) - (other or 0) - (payrexx or 0)
                 - (tip_out or 0) - (no_cash or 0) + (depot or 0))   # F2: Depot-Saldo (ausgegeben − zurück)
     return expected, (None if counted is None else counted - expected)
@@ -290,7 +290,7 @@ def cash_check(net: int, *, float_cents: int | None, counted: int | None, card: 
 
 # -- CSV / Tagesabschluss ---------------------------------------------------------------------------------
 CSV_HEADER = ["typ", "nummer", "zeit", "tisch", "geraet_benutzer", "zahlart", "position", "produkt", "optionen",
-              "menge", "einzelpreis", "betrag", "mwst_satz", "grund", "pruefsumme"]
+              "menge", "einzelpreis", "betrag", "mwst_satz", "grund", "pruefsumme", "mitnehmen"]   # T52: neu am Schluss
 
 
 def period_csv(rows: dict, tip_list: list[dict] | None = None) -> bytes:
@@ -303,7 +303,13 @@ def period_csv(rows: dict, tip_list: list[dict] | None = None) -> bytes:
     for ci in rows["citems"]:
         lines_of[ci["cancellation_id"]].append(ci)
     buf = io.StringIO()
-    w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+    raw = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+
+    class _Pad:                                       # Zeilen ohne die neueren Spalten: leer auffüllen
+        @staticmethod
+        def writerow(row: list) -> None:
+            raw.writerow(row + [""] * (len(CSV_HEADER) - len(row)))
+    w = _Pad()
     w.writerow(CSV_HEADER)
     bp = lambda v: "" if v is None else f"{v / 100:.2f}"            # noqa: E731
     for o in rows["orders"]:
@@ -314,7 +320,7 @@ def period_csv(rows: dict, tip_list: list[dict] | None = None) -> bytes:
                 o.get("payment") or "", i.get("line_no") or "", i["name"],
                 ", ".join(x for x in (i.get("options"), i.get("note"), i.get("delivery")) if x), i["qty"],
                 money(i["price_cents"]), money(i["price_cents"] * i["qty"]), bp(i.get("vat_bp")), "",
-                o.get("digest") or "")])
+                o.get("digest") or "", "1" if o.get("takeaway") else "")])
     for c in rows["cancels"]:
         for ci in lines_of[c["id"]]:
             w.writerow([csv_cell(x) for x in (

@@ -233,3 +233,21 @@ def test_no_archive_without_closing_pdf(client, shop, monkeypatch):  # noqa: F81
     r = client.post("/api/admin/season/archive", auth=AUTH, json={"password": PW})
     assert r.status_code == 500 and "PDF" in r.json()["detail"]
     assert client.get("/api/admin/season", auth=AUTH).json()["pending"] is None
+
+
+def test_check_reminder_after_a_year(client):
+    """T51: Erinnerung, ein Archiv einmal im Jahr hochzuladen und zu prüfen."""
+    import json
+    import time
+
+    from app import saison
+    from app.core import rt
+    assert saison.check_due() is False                                   # noch nie eine Saison abgeschlossen
+    old = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 400 * 86400))
+    rt.store.execute("INSERT INTO settings(key,value) VALUES (?,?)", (saison.SEASON_KEY, json.dumps({"at": old})))
+    assert saison.check_due() is True
+    assert "season_check_due" in client.get("/api/admin/stats", auth=AUTH).json()["warnings"]
+    assert client.get("/api/admin/season", auth=AUTH).json()["check_due"] is True
+    rt.store.execute("INSERT INTO settings(key,value) VALUES (?,?)",
+                     (saison.CHECK_KEY, json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S")})))
+    assert saison.check_due() is False

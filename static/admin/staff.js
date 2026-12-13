@@ -5,7 +5,7 @@ import { $, api, can, esc, fmtTime, guard } from "./core.js";
 import { page, RENDER } from "./shell.js";
 import { editDialog } from "./dlg.js";
 
-const ROLE_KEY = { service: "admin.staff.role_service", storno: "admin.staff.role_storno", lead: "admin.staff.role_lead" };
+const ROLE_KEY = { service: "admin.staff.role_service", storno: "admin.staff.role_storno", gate: "admin.staff.role_gate", lead: "admin.staff.role_lead" };
 const STATE_KEY = { active: "admin.staff.state_active", pending: "admin.staff.state_pending", blocked: "admin.staff.state_blocked" };
 const isAdmin = () => can("admin");
 const roleSel = (sel) => `<select name="role">${Object.keys(ROLE_KEY).filter((r) => r !== "lead" || isAdmin() || sel === "lead")
@@ -15,8 +15,7 @@ RENDER.staff = async () => {
   const d = await guard(() => api("GET", "/staff"));
   if (!d || page !== "staff") return;
   const pend = d.people.filter((p) => p.state === "pending"), rest = d.people.filter((p) => p.state !== "pending");
-  $("#main").innerHTML = `<div class="head-row"><h2>${th("admin.nav.staff")}</h2>
-      <button type="button" class="btn pri" id="staff-add">${th("admin.staff.add_btn")}</button></div>
+  $("#main").innerHTML = `<h2>${th("admin.nav.staff")}</h2>
     ${d.on ? "" : `<div class="warnbox"><p>${th("admin.staff.off_box")}</p>
       <a class="btn sm" href="#pos/app" data-page="pos/app">${th("admin.staff.to_settings")}</a></div>`}
     ${pend.length ? `<div class="card"><h3>${th("admin.staff.pending_h", { count: pend.length })}</h3>
@@ -24,7 +23,8 @@ RENDER.staff = async () => {
         <td class="hint">${esc(fmtTime(p.created_at))}</td>
         <td class="acts"><button class="btn sm s-reject">${th("admin.staff.reject")}</button>
           <button class="btn sm pri s-approve">${th("admin.staff.approve")}</button></td></tr>`).join("")}</tbody></table></div>` : ""}
-    <div class="card"><h3>${th("admin.staff.list", { count: rest.length })}</h3>
+    <div class="card"><div class="card-head"><h3>${th("admin.staff.list", { count: rest.length })}</h3>
+      <button type="button" class="btn sm pri" id="staff-add">${th("admin.staff.add_btn")}</button></div>
       ${rest.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>${th("admin.staff.name")}</th><th>${th("admin.staff.short")}</th>
         <th>${th("admin.staff.role")}</th><th>${th("admin.staff.state")}</th><th>${th("admin.staff.last_login")}</th>
         <th class="num">${th("admin.staff.tabs")}</th><th></th></tr></thead><tbody>

@@ -4,11 +4,13 @@
    Liste: Rolle und «Im Einsatz» direkt; alles andere in der Geräteansicht («Bearbeiten»). Ab Festleitung;
    entsperren und löschen nur Admin, die Einstellungen für alle stehen im Reiter «Einstellungen» (settings.js). */
 import { $, $$, api, can, esc, flash, fmtDate, fmtTime, guard, NET, netEx, netKnown, toast } from "./core.js";
-import { inDays, pageHead, RENDER, view } from "./shell.js";
+import { watchForm } from "./savebar.js";
+import { inDays, leaveOk, pageHead, RENDER, view } from "./shell.js";
 import { apkVersion, FULLY, fullyCa, fullyCert, fullyCheck, fullyCmd, fullyDeviceCert, fullyRestart, fullySettings,
   fullyState, fullyUpdate, fullyWebUrl, fullyWhitelist, pushApk, setFully, webState, webWarn } from "./fully.js";
 import { adding, countdown, pairText, roleSelect, startAdd } from "./device_add.js";
 import { loadTime, USB_ST, usbHow, waitUsb } from "./clock.js";
+import { FN, fnCell, fnFailed, loadFn, openFn, setFn } from "./funktionen.js";
 
 // Vergleichsform eines Namens (wie der Server, device_ids.norm): ohne Gross-/Kleinschreibung, Leerzeichen zusammengefasst
 export const nameKey = (name) => String(name || "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
@@ -121,11 +123,12 @@ let LOADS = 0;                                          // nur der neueste Ladev
 RENDER.devices = async () => {
   if (adding()) return;                                 // Ablauf «Gerät hinzufügen» läuft: nicht überzeichnen
   const run = ++LOADS;
-  const [d, st, fullyNow, apk, tap] = await Promise.all([guard(() => api("GET", "/devices")), guard(() => api("GET", "/settings")),
+  const [d, st, fullyNow, apk, tap, fn] = await Promise.all([guard(() => api("GET", "/devices")), guard(() => api("GET", "/settings")),
     api("GET", "/fully").catch(() => null), api("GET", "/fully/apk").catch(() => null),
-    can("admin") ? api("GET", "/payrexx").catch(() => null) : null]);
+    can("admin") ? api("GET", "/payrexx").catch(() => null) : null, loadFn()]);
   if (!d || !st || view !== "devices") return;         // inzwischen andere Seite/anderer Reiter (REV-048)
   if (run !== LOADS || adding()) return;               // ein neuerer Ladevorgang oder «Gerät hinzufügen» hat übernommen
+  setFn(fn);
   setFully(fullyNow || { password_set: false, port: 2323, results: {} });
   APK = apk;
   TAP = tap;
@@ -140,12 +143,15 @@ RENDER.devices = async () => {
 // ------------------------------------------------------------------ Liste
 function drawList() {
   const list = DEVS.filter((x) => !x.blocked), blocked = DEVS.filter((x) => x.blocked);
-  $("#main").innerHTML = `${pageHead(`<button type="button" class="btn pri" id="dev-add">${th("admin.devices.add")}</button>`)}
+  $("#main").innerHTML = `${pageHead()}
     ${INFO.enabled ? "" : `<div class="card"><p class="err">${th("admin.devices.certs_off")}</p></div>`}
     ${apkBox()}
+    ${FN?.failed ? `<div class="card">${fnFailed()}</div>` : ""}
     ${list.some((x) => x.dup) ? `<div class="warnbox" id="dev-dup"><p>${th("admin.devices.dup_hint", { count: list.filter((x) => x.dup).length })}</p></div>` : ""}
-    <div class="card">${list.length ? `<div class="scroll"><table class="tbl devtbl"><thead><tr><th>${th("admin.devices.name_col")}</th>
-        <th>${th("admin.devices.fixed_ip")}</th><th>${th("admin.devices.cert_col")}</th><th>${th("admin.devices.role")}</th>
+    <div class="card"><div class="card-head"><h3>${th("admin.devices.list_title", { count: list.length })}</h3>
+      <button type="button" class="btn sm pri" id="dev-add">${th("admin.devices.add")}</button></div>
+      ${list.length ? `<div class="scroll"><table class="tbl devtbl"><thead><tr><th>${th("admin.devices.name_col")}</th>
+        <th>${th("admin.devices.fixed_ip")}</th><th>${th("admin.fn.col")}</th><th>${th("admin.devices.cert_col")}</th><th>${th("admin.devices.role")}</th>
         <th>${th("admin.common.in_use")}</th><th></th></tr></thead><tbody>
       ${list.map((x) => { const [cls, txt] = certState(x, INFO.warn_days); return `<tr data-key="${esc(x.key)}">
         <td class="d-name"><button type="button" class="linklike dev-link" data-open="${esc(x.key)}"><b>${esc(x.name)}</b></button>
@@ -153,6 +159,7 @@ function drawList() {
           ${x.phone?.fully_pin && webWarn(x.phone.ip) ? `<span class="status bad web-warn">${th("admin.devices.web_warn")}</span>` : ""}
           ${x.dup ? `<span class="status bad dup">${th("admin.devices.dup")}</span>` : ""}${macTag(x)}${testTag(x)}</td>
         <td class="d-ip${x.phone ? "" : " none"}">${esc(x.phone?.ip || "–")}</td>
+        ${fnCell(x)}
         <td class="d-cert"><span class="status ${cls}">${esc(txt)}</span>${renewNote(x, true)}</td>
         <td class="d-role">${x.cert && !x.cert.revoked_at ? roleSelect(x.role, `data-role="${esc(x.key)}" aria-label="${th("admin.devices.role")}"`) : "–"}</td>
         <td class="d-act"><label class="sw" title="${x.phone ? "" : th("admin.devices.active_needs_ip")}"><input type="checkbox" data-active="${esc(x.key)}"
@@ -160,7 +167,7 @@ function drawList() {
           <span class="sw-txt">${th("admin.common.in_use")}</span></label></td>
         <td class="d-edit"><button type="button" class="btn sm" data-open="${esc(x.key)}">${th("admin.devices.edit")}</button></td></tr>`; }).join("")}
       </tbody></table></div>` : `<p class="hint">${th("admin.devices.none")}</p>`}
-      <p class="hint">${th("admin.devices.list_hint")}</p><p class="hint">${th("admin.devices.role_hint")}</p></div>
+      <p class="hint">${th("admin.devices.list_hint")}</p><p class="hint">${th("admin.fn.list_hint")}</p><p class="hint">${th("admin.devices.role_hint")}</p></div>
     ${blocked.length ? `<details class="card set-card"><summary><h3>${th("admin.devices.blocked_title", { count: blocked.length })}</h3></summary>
       <p class="hint">${th("admin.devices.blocked_hint")}</p>
       <ul class="plainlist">${blocked.map((x) => `<li><b>${esc(x.name)}</b>${x.phone?.ip ? ` (${esc(x.phone.ip)})` : ""} – ${th("admin.devices.revoked_at", { time: fmtTime(x.cert.revoked_at) })}
@@ -291,7 +298,7 @@ const testTag = (x) => (x.test ? ` <span class="status pending">${th("admin.devi
 function quick(x) {
   const role = x.cert && !x.cert.revoked_at, act = !!x.phone;
   if (!role && !act) return "";
-  return `<div class="form dev-quick">
+  return `<div class="form dev-quick" data-nowatch>
     ${role ? `<label>${th("admin.devices.role")}${roleSelect(x.role, `data-role="${esc(x.key)}"`)}</label>` : ""}
     ${act ? `<label class="sw"><input type="checkbox" data-active="${esc(x.key)}" ${x.phone.active !== false ? "checked" : ""}><i aria-hidden="true"></i>
       <span class="sw-txt">${th("admin.common.in_use")}</span></label>` : ""}</div>`;
@@ -457,27 +464,29 @@ function bindPin(x) {
     e.preventDefault();
     const pin = e.target.pin.value.trim();
     if (!/^\d{4,8}$/.test(pin)) return toast(t("admin.devices.pin_digits"), true);
-    if (await guard(() => api("PUT", "/devices/pin", { device: x.dev, pin }), t("admin.devices.pin_saved", { name: x.name }))) RENDER.devices();
+    if (await guard(() => api("PUT", "/devices/pin", { device: x.dev, pin }), t("admin.devices.pin_saved", { name: x.name }))) { pinW?.saved([], e); RENDER.devices(); }
   });
   $("#dev-pin-del")?.addEventListener("click", async () => {
     if (!confirm(t("admin.devices.pin_remove_q", { name: x.name }))) return;
     if (await guard(() => api("PUT", "/devices/pin", { device: x.dev }), t("admin.devices.pin_removed"))) RENDER.devices();
   });
+  const pinW = watchForm($("#dev-pin-form"), $("#dev-pin-form button:not([type=button])"), { key: `dev-pin:${x.key}` });
 }
 function bindDetail(x) {
   bindPin(x);
   const redraw = () => RENDER.devices();
-  $("[data-close]").addEventListener("click", () => { OPEN = null; RENDER.devices(); scrollTo(0, 0); });
+  $("[data-close]").addEventListener("click", () => { if (!leaveOk()) return; OPEN = null; RENDER.devices(); scrollTo(0, 0); });
   $("#dev-data").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, name = f.name.value.trim(), ip = f.ip.value.trim();
-    if (x.cert && name !== x.name) return renameCert(x, name, ip);
+    if (x.cert && name !== x.name) return renameCert(x, name, ip, () => dataW?.saved([], e));
     if (!ip && !x.phone) return toast(t("admin.devices.ip_needed"), true);
     if (!ip && !confirm(t("admin.devices.ip_remove_q", { name: x.name }))) return;
     const ok = await guard(() => api("PUT", "/devices/phone", x.phone ? { id: x.phone.id, name, ip, active: x.phone.active !== false }
       : { name, ip, active: true, cert: x.dev }), t("admin.common.saved"));
-    if (ok) { OPEN = x.key; redraw(); }
+    if (ok) { dataW?.saved([], e); OPEN = x.key; redraw(); }
   });
+  const dataW = watchForm($("#dev-data"), $("#dev-data .btn.pri"), { key: `dev-data:${x.key}` });   // pro Gerät
   $("#dev-newcert").addEventListener("click", async (e) => {
     if (!(x.phone?.fully_pin && x.cert && certValid(x.cert))) return newCert(x, x.name);
     // Fully: wie die Automatik über die Fernverwaltung – nichts abtippen, das alte gilt, bis das Handy das neue benutzt
@@ -545,14 +554,15 @@ async function newCert(x, name) {
 }
 // Umbenennen eines Geräts mit Zertifikat (T1): der Name steht im Zertifikat – neues Zertifikat mit dem neuen Namen als
 // Erneuerung (gleiches Gerät, Rolle bleibt). Mit Fully kommt es von selbst aufs Handy, sonst per QR-Code.
-async function renameCert(x, name, ip) {
+// saved: nach dem Erfolg aufrufen – das Formular gilt dann als gespeichert (kein zweites Zertifikat per Speichern-Balken)
+async function renameCert(x, name, ip, saved) {
   if (!confirm(t("admin.devices.rename_confirm", { old: x.name, name }))) return;
   if (x.phone && !await guard(() => api("PUT", "/devices/phone", { id: x.phone.id, name, ip: ip || x.phone.ip, active: x.phone.active !== false }))) return;
-  if (x.phone?.fully_pin) {
-    await fullyDeviceCert({ name, ip: ip || x.phone.ip }, false);
+  if (x.phone?.fully_pin) {                           // Zertifikat fehlgeschlagen: der Name bleibt zum nochmals Versuchen
+    if (await fullyDeviceCert({ name, ip: ip || x.phone.ip }, false)) saved();
     return RENDER.devices();
   }
-  if (await newCert(x, name)) toast(t("admin.devices.renamed_scan", { name }));
+  if (await newCert(x, name)) { saved(); toast(t("admin.devices.renamed_scan", { name })); }
 }
 // Löschen (Admin): gültiges Zertifikat sperren (Rückfrage, Standard ja), abgelaufene entfernen, Eintrag mit
 // Fully-Zugang aus der Statusanzeige nehmen. Ein gesperrtes Zertifikat bleibt (Sperrliste) – unter «Gesperrt».
@@ -612,6 +622,8 @@ function askDelete(x, valid) {
 // Ein Handler pro Ereignis für die Seite (sie zeichnet sich selbst neu: keine doppelten Listener)
 document.addEventListener("click", async (e) => {
   if (view !== "devices") return;
+  const fn = e.target.closest("#main [data-fn]");
+  if (fn) { openFn(fn.dataset.fn, () => RENDER.devices()); return; }
   const o = e.target.closest("#main [data-open]");
   if (o) { OPEN = o.dataset.open; RENDER.devices(); scrollTo(0, 0); return; }
   const rm = e.target.closest("#main [data-remove]");

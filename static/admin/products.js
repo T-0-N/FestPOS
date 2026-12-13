@@ -18,7 +18,8 @@ async function loadBase() {
   const [products, categories, printers, settings] = await Promise.all([api("GET", "/products"), api("GET", "/categories"),
     api("GET", "/printers"), api("GET", "/settings")]);
   const times = String(settings.delivery_times || t("admin.settings.delivery_default")).split(",").map((x) => x.trim()).filter(Boolean);
-  CACHE = { products, categories, printers, times, vat: settings.vat_enabled === "1", settings };
+  CACHE = { products, categories, printers, times, vat: settings.vat_enabled === "1", settings,
+    take: settings.vat_enabled === "1" && settings.takeaway_enabled === "1" };      // T52: Satz beim Mitnehmen
   return true;
 }
 const opts = (list, sel, empty = "–") => `<option value="">${esc(empty)}</option>` +
@@ -29,7 +30,7 @@ const thumbHTML = (p) => `<span class="thumbwrap"><label class="thumb" title="${
 
 RENDER.products = async () => {
   if (!await guard(loadBase)) return;
-  const { products, categories, printers, vat } = CACHE;
+  const { products, categories, printers, vat, take } = CACHE;
   const catName = (id) => categories.find((c) => c.id === id)?.name || t("admin.products.no_category");
   if (can("catalog")) await Promise.all([loadPrices(products, categories), loadMenus(products)]);   // F7: Zeitpreise, Menüs
   if (page !== "products") return;                     // inzwischen andere Seite (REV-048)
@@ -37,17 +38,24 @@ RENDER.products = async () => {
   const prodVat = (p) => `<select name="vat" data-f="vat" aria-label="${th("admin.vat.col")}">
     <option value="">${th("admin.vat.like_category", { name: vatName(catVat(p.category_id)) })}</option>
     ${VAT_OPTS.map(([v, k]) => `<option value="${v}" ${p.vat_code === v ? "selected" : ""}>${th(k)}</option>`).join("")}</select>`;
+  // T52: Satz beim Mitnehmen – leer = wie Kategorie (beim Mitnehmen), sonst wie vor Ort
+  const catTake = (id) => categories.find((c) => c.id === id)?.vat_code_takeaway || "";
+  const prodTake = (p) => `<select name="vat_take" data-f="vat_take" aria-label="${th("admin.vat.takeaway_col")}">
+    <option value="">${catTake(p.category_id) ? th("admin.vat.like_category", { name: vatName(catTake(p.category_id)) })
+      : th("admin.vat.like_here", { name: vatName(p.vat_code || catVat(p.category_id)) })}</option>
+    ${VAT_OPTS.map(([v, k]) => `<option value="${v}" ${p.vat_code_takeaway === v ? "selected" : ""}>${th(k)}</option>`).join("")}</select>`;
   const printerName = (id) => printers.find((x) => x.id === id)?.name || t("admin.products.default_printer");
   // T28 Stufe 2: eine kompakte Zeile pro Produkt; Kleines darunter (Optionen, Lieferzeit, Bestand, Einzelbon)
   const sub = (p) => [optSummary(p.options) !== "–" ? `${th("admin.products.options")}: ${optSummary(p.options)}` : "",
     p.delivery ? `${th("admin.products.delivery")}: ${delivSummary(p)}` : "",
     stockSummary(p) !== "–" ? `${th("admin.stock.col")}: ${stockSummary(p)}` : "",
-    p.single_ticket ? th("admin.products.single") : "", vat && p.vat_code ? th(VAT_OPTS.find(([v]) => v === p.vat_code)?.[1] || "admin.vat.col") : ""]
+    p.single_ticket ? th("admin.products.single") : "", vat && p.vat_code ? th(VAT_OPTS.find(([v]) => v === p.vat_code)?.[1] || "admin.vat.col") : "",
+    take && p.vat_code_takeaway ? th("admin.vat.takeaway_short", { name: vatName(p.vat_code_takeaway) }) : ""]
     .filter(Boolean).join(" · ");
-  $("#main").innerHTML = `<div class="head-row"><h2>${th("admin.nav.products")}</h2>
-      <button type="button" class="btn pri" id="prod-add" data-in="products">${th("admin.products.add_btn")}</button></div>${tabBar("products")}
+  $("#main").innerHTML = `<h2>${th("admin.nav.products")}</h2>${tabBar("products")}
     <div class="card" data-in="products"><div class="card-head"><h3>${th("admin.products.pricelist", { count: products.length })}</h3>
-      ${products.length > 1 || categories.length > 1 ? `<button type="button" class="btn sm" id="sortaz">${th("admin.products.sort_az")}</button>` : ""}</div>
+      <span class="card-acts">${products.length > 1 || categories.length > 1 ? `<button type="button" class="btn sm" id="sortaz">${th("admin.products.sort_az")}</button>` : ""}
+        <button type="button" class="btn sm pri" id="prod-add">${th("admin.products.add_btn")}</button></span></div>
       ${products.length ? `<div class="scroll"><table class="tbl ptbl" id="ptable"><thead><tr><th></th>
         <th>${th("admin.products.image")}</th><th>${th("admin.products.name")}</th><th class="num">${th("admin.products.price")}</th>
         <th>${th("admin.products.color")}</th><th>${th("admin.products.printer")}</th><th>${th("admin.products.active")}</th><th></th></tr></thead><tbody>
@@ -56,7 +64,7 @@ RENDER.products = async () => {
           ${gripCell(th("admin.products.grip"))}
           <td class="pimg">${thumbHTML(p)}</td>
           <td class="p-cell"><b class="p-name">${esc(p.name)}</b>${sub(p) ? `<small>${sub(p)}</small>` : ""}</td>
-          <td class="num p-price">${chf(p.price_cents)}</td>
+          <td class="num p-price">${chf(p.price_cents)}${p.by_weight ? ` <small>${th("admin.products.per_kg")}</small>` : ""}</td>
           <td class="pcolor">${colorCell(p, categories)}</td>
           <td class="p-prn">${esc(printerName(p.printer_id))}</td>
           <td><label class="sw"><input type="checkbox" data-f="active" ${p.active ? "checked" : ""}><i aria-hidden="true"></i>
@@ -67,12 +75,14 @@ RENDER.products = async () => {
       : `<p class="hint">${th("admin.products.none")}</p>`}
     </div>
     <div class="card" data-in="categories"><h3>${th("admin.products.categories")}</h3>
-      <div class="scroll"><table class="tbl" id="ctable"><thead><tr><th></th><th>${th("admin.products.name")}</th><th>${th("admin.products.color")}</th>${vat ? `<th>${th("admin.vat.col")}</th>` : ""}<th></th></tr></thead><tbody>
+      <div class="scroll"><table class="tbl" id="ctable"><thead><tr><th></th><th>${th("admin.products.name")}</th><th>${th("admin.products.color")}</th>${vat ? `<th>${th(take ? "admin.vat.here_col" : "admin.vat.col")}</th>` : ""}${take ? `<th>${th("admin.vat.takeaway_col")}</th>` : ""}<th></th></tr></thead><tbody>
         ${categories.map((c) => `<tr data-id="${c.id}">${gripCell(th("admin.products.grip"))}
           <td><input class="name" data-f="name" value="${esc(c.name)}" maxlength="32"></td>
           <td class="ccolor">${catColorCell(c, categories)}</td>
           ${vat ? `<td><select data-f="vat_code" aria-label="${th("admin.vat.col")}">${VAT_OPTS.map(([v, k]) =>
             `<option value="${v}" ${(c.vat_code || "normal") === v ? "selected" : ""}>${th(k)}</option>`).join("")}</select></td>` : ""}
+          ${take ? `<td><select data-f="vat_take" aria-label="${th("admin.vat.takeaway_col")}"><option value="">${th("admin.vat.like_here_short")}</option>${VAT_OPTS.map(([v, k]) =>
+            `<option value="${v}" ${c.vat_code_takeaway === v ? "selected" : ""}>${th(k)}</option>`).join("")}</select></td>` : ""}
           <td><button class="btn sm danger" data-delcat="${c.id}">${th("admin.common.delete")}</button></td></tr>`).join("")}
       </tbody></table></div>
       <form class="form" id="newcat" style="margin-top:12px">
@@ -100,19 +110,23 @@ RENDER.products = async () => {
         <label>${th("admin.products.price_chf")}<input name="price" required inputmode="decimal" placeholder="6.50" value="${p ? chf(p.price_cents).replace("'", "") : ""}" style="width:100px"></label>
         <label>${th("admin.products.category")}<select name="category_id">${opts(categories, p ? p.category_id : categories[0]?.id)}</select></label>
         <label>${th("admin.products.printer")}<select name="printer_id">${opts(printers, p?.printer_id ?? null, t("admin.products.default_printer"))}</select></label>
-        ${vat && p ? `<label>${th("admin.vat.col")}${prodVat(p)}</label>` : ""}
+        ${vat && p ? `<label>${th(take ? "admin.vat.here_col" : "admin.vat.col")}${prodVat(p)}</label>` : ""}
+        ${take && p ? `<label>${th("admin.vat.takeaway_col")}${prodTake(p)}</label>` : ""}
         <label class="check"><input type="checkbox" name="single" ${p?.single_ticket ? "checked" : ""}> ${th("admin.products.single_long")}</label>
+        <label class="check"><input type="checkbox" name="weight" ${p?.by_weight ? "checked" : ""}> ${th("admin.products.weight_long")}</label>
+        <label>${th("admin.products.ean")}<input name="ean" inputmode="numeric" maxlength="20" placeholder="7610000123451" value="${esc(p?.ean || "")}" style="width:170px"></label>
       </div>
       ${p ? `<div class="form p-more">
         <button type="button" class="btn" data-more="opts" title="${th("admin.products.options_edit")}">${th("admin.products.options")}: ${optSummary(p.options)}</button>
         <button type="button" class="btn" data-more="deliv" title="${th("admin.products.delivery_edit")} – ${th("admin.products.delivery_title")}">${th("admin.products.delivery")}: ${delivSummary(p)}</button>
-        <button type="button" class="btn" data-more="stock" title="${th("admin.stock.edit")} – ${th("admin.stock.col_title")}">${th("admin.stock.col")}: ${stockSummary(p)}</button></div>` : ""}
-      <p class="hint">${th("admin.products.new_hint")}</p>`,
+        <button type="button" class="btn" data-more="stock" title="${th("admin.stock.edit")} – ${th("admin.stock.col_title")}">${th("admin.stock.col")}: ${stockSummary(p)}</button>
+        <button type="button" class="btn" data-more="info">${th("admin.allergen.btn")}: ${infoSummary(p)}</button></div>` : ""}
+      <p class="hint">${th("admin.products.new_hint")}</p><p class="hint">${th("admin.products.weight_hint")}</p><p class="hint">${th("admin.products.ean_hint")}</p>`,
     extra: p ? `<button type="button" class="btn danger" data-a="del">${th("admin.common.delete")}</button>` : "",
     onOpen: (dlg) => {
       dlg.querySelectorAll("[data-more]").forEach((b) => b.addEventListener("click", () => {
         dlg.close();
-        ({ opts: openOptions, deliv: openDelivery, stock: openStock })[b.dataset.more](p);
+        ({ opts: openOptions, deliv: openDelivery, stock: openStock, info: openInfo })[b.dataset.more](p);
       }));
       dlg.querySelector('[data-a="del"]')?.addEventListener("click", async () => {
         if (!confirm(t("admin.products.delete_confirm", { name: p.name }))) return;
@@ -123,7 +137,8 @@ RENDER.products = async () => {
       const price = parsePrice(f.price.value);
       if (price == null) { toast(t("admin.products.price_unreadable"), true); return false; }
       const body = { name: f.name.value.trim(), price_cents: price, category_id: +f.category_id.value || null,
-        printer_id: +f.printer_id.value || null, single_ticket: f.single.checked };
+        printer_id: +f.printer_id.value || null, single_ticket: f.single.checked, by_weight: f.weight.checked,
+        ean: f.ean.value.trim() };
       if (!p) {
         const ok = await guard(() => api("POST", "/products", { ...body, sort: Math.max(0, ...products.map((x) => x.sort)) + 1 }),
           t("admin.products.created"));
@@ -132,8 +147,10 @@ RENDER.products = async () => {
       }
       const ok = await guard(() => api("PUT", `/products/${p.id}`, { ...body, active: !!p.active, sort: p.sort }), t("admin.common.saved"));
       if (!ok) return false;
-      if (f.vat && (f.vat.value || null) !== (p.vat_code || null)) {
-        if (!await guard(() => api("PUT", `/products/${p.id}/vat`, { vat_code: f.vat.value || null }))) return false;
+      const takeChanged = f.vat_take && (f.vat_take.value || null) !== (p.vat_code_takeaway || null);
+      if (f.vat && ((f.vat.value || null) !== (p.vat_code || null) || takeChanged)) {
+        const vb = { vat_code: f.vat.value || null, ...(f.vat_take ? { vat_code_takeaway: f.vat_take.value || null } : {}) };
+        if (!await guard(() => api("PUT", `/products/${p.id}/vat`, vb))) return false;
       }
       RENDER.products();
       return true;
@@ -195,11 +212,14 @@ RENDER.products = async () => {
     const body = { name: $('[data-f="name"]', tr).value.trim(), color, sort: c?.sort ?? 0 };
     const vsel = $('[data-f="vat_code"]', tr);
     if (vsel) body.vat_code = vsel.value === "normal" ? null : vsel.value;
+    const tsel = $('[data-f="vat_take"]', tr);
+    if (tsel) body.vat_code_takeaway = tsel.value || null;
     if (await guard(() => api("PUT", `/categories/${id}`, body))) {
       flash(e.target);
       if (c) Object.assign(c, { name: body.name, color: body.color, sort: body.sort });
       refreshColors(products, categories);           // Farben hängen auch von der Reihenfolge ab
       if (vsel && c) c.vat_code = body.vat_code;
+      if (tsel && c) c.vat_code_takeaway = body.vat_code_takeaway;
     }
   });
   // Reihenfolge per Drag & Drop (Griff ⠿) oder ↑/↓: Produkte nur innerhalb ihrer Kategorie
@@ -273,6 +293,46 @@ function stockSummary(p) {
   if (p.stock == null) return "–";
   const low = p.stock_warn != null && p.stock <= p.stock_warn;
   return low ? `<span class="status pending">${esc(p.stock)}</span>` : esc(p.stock);
+}
+// T56/T57: Allergene (14 Hauptallergene) und Altersgrenze – Angaben des Veranstalters
+const ALLERGENS = { gluten: "common.allergen.gluten", crustaceans: "common.allergen.crustaceans", eggs: "common.allergen.eggs",
+  fish: "common.allergen.fish", peanuts: "common.allergen.peanuts", soy: "common.allergen.soy", milk: "common.allergen.milk",
+  nuts: "common.allergen.nuts", celery: "common.allergen.celery", mustard: "common.allergen.mustard", sesame: "common.allergen.sesame",
+  sulphites: "common.allergen.sulphites", lupin: "common.allergen.lupin", molluscs: "common.allergen.molluscs" };
+function infoSummary(p) {
+  const al = p.allergens == null ? t("admin.allergen.state_unknown") : p.allergens === "" ? t("admin.allergen.state_none")
+    : p.allergens.split(",").map((c) => t(ALLERGENS[c] || c)).join(", ");
+  return esc(al + (p.min_age ? ` · ${t("common.age.limit", { age: p.min_age })}` : ""));
+}
+function openInfo(p) {
+  const known = p.allergens != null, set = new Set((p.allergens || "").split(",").filter(Boolean));
+  editDialog({
+    title: th("admin.allergen.title", { name: p.name }),
+    body: `<div id="infoform">
+      <label class="check"><input type="radio" name="mode" value="unknown" ${known ? "" : "checked"}> ${th("admin.allergen.state_unknown")}</label>
+      <label class="check"><input type="radio" name="mode" value="none" ${known && !set.size ? "checked" : ""}> ${th("admin.allergen.state_none")}</label>
+      <label class="check"><input type="radio" name="mode" value="list" ${set.size ? "checked" : ""}> ${th("admin.allergen.state_list")}</label>
+      <fieldset class="form plain" id="allergens" style="margin:6px 0 10px 24px">
+        ${Object.entries(ALLERGENS).map(([c, k]) => `<label class="check"><input type="checkbox" name="al" value="${c}" ${set.has(c) ? "checked" : ""}> ${th(k)}</label>`).join("")}
+      </fieldset>
+      <div class="form"><label>${th("admin.allergen.age")}<select name="age">
+        <option value="">${th("admin.allergen.age_none")}</option>
+        <option value="16" ${p.min_age === 16 ? "selected" : ""}>${th("admin.allergen.age_16")}</option>
+        <option value="18" ${p.min_age === 18 ? "selected" : ""}>${th("admin.allergen.age_18")}</option></select></label></div>
+      <p class="hint">${th("admin.allergen.hint")}</p></div>`,
+    onOpen: (dlg) => {
+      const f = $("#infoform", dlg), sync = () => { $("#allergens", dlg).disabled = f.querySelector("[name=mode]:checked").value !== "list"; };
+      f.addEventListener("change", sync); sync();
+    },
+    onSave: async (f) => {
+      const mode = f.querySelector("[name=mode]:checked").value;
+      const list = [...f.querySelectorAll("[name=al]:checked")].map((x) => x.value);
+      const allergens = mode === "unknown" ? null : mode === "none" ? [] : list;
+      const ok = await guard(() => api("PUT", `/products/${p.id}/info`, { allergens, min_age: +f.age.value || null }), t("admin.common.saved"));
+      if (ok) RENDER.products();
+      return !!ok;
+    },
+  });
 }
 function openStock(p) {
   const dlg = document.createElement("dialog");

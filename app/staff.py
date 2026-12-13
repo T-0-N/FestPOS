@@ -2,7 +2,7 @@
 PIN fürs Gerät (Verwaltung › Kasse & App › Bestell-App › PIN-Sperre › «Persönliche Anmeldung», Einstellung staff_login).
 
 Personal (Tabelle staff): Vorname, Kürzel (2–6 Zeichen, eindeutig), Rolle (service = Bedienung, storno = Bedienung +
-Storno, lead = Festleitung), PIN (scrypt über HMAC mit dem Kassenbuch-Schlüssel – eine Sicherung allein genügt nicht
+Storno, lead = Festleitung, gate = Einlass: nur Tickets und Freibillette prüfen), PIN (scrypt über HMAC mit dem Kassenbuch-Schlüssel – eine Sicherung allein genügt nicht
 zum Raten), Zustand (active | pending = «Neu hier?», wartet auf Freigabe | blocked).
 
 Erfassen direkt am Handheld:
@@ -52,8 +52,12 @@ from .store import Store, StoreError, now_iso
 router = APIRouter()                                     # Handy (Gerätezertifikat)
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
 
-ROLES = ("service", "storno", "lead")
-LEAD_GRANTS = ("service", "storno")                      # was die Festleitung am Handheld vergeben darf
+ROLES = ("service", "storno", "lead", "gate")            # gate = Einlass: darf nur Tickets und Freibillette prüfen
+LEAD_GRANTS = ("service", "storno", "gate")              # was die Festleitung am Handheld vergeben darf
+# Rolle «Einlass» (T88): gesperrt sind Bestellen, Kassieren, offene Tische und die Ticketkasse – nur Prüfen bleibt
+GATE_BLOCKED = ("/api/orders", "/api/tickets/", "/api/tabs", "/api/stock", "/api/depot", "/api/kds", "/api/kunde",
+                "/api/phone/payrexx", "/api/phone/products", "/api/phone/kunde")
+GATE_ALLOWED = ("/api/tickets/check", "/api/tickets/gate")
 NAME_RE = r"^[^\x00-\x1f\x7f<>]{1,30}$"
 SHORT_RE = r"^[0-9A-Za-zÄÖÜäöü]{2,6}$"
 HEADER = "X-Festpos-Staff"
@@ -308,6 +312,24 @@ def current() -> dict | None:
     """Die angemeldete Person dieser Anfrage (nur mit gültigem Ausweis)."""
     v = _CUR.get()
     return v.get("staff") if v else None
+
+
+def is_gate() -> bool:
+    """Ist die angemeldete Person dieser Anfrage in der Rolle «Einlass»?"""
+    s = current()
+    return bool(s) and s.get("role") == "gate"
+
+
+def gate_forbidden(path: str) -> bool:
+    """Rolle «Einlass»: diese Adresse ist gesperrt (Bestellen, Kassieren, Ticketkasse …)."""
+    return path not in GATE_ALLOWED and path.startswith(GATE_BLOCKED)
+
+
+def gate_token(store: Store, token: str | None) -> bool:
+    """Ausweis in einer Bestellung (auch aus dem Ausgang) gehört einer Person mit der Rolle «Einlass» – die darf weder
+    bestellen noch verkaufen, auch nicht über den Ausweis im Inhalt statt in der Kopfzeile."""
+    p = read_token(token) if mode_on(store) else None
+    return bool(p) and store.scalar("SELECT role FROM staff WHERE id=?", (p["s"],)) == "gate"
 
 
 def role_override(store: Store) -> str | None:

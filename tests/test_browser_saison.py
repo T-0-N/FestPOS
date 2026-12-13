@@ -61,6 +61,11 @@ def test_archive_download_upload_and_close(server, browser, tmp_path):  # noqa: 
     page.wait_for_selector("#season-dl, .toast.bad")                     # Fehler: gleich mit Meldung abbrechen
     assert not page.locator(".toast.bad").count(), page.inner_text(".toast.bad")
     assert page.is_disabled("#season-close")                             # noch nicht bestätigt
+    page.click("#season-pwsheet")                                         # T51: Passwort-Blatt (A4)
+    page.wait_for_selector(".pwprint .pwbig")
+    assert page.inner_text(".pwprint .pwbig") == PW and "Saison-Archivs" in page.inner_text(".pwprint h1")
+    page.click('.pwprint [data-pp="close"]')
+    assert "Noch kein Archiv hochgeladen" in page.inner_text("#season")
     with page.expect_download() as dl:
         page.click("#season-dl")
     path = tmp_path / dl.value.suggested_filename
@@ -70,6 +75,7 @@ def test_archive_download_upload_and_close(server, browser, tmp_path):  # noqa: 
     page.click("#season-check button")
     _until(page, "document.querySelector('#season-close') && !document.querySelector('#season-close').disabled")
     assert "wieder hochgeladen" in page.inner_text("#season")
+    assert "Zuletzt ein Archiv geprüft" in page.inner_text("#season")
     page.click("#season-close")
     _confirm(page)                                                        # kritisch: Passwort nochmals
     _until(page, "document.querySelector('#season')?.textContent.includes('abgeschlossen am')")

@@ -142,6 +142,7 @@
       ${d.mode === "sicherung" ? `<p>${th("admin.setup.done_backup")}</p>` : ""}
       <ol class="steps"><li>${th("admin.setup.done_s1")}</li><li>${th("admin.setup.done_s2", { url: `https://${vip}:8443/admin.html` })}</li>
         <li>${th("admin.setup.done_s3", { url: `http://${vip}/ca.crt` })}</li></ol>
+      <p class="hint" id="s-notice">${th("admin.notice.setup")}</p>
       ${W.error ? `<p class="err">${esc(W.error)}</p>` : ""}
       <div class="wiz-foot"><button type="button" class="btn pri" id="s-restart" ${key && !W.keySaved ? "disabled" : ""}>${th(W.restarting ? "admin.setup.restarting" : "admin.setup.restart")}</button></div></div>`;
   }

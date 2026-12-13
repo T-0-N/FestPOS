@@ -258,3 +258,40 @@ def test_bons_have_more_room_and_bold_options():
     assert motion_units(BON_LINE_DOTS) == 71 and b"\x1b3" + bytes([71]) in data
     assert data.count(b"\x1bJ" + bytes([motion_units(ITEM_GAP_DOTS)])) == 2       # nach jeder Position
     assert b"\x1bE\x01   ohne Senf\n" in data and "\x1bE\x01   » extra scharf\n".encode("cp858") in data
+
+
+# ---------------------------------------------------------------- T65 E4: Station «nur Monitor»
+
+def test_monitor_only_station_paper_as_spare(store):
+    """Station ohne Bon: Monitor offen -> nur am Monitor (kein Papier); kein Monitor -> Ersatzdrucker; ohne Ersatz:
+    Bestellbon nur am Monitor, Testbon scheitert sichtbar."""
+    from app.print_service import enqueue_test
+    from app.store import now_iso
+
+    async def t():
+        bar = await FakePrinter().start()
+        seed(store, bar.port, 1)
+        store.execute("UPDATE printers SET monitor_only=1, host='', fail_target=1 WHERE id=2")
+        sp = PrintSpooler(store, leader_poll=0.1)
+        await sp.start(); await wait_leader(sp)
+        a = order(store, sp, "1", [(4, 1)])                        # kein Monitor offen: Bon an die Getränkeausgabe
+        await drain(store)
+        store.execute("INSERT INTO kds_seen(station_id, seen_at) VALUES (2, ?)", (now_iso(),))
+        b = order(store, sp, "2", [(4, 1)])                        # Monitor offen: nur am Monitor
+        await drain(store)
+        store.execute("UPDATE printers SET fail_target=NULL WHERE id=2")
+        store.execute("DELETE FROM kds_seen")
+        c = order(store, sp, "3", [(4, 1)])                        # weder Monitor noch Ersatz
+        enqueue_test(store, 2); sp.notify(2)
+        await drain(store)
+        await sp.stop(); await bar.stop()
+        return a, b, c, bar.bons
+    a, b, c, bons = run(t())
+    jobs = {r["order_id"]: r for r in store.query("SELECT * FROM print_jobs WHERE order_id IS NOT NULL")}
+    assert len(bons) == 1 and "TISCH 1" in bons[0] and "Pommes" in bons[0]
+    assert jobs[a.order_id]["printer_id"] == 1 and jobs[a.order_id]["station_id"] == 2 and jobs[a.order_id]["status"] == "done"
+    assert jobs[b.order_id]["status"] == "done" and jobs[b.order_id]["error_code"] == "monitor"
+    assert jobs[b.order_id]["printer_id"] == 2 and jobs[c.order_id]["error_code"] == "monitor"
+    test_job = store.query_one("SELECT * FROM print_jobs WHERE kind='test'")
+    assert test_job["status"] == "failed" and test_job["error_code"] == "monitor_only"
+    assert next(p for p in queue_status(store) if p["id"] == 2)["monitor_only"] == 1
