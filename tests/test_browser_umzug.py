@@ -78,8 +78,8 @@ def test_running_move_shows_deadline(server, browser, width):  # noqa: F811
     text = page.inner_text("#umzugcard")
     assert "Netz umziehen: 192.168.55.0/24 → 10.20.0.0/22" in text and "https://10.20.0.10:8443" in text
     assert "XCover 4" in text and "1 von 2" in text
-    left = page.inner_text("[data-um-left=deadline]")
-    assert ":" in left and int(left.split(":")[0]) >= 7
+    left = page.inner_text("[data-um-left=confirm_by]")                 # R48: bis 3 Minuten vor der Frist
+    assert ":" in left and 4 <= int(left.split(":")[0]) <= 5
     assert page.evaluate("document.documentElement.scrollWidth") <= width
     assert page.locator("[data-um=back]").is_visible()
     assert not errs, errs

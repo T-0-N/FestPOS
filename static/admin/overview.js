@@ -20,9 +20,12 @@ const WARN_KEY = {
   season_due: "admin.warn.season_due",                 // Saison abschliessen (#12)
   season_check_due: "admin.warn.season_check_due",     // Saison-Archiv einmal im Jahr prüfen (T51)
   phone_certs_off: "admin.warn.phone_certs_off",       // Handy-Port ohne Gerätezertifikat
+  phone_certs_missing: "admin.warn.phone_certs_missing", // device-ca.crt fehlt: Bestellen gesperrt
   raft_tls_off: "admin.warn.raft_tls_off",             // 3 Pi ohne Verschlüsselung untereinander
+  secret_unreadable: "admin.warn.secret_unreadable",   // gespeichertes Geheimnis mit diesem CLUSTER_SECRET nicht lesbar
 };
-const WARN_BAD = new Set(["admin_pw_placeholder", "admin_pw_short_locked", "backup_failed", "phone_certs_off"]);
+const WARN_BAD = new Set(["admin_pw_placeholder", "admin_pw_short_locked", "backup_failed", "phone_certs_off", "phone_certs_missing",
+  "secret_unreadable"]);
 // Automatische Sicherung auf den USB-Stick: «vor 7 Min. (Pi A)»
 const backupKpi = (b) => b ? `<div class="card kpi"><b>${th("admin.backup.ago", { min: Math.max(0, Math.round((Date.now() / 1000 - b.at) / 60)) })}</b>
   <span>${th("admin.backup.last", { pi: piName(b.node) })}${can("admin") ? ` – <a href="#maint/backup" data-page="maint/backup">${th("admin.common.show")}</a>` : ""}</span></div>` : "";

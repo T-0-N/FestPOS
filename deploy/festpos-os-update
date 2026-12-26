@@ -66,7 +66,9 @@ def codename() -> str | None:
 
 
 def security_list(suite: str) -> str:
-    """--online: nur die Sicherheitsquellen dieser Debian-Version."""
+    """--online: Sicherheitsquellen dieser Debian-Version und die Paketquelle von Raspberry Pi. Letztere hat keine
+    eigene Sicherheitsquelle: von dort kommen auch Funktions-Updates (Chromium, Firmware, Kernel) – so steht es auch
+    in der Verwaltung und in der ANLEITUNG (R37)."""
     return (f"deb http://security.debian.org/debian-security {suite}-security main contrib non-free non-free-firmware\n"
             f"deb http://archive.raspberrypi.com/debian {suite} main\n")
 

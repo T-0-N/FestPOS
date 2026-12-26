@@ -782,5 +782,7 @@ CREATE TABLE IF NOT EXISTS staff (
     created_at  TEXT    NOT NULL,
     created_by  TEXT,
     last_login  TEXT,
-    last_device TEXT
+    last_device TEXT,
+    start_hash  TEXT,                                         -- Start-Code für die erste PIN (gesalzen, R56)
+    start_until REAL                                          -- bis wann der Start-Code gilt
 );

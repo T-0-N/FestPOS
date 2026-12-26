@@ -7,6 +7,8 @@ Dazu immer der Abschnitt «Bekannte Einschränkungen» aus README.md und wie die
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -17,6 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent
 def section(text: str, title: str, level: str = "##") -> str | None:
     m = re.search(rf"^{level} {re.escape(title)}[^\n]*\n(.*?)(?=^{level} |\Z)", text, re.M | re.S)
     return m.group(1).strip() if m else None
+
+
+def key_fingerprint() -> str:
+    """Fingerabdruck von deploy/festpos-update-projekt.pub wie «ssh-keygen -lf»."""
+    blob = base64.b64decode((ROOT / "deploy" / "festpos-update-projekt.pub").read_text(encoding="utf-8").split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
 def notes(tag: str) -> str:
@@ -61,7 +69,9 @@ und `ssh-keygen`, unter Windows 10/11 dabei):
 
 ```
 python3 tools/image_pruefen.py festpos-<VERSION>.img.xz
-```""")
+```
+
+Das Skript zeigt den Fingerabdruck des Projekt-Schlüssels. Er muss lauten: `""" + key_fingerprint() + """`""")
     return "\n".join(out).strip() + "\n"
 
 

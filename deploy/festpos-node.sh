@@ -317,9 +317,12 @@ if [ -f "$BOOT/festpos-tls/server.crt" ] && [ -n "$(key_src server.key)" ]; then
       log "HINWEIS: device-ca.key fehlt – Handys werden geprüft, aber dieser Pi kann keine neuen Gerätezertifikate ausstellen"
     fi
   elif [ "${PHONE_CERTS:-1}" = 1 ]; then
-    log "WARNUNG: device-ca.crt fehlt – Gerätezertifikate AUS, jedes Gerät im WLAN kann bestellen. make-certs.sh erneut ausführen."
-    PHONE_CERTS=0
-    PHONE_CERTS_PROBLEM="Gerätezertifikate aus (device-ca.crt fehlt): jedes Gerät im WLAN kann bestellen"
+    # Sicher scheitern (R52): ohne device-ca.crt sperrt app/serve.py das Bestellen, statt es jedem Gerät im WLAN zu
+    # erlauben. Bewusst ohne Gerätezertifikate: PHONE_CERTS=0 in festpos.conf. Eine Kopie aus einem früheren Start
+    # (gleicher Boot, $ETC/tls bleibt) entfernen – sonst prüfte serve.py weiter gegen die alte CA und liesse bestellen.
+    rm -f "$ETC/tls/device-ca.crt" "$ETC/tls/device-ca.key"
+    log "FEHLER: device-ca.crt fehlt – Bestellen gesperrt. make-certs.sh erneut ausführen (oder bewusst PHONE_CERTS=0 in festpos.conf)."
+    PHONE_CERTS_PROBLEM="Bestellen gesperrt: device-ca.crt fehlt"
   fi
 else
   log "WARNUNG: $BOOT/festpos-tls/ fehlt – HTTPS (und damit QR-Scanner) geht nicht"
@@ -463,6 +466,16 @@ vrrp_script chk_leader {
     weight 50
 }
 
+vrrp_script chk_quorum {
+    # 200, solange dieser Pi einen Raft-Leader sieht. Ohne (abgeschnitten, Mehrheit weg) gibt er die VIP ab
+    # (weight 0 = FAULT): sonst übernähme ein Pi, der die anderen nicht mehr hört, die VIP zusätzlich.
+    script "/usr/bin/curl -skf --max-time 1 https://127.0.0.1:8443/api/health/quorum"
+    interval 1
+    fall 3
+    rise 2
+    weight 0
+}
+
 vrrp_instance FESTPOS {
     state BACKUP
     interface $IFACE
@@ -479,6 +492,7 @@ ${ALT_VIP:+        $ALT_VIP/$ALT_CIDR dev $IFACE}
     }
     track_script {
         chk_leader
+        chk_quorum
     }
 }
 EOF
@@ -566,8 +580,12 @@ GAST_UID=$(id -u festpos-gast)
 # Internet (Cloudflare).
 id festpos-tunnel >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin festpos-tunnel
 TUNNEL_UID=$(id -u festpos-tunnel)
+# Chromium der Statusanzeige am Pi (Benutzer kiosk, festpos-kiosk.sh): nicht an rqlite (ohne Anmeldung) – sonst könnte
+# ein Fehler in einer Seite per Formular SQL ausführen (R40). Die Seiten selbst kommen von FestPOS (Port 8443).
+KIOSK_UID=$(id -u kiosk 2>/dev/null || true)
 GAST_RULES="    chain output {
         type filter hook output priority 0; policy accept;
+        ${KIOSK_UID:+meta skuid $KIOSK_UID ip daddr 127.0.0.1 tcp dport 4001-4002 drop   # Statusanzeige: nicht an rqlite}
         meta skuid $GAST_UID ct state established,related accept   # Antworten an cloudflared (Port 8090)
         meta skuid $GAST_UID ip daddr 127.0.0.1 tcp dport 8443 accept   # nur FestPOS selbst
         meta skuid $GAST_UID drop                                 # sonst nichts (nicht rqlite, nicht ins Netz)

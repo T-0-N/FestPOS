@@ -19,8 +19,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -38,6 +40,10 @@ SEASON_KEY = "season_last"
 DUE_DAYS = 90
 CHECK_KEY = "season_checked"         # T51: zuletzt ein Archiv hochgeladen und geprüft (Lesbarkeit)
 CHECK_DAYS = 365                     # Erinnerung: einmal im Jahr ein Archiv prüfen
+log = logging.getLogger("festpos.saison")
+NODE_KEY = "season_archive_node"     # R36: auf welchem Pi das offene Archiv liegt ("" = keins)
+LATEST_KEY = "season_archive_latest"  # R36: Prüfsumme des zuletzt erstellten Archivs (bleibt nach Verwerfen stehen)
+_lock = threading.Lock()             # Erstellen und Aufräumen (Monitor) nie gleichzeitig
 FORMAT = 1
 KIND = "saison"
 EXT = ".festpos"
@@ -239,18 +245,51 @@ def _save_pending(d: dict | None) -> None:
     os.replace(tmp, p)
 
 
-def _drop_archive() -> None:
+def _drop_archive(mark: bool = True) -> None:
     p = _pending()
     if p:
         (ARCHIV_DIR / p["name"]).unlink(missing_ok=True)
     _save_pending(None)
+    if mark and rt.store.setting(NODE_KEY, "") == Config.node:
+        _set_node("")
+
+
+def _set_node(node: str, sha: str | None = None) -> None:
+    up = "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+    rt.store.batch([(up, (NODE_KEY, node)), *([(up, (LATEST_KEY, sha))] if sha else [])])
+
+
+def _superseded(sha: str) -> bool:
+    """Bestätigt über den Leader (Schreibbefehl, kein «weak»-Lesen): Die neueste Prüfsumme ist eine andere. Ein Lesen
+    kurz nach einem Leaderwechsel könnte noch die alte liefern und das eben erstellte Archiv löschen. Nur nötig, wenn
+    das Lesen schon einen Unterschied zeigt – sonst schreibt der Monitor nichts."""
+    res = rt.store.batch([("UPDATE settings SET value=value WHERE key=? AND value<>'' AND value<>?",
+                           (LATEST_KEY, sha))])
+    return bool(res and res[0].rows_affected)
+
+
+def tick() -> None:
+    """Jeder Pi (Monitor): Liegt hier noch ein Archiv, obwohl inzwischen ein anderer Pi ein neueres erstellt hat
+    (Wechsel der Verwaltung), löscht es dieser Pi – sonst blieben Gastdaten unbemerkt liegen (R36). Massgeblich ist
+    die Prüfsumme des neuesten Archivs: Sie bleibt stehen, auch wenn der andere Pi seines inzwischen verworfen oder
+    bestätigt hat."""
+    if not (ARCHIV_DIR / PENDING).exists():
+        return
+    with _lock:
+        latest = rt.store.setting(LATEST_KEY, "")
+        p = _pending()
+        if p and latest and p.get("sha") != latest and _superseded(p.get("sha") or ""):
+            log.info("Saison-Archiv hier gelöscht: ein anderer Pi hat ein neueres erstellt")
+            _drop_archive(mark=False)
 
 
 def state() -> dict:
     from . import cards
     p = _pending()
+    where = rt.store.setting(NODE_KEY, "")
     return {"open": scope(), "last": _last() or None, "pending": p, "due": due(), "usb": cards.available(),
-            "checked": _checked() or None, "check_due": check_due()}
+            "checked": _checked() or None, "check_due": check_due(),
+            "elsewhere": where if not p and where and where != Config.node else None}
 
 
 # -- Routen -----------------------------------------------------------------------------------------------------
@@ -275,6 +314,10 @@ async def create(p: PasswordIn, request: Request):
         check = verify(backup.unpack(data, p.password))
         if not check["ok"]:
             raise HTTPException(500, t("err.season.self_check"))
+        with _lock:
+            return replace(name, data, info, check)
+
+    def replace(name, data, info, check):
         _drop_archive()
         ARCHIV_DIR.mkdir(parents=True, exist_ok=True)
         os.chmod(ARCHIV_DIR, 0o700)
@@ -285,6 +328,7 @@ async def create(p: PasswordIn, request: Request):
                 "closings": info["closings"], "receipts": info["receipts"], "anchor": info["chain"]["anchor"],
                 "invoices": info["invoices"], "verified": None, "check": check}
         _save_pending(pend)
+        _set_node(Config.node, pend["sha"])
         lb.audit(rt.store, (current_user(request) or {}).get("name"), "season_archive", name=name,
                  closings=info["closings"], receipts=info["receipts"]["count"])
         return pend

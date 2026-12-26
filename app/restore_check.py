@@ -122,7 +122,7 @@ def _apk_item() -> dict | None:
     m = fully_apk.meta()
     if fully.provision_config().get("apk_local") != "1" and not m:
         return None
-    if fully_apk.current_here() or (not m and fully.apk_info()):
+    if fully_apk.current_here() or (not m and fully_apk.local()):
         return _item("apk", "ok")
     src = fully_apk.holders(m["checksum"]) if m else []
     if src:
@@ -159,6 +159,13 @@ def _receipt_item(rc: dict) -> dict | None:
                  last_now=rc.get("receipt_last_now") or 0, next=max(floor, current) + 1, case=rc.get("case"))
 
 
+def _uses_payrexx() -> bool:
+    """Kartenzahlung am Handheld eingeschaltet oder je Online-Bestellungen bzw. Payrexx-Zahlungen gehabt."""
+    from . import payrexx
+    return payrexx.ready() or bool(rt.store.scalar("SELECT 1 FROM gast_orders LIMIT 1")) \
+        or bool(rt.store.scalar("SELECT 1 FROM payrexx_payments LIMIT 1"))
+
+
 def checklist() -> dict:
     rc = record()
     if not rc:
@@ -168,6 +175,8 @@ def checklist() -> dict:
     test = rt.store.setting("test_enabled", "0") == "1"
     manual = [_item("m_test", "manual", on=test), _item("m_orders", "manual", backup_at=rc.get("backup_at")),
               _item("m_try", "manual")]
+    if _uses_payrexx():                                  # R79: Geld seit der Sicherung liegt bei Payrexx
+        manual.append(_item("m_payrexx", "manual", backup_at=rc.get("backup_at")))
     if rc.get("case") == "new":
         manual.append(_item("m_new", "manual"))
     auto_open = sum(1 for i in items if i["state"] not in ("ok",))

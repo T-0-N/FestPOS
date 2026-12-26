@@ -579,14 +579,10 @@ async function remove(x) {
   for (const c of x.certs.filter((c) => !c.revoked_at && c.days_left != null && c.days_left < 0)) {
     await api("DELETE", `/devices/${c.id}`).catch(() => null);
   }
-  if (x.phone) {
-    const st = await guard(() => api("GET", "/settings"));
-    if (!st) return;
-    let mon;
-    try { mon = JSON.parse(st.monitor_devices || "[]"); } catch { mon = []; }
-    const rest = mon.filter((d) => !(d.kind === "phone" && (x.phone.id ? d.id === x.phone.id : d.ip === x.phone.ip)))
-      .map(({ id, name, kind, ip, port, active }) => ({ ...(id ? { id } : {}), name, kind, ip, port: port ?? null, active: active !== false }));
-    if (!await guard(() => api("PUT", "/settings", { monitor_devices: rest }))) return;
+  if (x.phone) {            // nur diesen Eintrag entfernen (IP leer) – nicht die ganze Liste zurückschreiben (R75)
+    const name = x.phone.name || x.name;
+    const body = x.phone.id ? { id: x.phone.id, name, ip: "" } : { old: name, name, ip: "" };
+    if (!await guard(() => api("PUT", "/devices/phone", body))) return;
   }
   toast(t(kept ? "admin.devices.deleted_cert_kept" : "admin.devices.deleted", { name: x.name }), kept);
   OPEN = null;

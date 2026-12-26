@@ -38,6 +38,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -58,11 +59,18 @@ LEAD_GRANTS = ("service", "storno", "gate")              # was die Festleitung a
 GATE_BLOCKED = ("/api/orders", "/api/tickets/", "/api/tabs", "/api/stock", "/api/depot", "/api/kds", "/api/kunde",
                 "/api/phone/payrexx", "/api/phone/products", "/api/phone/kunde")
 GATE_ALLOWED = ("/api/tickets/check", "/api/tickets/gate")
+# Review 2026-12, R7 (Entscheid: teilweise): Mit persönlicher Anmeldung verlangen Aktionen, die es nur mit Verbindung
+# gibt, einen gültigen Ausweis (401) – ohne ihn galt das Gerät als «Bedienung» ohne Namen. Was im Ausgang warten kann
+# (Bestellung, Zahlung, Trinkgeld und deren Abfragen), bleibt ohne: sonst blieb es nach dem Abmelden hängen.
+LOGIN_NEEDED = ("/api/tabs", "/api/orders/", "/api/tickets/", "/api/depot", "/api/phone/payrexx",
+                "/api/phone/products", "/api/phone/kunde")
+LOGIN_QUEUED = ("/api/orders/payment", "/api/orders/tip", "/api/orders/status", "/api/orders/payments")
 NAME_RE = r"^[^\x00-\x1f\x7f<>]{1,30}$"
 SHORT_RE = r"^[0-9A-Za-zÄÖÜäöü]{2,6}$"
 HEADER = "X-Festpos-Staff"
 PBKDF2_ITER = 60_000                                     # Prüfwert fürs Wiederanmelden ohne Verbindung (WebCrypto)
 FAILS_WAIT, FAILS_BLOCK, WAIT_S = 5, 10, 30
+START_LEN, START_S = 6, 24 * 3600                        # Start-Code für die erste PIN: 6 Ziffern, 24 Stunden (R56)
 PENDING_MAX = 30                                         # «Neu hier?» – höchstens so viele offene Anfragen
 PENDING_HOURS = 24                                       # unbeantwortete Anfragen verfallen
 
@@ -184,6 +192,8 @@ def _public(r: dict, lab: dict[int, str]) -> dict:
     return {"id": r["id"], "name": r["name"], "short": r["short"], "label": lab.get(r["id"], r["name"]),
             "role": r["role"] if r["role"] in ROLES else "service", "state": r["state"], "has_pin": bool(r["pin_hash"]),
             "pin_len": r.get("pin_len") or None,     # Länge der eigenen PIN (Tastatur am Handheld)
+            "start_until": datetime.fromtimestamp(r["start_until"]).strftime("%Y-%m-%dT%H:%M:%S")
+            if not r["pin_hash"] and (r.get("start_until") or 0) > time.time() else None,  # Start-Code gilt bis (R56)
             "created_at": r["created_at"], "created_by": r.get("created_by"), "last_login": r.get("last_login"),
             "last_device": r.get("last_device")}
 
@@ -224,12 +234,28 @@ def _check_new(store: Store, name: str, short: str, skip: int | None = None) -> 
     return name, short
 
 
-def _insert(store: Store, *, name: str, short: str, role: str, pin: str | None, state: str, by: str) -> int:
+def new_start_code() -> str:
+    return "".join(secrets.choice("0123456789") for _ in range(START_LEN))
+
+
+def start_code_stmt(sid: int) -> tuple[str, tuple[str, tuple]]:
+    """Neuer Start-Code für eine Person ohne PIN (Review 2026-12, R56): nur wer ihn kennt, setzt die erste PIN – sonst
+    übernähme, wer zuerst am Handheld tippt, die Person (auch Festleitung). Gilt START_S und einmal; gespeichert nur
+    gesalzen. -> (Code, Schreibbefehl; schreibt nichts, wenn die Person inzwischen eine PIN hat)."""
+    code = new_start_code()
+    return code, ("UPDATE staff SET start_hash=?, start_until=? WHERE id=? AND pin_hash IS NULL",
+                  (hash_pin(code), time.time() + START_S, sid))
+
+
+def _insert(store: Store, *, name: str, short: str, role: str, pin: str | None, state: str, by: str,
+            start: str | None = None) -> int:
+    """start: Start-Code für die erste PIN (nur ohne PIN, R56)."""
     try:
         res = store.batch([
-            ("INSERT INTO staff(name, short, role, pin_hash, pin_len, state, created_at, created_by) "
-             "VALUES (?,?,?,?,?,?,?,?)", (name, short, role, hash_pin(pin) if pin else None, len(pin) if pin else None,
-                                          state, now_iso(), by)),
+            ("INSERT INTO staff(name, short, role, pin_hash, pin_len, state, created_at, created_by, start_hash, "
+             "start_until) VALUES (?,?,?,?,?,?,?,?,?,?)",
+             (name, short, role, hash_pin(pin) if pin else None, len(pin) if pin else None, state, now_iso(), by,
+              hash_pin(start) if start and not pin else None, time.time() + START_S if start and not pin else None)),
             lb.audit_stmt(by, "staff_add" if state == "active" else "staff_enrol", name=name, short=short, role=role)],
             transaction=True)
     except StoreError as e:
@@ -325,11 +351,21 @@ def gate_forbidden(path: str) -> bool:
     return path not in GATE_ALLOWED and path.startswith(GATE_BLOCKED)
 
 
+def login_needed(method: str, path: str) -> bool:
+    """Braucht diese Anfrage (mit persönlicher Anmeldung) einen gültigen Ausweis? (R7)"""
+    return method != "GET" and path.startswith(LOGIN_NEEDED) and path not in LOGIN_QUEUED
+
+
 def gate_token(store: Store, token: str | None) -> bool:
     """Ausweis in einer Bestellung (auch aus dem Ausgang) gehört einer Person mit der Rolle «Einlass» – die darf weder
     bestellen noch verkaufen, auch nicht über den Ausweis im Inhalt statt in der Kopfzeile."""
     p = read_token(token) if mode_on(store) else None
     return bool(p) and store.scalar("SELECT role FROM staff WHERE id=?", (p["s"],)) == "gate"
+
+
+def gate_id(store: Store, staff_id: int | None) -> bool:
+    """Hat die Person (Bestellung: wer sie aufgenommen hat) die Rolle «Einlass»?"""
+    return bool(staff_id) and store.scalar("SELECT role FROM staff WHERE id=?", (staff_id,)) == "gate"
 
 
 def role_override(store: Store) -> str | None:
@@ -470,6 +506,55 @@ async def phone_login(b: LoginIn, request: Request):
 class SetPinIn(BaseModel):
     id: int = Field(ge=1)
     pin: str = Field(pattern=r"^\d{4,6}$")
+    code: str = Field(default="", max_length=12)        # Start-Code (R56)
+
+
+def _check_start(store: Store, r: dict, code: str, dev: str) -> None:
+    """Start-Code prüfen (R56). Falsch: zählt wie eine falsche PIN (5 -> kurz warten, 10 -> gesperrt). Abgelaufen
+    oder keiner: 422 – die Verwaltung bzw. Festleitung gibt einen neuen."""
+    if not r.get("start_hash") or (r.get("start_until") or 0) < time.time():
+        raise HTTPException(422, {"code": "start_code", "text": t("err.staff.start_none")})
+    if code.isdigit() and len(code) == START_LEN and check_pin(code, r["start_hash"]):
+        return
+    THROTTLE.fail(dev)
+    res = store.execute(
+        "UPDATE staff SET fails=fails+1, "
+        f"wait_until=CASE WHEN fails+1>={FAILS_WAIT} THEN ? ELSE wait_until END, "
+        f"state=CASE WHEN fails+1>={FAILS_BLOCK} THEN 'blocked' ELSE state END "
+        "WHERE id=? RETURNING fails", (time.time() + WAIT_S, r["id"]))
+    fails = int(res.rows[0]["fails"]) if res.rows else r["fails"] + 1
+    if fails >= FAILS_BLOCK:
+        if fails == FAILS_BLOCK:
+            lb.audit(store, f"device:{dev}", "staff_blocked", name=r["name"], short=r["short"], fails=fails)
+        raise HTTPException(423, t("err.staff.blocked"))
+    raise HTTPException(422, {"code": "start_code",
+                              "text": t("err.staff.start_wrong_wait" if fails >= FAILS_WAIT else "err.staff.start_wrong")})
+
+
+class CheckCodeIn(BaseModel):
+    id: int = Field(ge=1)
+    code: str = Field(max_length=12)
+
+
+@router.post("/api/phone/staff/check-code", dependencies=[Depends(devices.phone_only)])
+async def phone_check_code(b: CheckCodeIn, request: Request):
+    """Start-Code vor der neuen PIN prüfen (R56), damit die Person nicht erst nach zweimal PIN vom falschen Code
+    erfährt. Zählt Fehlversuche wie set-pin; set-pin prüft den Code nochmals."""
+    await _need_on()
+    cert = _cert(request)
+
+    def run():
+        dev = _device_id(rt.store, cert) or "?"
+        if THROTTLE.blocked(dev):
+            raise HTTPException(429, t("err.staff.device_wait"))
+        r = _row(rt.store, b.id)
+        if r["state"] != "active" or r["pin_hash"]:
+            raise HTTPException(409, t("err.staff.pin_exists"))
+        if r["wait_until"] and r["wait_until"] > time.time():
+            raise HTTPException(423, t("err.staff.wait"))
+        _check_start(rt.store, r, b.code, dev)
+        return {"ok": True}
+    return await db(run)
 
 
 @router.post("/api/phone/staff/set-pin", dependencies=[Depends(devices.phone_only)])
@@ -479,14 +564,22 @@ async def phone_set_pin(b: SetPinIn, request: Request):
     cert = _cert(request)
 
     def run():
+        dev = _device_id(rt.store, cert) or "?"
+        if THROTTLE.blocked(dev):
+            raise HTTPException(429, t("err.staff.device_wait"))
         r = _row(rt.store, b.id)
         if r["state"] != "active" or r["pin_hash"]:
             raise HTTPException(409, t("err.staff.pin_exists"))
+        if r["wait_until"] and r["wait_until"] > time.time():
+            raise HTTPException(423, t("err.staff.wait"))
+        _check_start(rt.store, r, b.code, dev)
         bad = pin_problem(rt.store, b.pin)
         if bad:
             raise HTTPException(422, bad)
-        res = rt.store.batch([("UPDATE staff SET pin_hash=?, pin_len=?, fails=0, wait_until=0 WHERE id=? AND pin_hash "
-                               "IS NULL AND state='active'", (hash_pin(b.pin), len(b.pin), b.id)),
+        # nur mit genau diesem Start-Code (zwei Handhelds zugleich: der zweite schreibt nichts -> 409)
+        res = rt.store.batch([("UPDATE staff SET pin_hash=?, pin_len=?, fails=0, wait_until=0, start_hash=NULL, "
+                               "start_until=NULL WHERE id=? AND pin_hash IS NULL AND state='active' AND start_hash=?",
+                               (hash_pin(b.pin), len(b.pin), b.id, r["start_hash"])),
                               lb.audit_stmt(f"staff:{r['short']}", "staff_pin", name=r["name"], how="set")])
         if not res[0].rows_affected:
             raise HTTPException(409, t("err.staff.pin_exists"))
@@ -590,7 +683,7 @@ async def phone_add(b: PhoneAddIn, request: Request):
 
 
 class ManageIn(BaseModel):
-    action: str = Field(pattern="^(reset|block|unblock|reject|role)$")
+    action: str = Field(pattern="^(reset|block|unblock|reject|role|code)$")
     role: str | None = Field(default=None, pattern="^(" + "|".join(LEAD_GRANTS) + ")$")
 
 
@@ -650,7 +743,7 @@ def _action_stmt(p: dict, action: str, role: str | None = None, blocked: bool | 
 
 
 AUDIT = {"reject": "staff_reject", "approve": "staff_approve", "reset": "staff_pin", "block": "staff_block",
-         "unblock": "staff_block", "role": "staff_role"}
+         "unblock": "staff_block", "role": "staff_role", "code": "staff_code"}
 
 
 def _run_guarded(store: Store, stmts: list) -> None:
@@ -664,12 +757,37 @@ def _run_guarded(store: Store, stmts: list) -> None:
         raise
 
 
+def new_code(store: Store, p: dict, actor: str) -> dict:
+    """Neuer Start-Code für eine Person ohne PIN (verloren oder abgelaufen, R56); der alte gilt nicht mehr."""
+    if p["state"] == "pending":
+        raise HTTPException(409, t("err.staff.pending_first"))
+    if p["pin_hash"]:
+        raise HTTPException(409, t("err.staff.pin_exists"))
+    code, stmt = start_code_stmt(p["id"])
+    try:
+        res = store.batch([_guard(p, actor, AUDIT["code"], name=p["name"], short=p["short"]), stmt], transaction=True)
+    except StoreError as e:
+        if CHANGED in str(e):
+            raise HTTPException(409, t("err.staff.changed")) from None
+        raise
+    if not res[1].rows_affected:                   # inzwischen eine PIN gesetzt (Protokoll steht, ist harmlos)
+        raise HTTPException(409, t("err.staff.pin_exists"))
+    return {"ok": True, "start_code": code}
+
+
 def _apply(store: Store, p: dict, action: str, role: str | None, actor: str) -> dict:
-    """Eine Änderung (Handheld der Festleitung): Wächter + Änderung in einem Batch."""
-    stmt = _action_stmt(p, action, role)
-    _run_guarded(store, [_guard(p, actor, AUDIT[action], name=p["name"], short=p["short"],
-                                **({"role": role} if action == "role" else {"how": action})), stmt])
-    return {"ok": True}
+    """Eine Änderung (Handheld der Festleitung): Wächter + Änderung in einem Batch. Zurücksetzen gibt den Start-Code
+    für die neue PIN zurück (R56)."""
+    if action == "code":
+        return new_code(store, p, actor)
+    stmts = [_guard(p, actor, AUDIT[action], name=p["name"], short=p["short"],
+                    **({"role": role} if action == "role" else {"how": action})), _action_stmt(p, action, role)]
+    code = None
+    if action == "reset":
+        code, stmt = start_code_stmt(p["id"])
+        stmts.append(stmt)
+    _run_guarded(store, stmts)
+    return {"ok": True, **({"start_code": code} if code else {})}
 
 
 class TransferIn(BaseModel):
@@ -749,8 +867,10 @@ async def admin_add(b: AdminAddIn, request: Request):
             bad = pin_problem(rt.store, b.pin)
             if bad:
                 raise HTTPException(422, bad)
-        return {"id": _insert(rt.store, name=name, short=short, role=b.role, pin=b.pin, state="active",
-                              by=_actor(request))}
+        code = None if b.pin else new_start_code()          # ohne PIN: Start-Code für die erste Anmeldung (R56)
+        sid = _insert(rt.store, name=name, short=short, role=b.role, pin=b.pin, state="active", by=_actor(request),
+                      start=code)
+        return {"id": sid, **({"start_code": code} if code else {})}
     return await db(run)
 
 
@@ -775,8 +895,12 @@ async def admin_edit(sid: int, b: AdminEditIn, request: Request):
             _may_grant(request, "lead")              # sonst liesse sich über eine neue PIN ein Festleitung-Ausweis holen
         changes: list = []                           # Änderungen; davor EIN Wächter mit allen Angaben fürs Protokoll
         info: dict = {"name": p["name"], "short": p["short"]}
+        code = None
         if b.action:
             changes.append(_action_stmt(p, b.action, blocked=b.blocked))
+            if b.action == "reset":                  # Start-Code für die neue PIN (R56)
+                code, stmt = start_code_stmt(sid)
+                changes.append(stmt)
             info["how"] = b.action
             if b.action == "reset" and b.blocked:
                 info["blocked"] = True
@@ -800,7 +924,20 @@ async def admin_edit(sid: int, b: AdminEditIn, request: Request):
                                         (norm_short(b.short), sid)):
                     raise HTTPException(409, t("err.staff.short_taken", short=norm_short(b.short))) from None
                 raise
-        return {"ok": True}
+        return {"ok": True, **({"start_code": code} if code else {})}
+    return await db(run)
+
+
+@admin_router.post("/staff/{sid}/start-code")
+async def admin_start_code(sid: int, request: Request):
+    """Neuer Start-Code (R56). Für eine Festleitung nur mit Admin-Recht (wie «PIN zurücksetzen»)."""
+    actor = _actor(request)
+
+    def run():
+        p = _row(rt.store, sid)
+        if p["role"] == "lead":
+            _may_grant(request, "lead")
+        return new_code(rt.store, p, actor)
     return await db(run)
 
 

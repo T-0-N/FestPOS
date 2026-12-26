@@ -92,3 +92,35 @@ def test_admin_depot(server, browser):  # noqa: F811
     assert c.get("/api/bootstrap").json()["depot"]["products"][str(first["id"])] == teller
     assert not [e for e in errs if "428" not in e], errs
     ctx.close()
+
+
+def test_rejected_order_restores_weight_and_depot(server, browser):  # noqa: F811
+    """R80: Eine abgelehnte Bestellung kommt mit Gewicht und verrechneter Depot-Rückgabe zurück in den Warenkorb;
+    eine Position nach Gewicht ohne Gewicht und Depot einer gelöschten Art zählen als fehlend (vorher still weg)."""
+    base, c, first = server
+    cat = c.get("/api/bootstrap").json()["categories"][0]["id"]
+    pid = c.post("/api/admin/products", auth=AUTH, json={"name": "Bergkäse", "price_cents": 3000, "category_id": cat,
+                                                         "by_weight": True}).json()["id"]
+    ctx = browser.new_context(viewport={"width": 360, "height": 892}, has_touch=True, extra_http_headers=PHONE)
+    ctx.add_init_script("localStorage.setItem('festpos.device', JSON.stringify('Anna'))")
+    page = ctx.new_page()
+    errs = _watch(page)
+    page.goto(base + "/index.html")
+    page.wait_for_selector('[data-act="digit"]')
+    _until(page, "!!S.boot?.depot?.kinds?.length && !!productById(%d)" % pid)
+    kid = page.evaluate("S.boot.depot.kinds[0].id")
+    page.evaluate(f"""() => {{ rejected = [{{ id: 'r80', table: '7', ts: Date.now(), test: false, error: 'x',
+      depot_back: {{ '{kid}': 2, '99999': 3 }},
+      lines: [{{ product_id: {first['id']}, qty: 1, options: [] }}, {{ product_id: {pid}, qty: 1, grams: 250 }},
+              {{ product_id: {pid}, qty: 1 }}] }}]; restoreRejected('r80'); }}""")
+    cart = page.evaluate("Object.values(S.cart).map((l) => [l.pid, l.q, l.g || 0])")
+    assert sorted(cart) == sorted([[first["id"], 1, 0], [pid, 1, 250]])
+    assert page.evaluate("S.depotBack") == {str(kid): 2}
+    assert page.evaluate("rejected.length") == 0
+    # fehlend: 1 Position ohne Gewicht + 3 Depot einer Art, die es nicht mehr gibt
+    _until(page, "[...document.querySelectorAll('.toast')].some((e) => e.textContent.includes('4 Artikel'))")
+    # gesendet wird mit Gewicht und Depot-Rückgabe
+    assert page.evaluate("orderBody('x', cartLines()).lines.find((l) => l.grams)?.grams") == 250
+    assert page.evaluate("orderBody('x', cartLines()).depot_back") == {str(kid): 2}
+    assert not errs, errs
+    ctx.close()

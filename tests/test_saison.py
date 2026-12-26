@@ -251,3 +251,53 @@ def test_check_reminder_after_a_year(client):
     rt.store.execute("INSERT INTO settings(key,value) VALUES (?,?)",
                      (saison.CHECK_KEY, json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S")})))
     assert saison.check_due() is False
+
+
+def test_archive_on_another_pi_is_shown_and_removed_there(client, shop, monkeypatch):  # noqa: F811
+    """R36: Das Archiv liegt nur auf dem Pi, der es erstellt hat. Ein anderer Pi zeigt das an; erstellt ein anderer
+    Pi ein neueres, löscht der erste sein altes selbst (Monitor)."""
+    from app import core, saison
+    _season(client, shop)
+    monkeypatch.setattr(core.Config, "node", "a")
+    p = client.post("/api/admin/season/archive", auth=AUTH, json={"password": PW}).json()
+    assert core.rt.store.setting(saison.NODE_KEY) == "a"
+    saison.tick()                                                         # eigenes Archiv: bleibt
+    assert (saison.ARCHIV_DIR / p["name"]).is_file()
+    monkeypatch.setattr(core.Config, "node", "b")                         # Verwaltung jetzt auf Pi B, Archiv fehlt hier
+    monkeypatch.setattr(saison, "_pending", lambda: None)
+    st = client.get("/api/admin/season", auth=AUTH).json()
+    assert st["elsewhere"] == "a" and st["pending"] is None
+    monkeypatch.undo()
+    # Pi B hat ein neueres erstellt und es inzwischen schon wieder verworfen: Ort leer, neueste Prüfsumme bleibt
+    _season_node(core, saison, "", "f" * 64)
+    monkeypatch.setattr(core.Config, "node", "a")
+    saison.tick()                                                         # Pi A räumt sein altes trotzdem weg
+    assert not (saison.ARCHIV_DIR / p["name"]).is_file() and not (saison.ARCHIV_DIR / saison.PENDING).exists()
+
+
+def test_stale_read_does_not_delete_the_newest_archive(client, shop, monkeypatch):  # noqa: F811
+    """R36 (Nachtrag): Liefert das Lesen kurz nach einem Leaderwechsel noch die alte Prüfsumme, bleibt das eben
+    erstellte Archiv – gelöscht wird erst, wenn der Leader den Unterschied bestätigt."""
+    from app import core, saison
+    _season(client, shop)
+    monkeypatch.setattr(core.Config, "node", "a")
+    p = client.post("/api/admin/season/archive", auth=AUTH, json={"password": PW}).json()
+    real = core.rt.store.setting
+    monkeypatch.setattr(core.rt.store, "setting",
+                        lambda k, d="": "e" * 64 if k == saison.LATEST_KEY else real(k, d))
+    saison.tick()
+    assert (saison.ARCHIV_DIR / p["name"]).is_file() and saison._pending()
+
+
+def _season_node(core, saison, node, sha):
+    up = "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+    core.rt.store.batch([(up, (saison.NODE_KEY, node)), (up, (saison.LATEST_KEY, sha))])
+
+
+def test_discard_clears_the_archive_location(client, shop, monkeypatch):  # noqa: F811
+    from app import core, saison
+    _season(client, shop)
+    monkeypatch.setattr(core.Config, "node", "a")
+    client.post("/api/admin/season/archive", auth=AUTH, json={"password": PW})
+    assert client.delete("/api/admin/season/archive", auth=AUTH).status_code == 200
+    assert core.rt.store.setting(saison.NODE_KEY) == "" and client.get("/api/admin/season", auth=AUTH).json()["elsewhere"] is None

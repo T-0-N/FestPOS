@@ -247,8 +247,15 @@ def start_of(show: dict) -> datetime | None:
         return None
 
 
+def festtag() -> str:
+    """Heutiger Festtag (YYYY-MM-DD): beginnt wie überall in FestPOS um DAY_START Uhr, nicht um Mitternacht – eine
+    Vorstellung vom Samstagabend gilt um 00:30 noch als heute (Abendkasse, Einlass, «vorbei»)."""
+    from .selfuse import day_start
+    return day_start()[:10]
+
+
 def is_past(show: dict, today: str | None = None) -> bool:
-    return bool(show.get("closed")) or show["day"] < (today or date.today().isoformat())
+    return bool(show.get("closed")) or show["day"] < (today or festtag())
 
 
 def types_of(store: Store, show_id: str) -> list[dict]:
@@ -316,7 +323,7 @@ def state(store: Store) -> dict:
     areas = store.query("SELECT id, name, kind FROM plan_areas ORDER BY kind, sort, name")
     n = counts(store)
     shows = []
-    today = date.today().isoformat()
+    today = festtag()
     for s in store.query("SELECT * FROM ticket_shows ORDER BY day, COALESCE(time, ''), title"):
         free, total = free_seats(store, s)
         c = n.get(s["id"], {"reserved": 0, "sold": 0})
@@ -604,7 +611,7 @@ async def put_template(v: TemplateIn, request: Request):
         stmts: list[Stmt] = [(up, ("ticket_types_tpl", json.dumps(items, ensure_ascii=False)))]
         marks: list[int] = []                    # Index der «updated_at»-Befehle: gezählt wird, was wirklich geändert wurde
         ids: list[str] = []
-        today = date.today().isoformat()
+        today = festtag()
         # beim Schreiben nochmals geprüft: noch wie die Vorlage, nicht geschlossen, nicht vorbei (today: Datum vom Server)
         guard = f"tpl=1 AND closed=0 AND day >= '{today}'"
         if v.apply and items:
@@ -634,7 +641,7 @@ async def cleanup(request: Request):
     def run():
         store = rt.store
         n = store.scalar("SELECT COUNT(*) FROM ticket_reservations WHERE show_id IN "
-                         "(SELECT id FROM ticket_shows WHERE day < ? OR closed=1)", (date.today().isoformat(),)) or 0
+                         "(SELECT id FROM ticket_shows WHERE day < ? OR closed=1)", (festtag(),)) or 0
         store.batch([*season_stmts(), lb.audit_stmt(_actor(request), "ticket_cleanup", reservations=n)], transaction=True)
         return {**state(store), "removed": n}
     return await db(run)
@@ -955,7 +962,7 @@ def _col(i: int) -> str:
 def template_xlsx(store: Store) -> bytes:
     """Tabelle mit den Spalten, die der Import erkennt, und zwei Beispielzeilen (Datum der nächsten Vorstellungen).
     Erste Zeile fett und fixiert."""
-    today = date.today().isoformat()
+    today = festtag()
     days = [s["day"] for s in store.query("SELECT * FROM ticket_shows ORDER BY day, COALESCE(time, '')")
             if not is_past(s, today)][:2]
     days = (days + [today, today])[:2]
@@ -1067,7 +1074,7 @@ def require_check(store: Store, request: Request) -> None:
 
 
 def phone_shows(store: Store) -> dict:
-    today = date.today().isoformat()
+    today = festtag()
     out, hidden = [], 0
     for s in store.query("SELECT * FROM ticket_shows ORDER BY day, COALESCE(time, ''), title"):
         if is_past(s, today):
@@ -1266,7 +1273,7 @@ def add_reservation(store: Store, r: ResIn, who: str) -> dict:
     stmts: list[Stmt] = [("INSERT INTO ticket_reservations(id, show_id, name, first_name, phone, email, address, note, origin, "
               "created_at, updated_at) VALUES (?,(SELECT id FROM ticket_shows WHERE id=? AND closed=0 AND day>=?),"
               "?,?,?,?,?,?,'kasse',?,?)",
-              (rid, r.show_id, date.today().isoformat(), _opt(r.name) or "?", _opt(r.first_name), _opt(r.phone), _opt(r.email), _opt(r.address),
+              (rid, r.show_id, festtag(), _opt(r.name) or "?", _opt(r.first_name), _opt(r.phone), _opt(r.email), _opt(r.address),
                _opt(r.note), ts, ts))]
     stmts += [("INSERT INTO ticket_seats(id, show_id, seat, res_id, origin, updated_at) VALUES (?,?,?,?,'kasse',?)",
                (new_id(), r.show_id, s, rid, ts)) for s in seats]
@@ -1433,11 +1440,13 @@ def plan_sale(store: Store, s: SellIn) -> tuple[list[dict], list, list[list]]:
 # -- Einlass ----------------------------------------------------------------------------------------------
 class CheckIn(BaseModel):
     code: str = Field(min_length=1, max_length=200)
+    other_day: bool = False                          # R10: Ticket eines anderen Tages trotzdem einlassen (bestätigt)
 
 
-def check_code(store: Store, raw: str, who: str) -> dict:
-    """Ticket am Eingang prüfen und entwerten: valid | used (mit Zeit) | unknown | cancelled (storniert). Ein
-    Freibillett («festpos-free:…», T88) prüft app/freibillette.check."""
+def check_code(store: Store, raw: str, who: str, other_day: bool = False) -> dict:
+    """Ticket am Eingang prüfen und entwerten: valid | used (mit Zeit) | unknown | cancelled (storniert) |
+    other_day (R10: für einen anderen Tag – nicht entwertet, bis die Kontrolle es bestätigt). Ein Freibillett
+    («festpos-free:…», T88) prüft app/freibillette.check."""
     code = raw.strip()
     if code.startswith(freibillette.PREFIX):
         return freibillette.check(store, code[len(freibillette.PREFIX):], who)
@@ -1451,19 +1460,22 @@ def check_code(store: Store, raw: str, who: str) -> dict:
                             "JOIN ticket_shows sh ON sh.id=v.show_id WHERE v.code=?", (code,))
         if v:
             return {"state": "cancelled", "seat": v["seat"], "show": show_label(v), "title": v["title"], "type": None,
-                    "today": v["day"] == date.today().isoformat()}
+                    "today": v["day"] == festtag()}
         return {"state": "unknown"}
     info = {"seat": r["seat"], "show": show_label(r), "title": r["title"], "type": r["type_name"],
-            "today": r["day"] == date.today().isoformat()}
+            "today": r["day"] == festtag()}
     if not r["order_id"]:
         return {"state": "cancelled", **info}
     if r["used_at"]:
         return {"state": "used", "used_at": r["used_at"], **info}
+    if not info["today"] and not other_day:
+        return {"state": "other_day", "day": r["day"], **info}
     ts = now_iso()
     # nur entwerten, solange der Platz noch so verkauft ist wie gelesen (ein Storno dazwischen setzt den Code zurück)
     res = store.batch([("UPDATE ticket_seats SET used_at=?, updated_at=? WHERE id=? AND used_at IS NULL AND code=? "
                         "AND order_id=?", (ts, ts, r["id"], code, r["order_id"])),
-                       lb.audit_if_changed_stmt(who, "ticket_check", seat=r["seat"], show=r["show_id"])],
+                       lb.audit_if_changed_stmt(who, "ticket_check", seat=r["seat"], show=r["show_id"],
+                                                **({"other_day": True} if not info["today"] else {}))],
                       transaction=True)
     if not res[0].rows_affected:
         now = store.query_one("SELECT used_at, code, order_id FROM ticket_seats WHERE id=?", (r["id"],))
@@ -1476,7 +1488,7 @@ def check_code(store: Store, raw: str, who: str) -> dict:
 @router.post("/check")
 async def post_check(c: CheckIn, request: Request):
     await db(require_check, rt.store, request)
-    return await db(check_code, rt.store, c.code, _who(request))
+    return await db(check_code, rt.store, c.code, _who(request), c.other_day)
 
 
 @router.get("/gate")
@@ -1511,7 +1523,7 @@ def storno_stmts(store: Store, item_ids: list[int]) -> list:
 def season_stmts(today: str | None = None) -> list:
     """Saisonabschluss: Personendaten der Reservationen vergangener Vorstellungen löschen (die verkauften Plätze und
     Bestellungen bleiben, nur ohne Bezug zur Person)."""
-    day = today or date.today().isoformat()
+    day = today or festtag()
     past = "SELECT id FROM ticket_shows WHERE day < ? OR closed=1"
     return [(f"DELETE FROM ticket_seats WHERE order_id IS NULL AND show_id IN ({past})", (day,)),
             (f"UPDATE ticket_seats SET res_id=NULL WHERE show_id IN ({past})", (day,)),

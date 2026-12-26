@@ -128,6 +128,10 @@ def test_prepare_writes_new_conf_and_certs_and_plans_switch(pi):
         str(NEW), ["10.20.0.10"])["server.crt"])["server.crt"].decode()), "tls"),             # anderer Schlüssel
     (lambda j: j.update(new={**NEW_PLAN, "net": "192.168.55.0/25"}), "net"),             # überschneidet das alte
     (lambda j: j.pop("at"), "job"),
+    # R51: root prüft den Plan nochmals (VIP, Pi, DHCP), nicht nur das Netz
+    (lambda j: j.update(new={**NEW_PLAN, "vip": "10.30.0.10"}), "plan"),               # VIP ausserhalb
+    (lambda j: j.update(new={**NEW_PLAN, "a": NEW_PLAN["vip"]}), "plan"),               # VIP doppelt
+    (lambda j: j.update(new={**NEW_PLAN, "dhcp_from": NEW_PLAN["vip"]}), "plan"),       # DHCP über der VIP
 ])
 def test_prepare_refuses_bad_jobs(pi, change, code):
     change(pi["job"])
@@ -329,6 +333,30 @@ def test_confirm_over_new_address(client, move, monkeypatch):
                                                     json={"password": "Neuer-CA-Schluessel-1"}).status_code == 409
 
 
+def test_confirm_too_close_to_deadline_is_refused(client, move, monkeypatch):
+    """R48: Bestätigen nur bis CONFIRM_MARGIN_S vor der Frist – sonst löscht ein Pi seinen Rückfall nicht mehr
+    rechtzeitig, und seine Wache stellt ihn allein ins alte Netz zurück."""
+    u, store = move["umzug"], move["store"]
+    m = client.post("/api/admin/umzug/start", auth=AUTH, json=NEW_PLAN).json()
+    assert m["confirm_by"] == m["deadline"] - u.CONFIRM_MARGIN_S
+    with u._lock:
+        store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "phase": "switching",
+                                                    "deadline": int(time.time()) + u.CONFIRM_MARGIN_S - 30})))
+    monkeypatch.setenv("FESTPOS_NET", "10.20.0.0/22")
+    for n in "abc":
+        store.execute(u.UPSERT, (u.NODE_KEY + n, json.dumps({"id": m["id"], "net": "10.20.0.0/22",
+                                                             "at": int(time.time())})))
+    from fastapi.testclient import TestClient
+    from app import main
+    new = TestClient(main.app, base_url="https://10.20.0.10:8443")
+    r = new.post("/api/admin/umzug/bestaetigen", auth=AUTH)
+    assert r.status_code == 409 and "Zu spät" in r.json()["detail"], r.text
+    assert u.load()["phase"] == "switching"
+    with u._lock:                                                   # mit genug Zeit bis zur Frist geht es
+        store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "deadline": int(time.time()) + u.CONFIRM_MARGIN_S + 60})))
+    assert new.post("/api/admin/umzug/bestaetigen", auth=AUTH).json()["phase"] == "done"
+
+
 def test_manual_back_before_switch(client, move):
     u = move["umzug"]
     client.post("/api/admin/umzug/start", auth=AUTH, json=NEW_PLAN)
@@ -494,3 +522,71 @@ def test_plan_gateway_replaces_unmovable_old_one(pi):
     assert res == {"ok": True}, p.stderr
     c = conf(pi, "festpos.conf.umzug")
     assert c("GATEWAY") == "10.30.0.62" and c("DNS") is None
+
+
+def test_new_ca_key_is_dropped_after_back_and_after_the_transition(client, move, monkeypatch):
+    """R49: Der neue ca.key bleibt nicht unbegrenzt in Datenbank und Sicherungen."""
+    u, store = move["umzug"], move["store"]
+    _printing_here(monkeypatch, u)
+    client.post("/api/admin/umzug/start", auth=AUTH, json=NEW_PLAN)
+    assert u.load().get("ca_key") and client.get("/api/admin/umzug", auth=AUTH).json()["move"]["has_ca_key"]
+    with u._lock:                                                              # zurück: Schlüssel gleich weg
+        store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "phase": "back"})))
+    u.tick()
+    assert "ca_key" not in u.load()
+    assert store.scalar("SELECT COUNT(*) FROM audit_log WHERE action='net_move_ca_key_dropped'") == 1
+    client.post("/api/admin/umzug/start", auth=AUTH, json=NEW_PLAN)            # neuer Umzug, fertig
+    now = int(time.time())
+    with u._lock:
+        store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "phase": "done", "until": now + 60})))
+    u.tick()
+    m = client.get("/api/admin/umzug", auth=AUTH).json()["move"]
+    assert u.load().get("ca_key") and m["ca_key_until"] == now + 60 + u.CA_KEY_KEEP_S   # noch innerhalb der Frist
+    with u._lock:
+        store.execute(u.UPSERT, (u.KEY, json.dumps({**u.load(), "until": now - u.CA_KEY_KEEP_S - 1})))
+    u.tick()
+    assert "ca_key" not in u.load() and not client.get("/api/admin/umzug", auth=AUTH).json()["move"]["has_ca_key"]
+
+
+def test_ca_key_dropped_at_once_on_manual_back_and_never_in_backups(client, move):
+    """R49: «Zurück» löscht den neuen ca.key sofort; eine Sicherung nimmt ihn nie mit."""
+    import sqlite3
+    from app import backup
+    u, store = move["umzug"], move["store"]
+    client.post("/api/admin/umzug/start", auth=AUTH, json=NEW_PLAN)
+    assert u.load().get("ca_key")
+    db = backup.members(store.backup(), None, {})["festpos.sqlite"]
+    con = sqlite3.connect(":memory:")
+    con.deserialize(db)
+    saved = json.loads(con.execute("SELECT value FROM settings WHERE key='net_move'").fetchone()[0])
+    con.close()
+    assert "ca_key" not in saved and saved["phase"] == "prepared"
+    assert client.post("/api/admin/umzug/zurueck", auth=AUTH).json()["phase"] == "aborted"
+    assert "ca_key" not in u.load()                                            # ohne auf den Takt zu warten
+    assert store.scalar("SELECT COUNT(*) FROM audit_log WHERE action='net_move_ca_key_dropped'") == 1
+
+
+def test_backup_filter_drops_stale_ca_key_bytes_and_refuses_unreadable_copies():
+    """R49 (Nachtrag): Steht der gelöschte Schlüssel noch in freien Seiten der Datenbank, baut die Sicherung die Kopie
+    neu auf. Eine Kopie, die sich nicht bereinigen lässt, ergibt keine Sicherung statt einer mit dem Schlüssel."""
+    import sqlite3
+
+    import pytest
+
+    from app import backup
+    secret = "SEALED-" + "x" * 3000
+    con = sqlite3.connect(":memory:")
+    con.execute("PRAGMA secure_delete=OFF")
+    con.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO settings VALUES ('net_move', ?)", (json.dumps({"phase": "done"}),))
+    con.execute("INSERT INTO settings VALUES ('alt', ?)", (json.dumps({"ca_key": secret}),))
+    con.commit()
+    con.execute("DELETE FROM settings WHERE key='alt'")                # frei, aber nicht überschrieben
+    con.commit()
+    raw = con.serialize()
+    con.close()
+    assert secret.encode() in raw                                       # Voraussetzung: Rest in freien Seiten
+    clean = backup.without_move_key(raw)
+    assert secret.encode() not in clean and b'"ca_key"' not in clean
+    with pytest.raises(sqlite3.DatabaseError):
+        backup.without_move_key(b'not a database "ca_key"')

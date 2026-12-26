@@ -1,6 +1,6 @@
 # FestPOS – Testplan Payrexx (Karte/TWINT)
 
-**Stand Version 1.0: ungetestet.** Die Zahlung über Payrexx ist fertig umgesetzt und durch automatische Tests
+**Stand Version 1.2: ungetestet.** Die Zahlung über Payrexx ist fertig umgesetzt und durch automatische Tests
 abgedeckt, lief aber noch nie gegen ein echtes Payrexx-Konto. Betroffen sind:
 
 - Karte/TWINT mit NFC am Handheld («Payrexx Tap to Pay» und die Begleit-App «FestPOS Tap», `android/festpos-tap`)
@@ -23,9 +23,10 @@ den Abschnitt «Bekannte Einschränkungen» in `README.md` und `CHANGELOG.md` na
   («QR-Bestellung am Tisch»), Internet für den Pi (Verwaltung › Geräte & Netz › Netz & Internet, Schalter c).
 
 ## A – Karte/TWINT mit NFC am Handheld
-- [ ] **A1 App verteilen:** Verwaltung › Kasse › Karte/TWINT mit NFC: `festpos-tap.apk` hochladen → «Version …»;
-      eine andere APK (z.B. Fully) → abgewiesen. «Auf die Handys installieren» → pro Handy «Auftrag geschickt», nach
-      einer Minute ist «FestPOS Tap» installiert. Protokoll: hochgeladen / an die Handys geschickt.
+- [ ] **A1 App verteilen:** Verwaltung › Kasse & App › Kasse › Karte/TWINT (Payrexx): `festpos-tap.apk` hochladen →
+      «Version …»; eine andere APK (z.B. Fully) → abgewiesen. «Auf die Handhelds installieren» → pro Handheld
+      «Auftrag geschickt», nach
+      einer Minute ist «FestPOS Tap» installiert. Protokoll: hochgeladen / an die Handhelds geschickt.
 - [ ] **A2 Hinweis:** Auf der Karte steht «Noch nicht mit einem echten Payrexx-Konto getestet»; beim Einschalten kommt
       die Rückfrage, «Abbrechen» lässt den Schalter aus.
 - [ ] **A3 Ganze Bestellung:** «In der Bestell-App anbieten» ein, Zahlmittel leer. Kasse › Karte/TWINT (NFC) → die
@@ -34,18 +35,19 @@ den Abschnitt «Bekannte Einschränkungen» in `README.md` und `CHANGELOG.md` na
 - [ ] **A4 Einzeln:** Person 1 mit Karte, Person 2 bar. **Teilen:** 3 Personen, zwei mit Karte.
 - [ ] **A5 Trinkgeld:** «+ Trinkgeld» mit Karte → Payrexx-Betrag mit Trinkgeld; im Tagesabschluss eigene Zeile.
 - [ ] **A6 Abgelehnt / abgebrochen:** In der Payrexx-App abbrechen → «nicht durchgegangen», grüner Knopf «Nochmals an
-      das Handy halten» startet dieselbe Zahlung; «Abbrechen» schliesst, bar kassieren.
-- [ ] **A7 Ergebnis kommt nicht an:** Während der Zahlung das WLAN zum Pi trennen (Handy nur mit SIM) → nach 15 s
+      das Handheld halten» startet dieselbe Zahlung; «Abbrechen» schliesst, bar kassieren.
+- [ ] **A7 Ergebnis kommt nicht an:** Während der Zahlung das WLAN zum Pi trennen (Handheld nur mit SIM) → nach 15 s
       «Payrexx zeigte «bezahlt»» → bestätigen → bezahlt; Protokoll mit Gerätenamen.
 - [ ] **A8 Zwei Handhelds:** XCover 1 startet Karte/TWINT für eine Bestellung; auf XCover 2 dieselbe Bestellung öffnen
-      → «Payrexx zeigte «bezahlt»» bzw. Abbrechen geht nicht («anderes Handy»). Am offenen Tisch: XCover 1 startet
+      → «Payrexx zeigte «bezahlt»» bzw. Abbrechen geht nicht («anderes Handheld»). Am offenen Tisch: XCover 1 startet
       Karte für den ganzen Betrag, XCover 2 kassiert inzwischen bar → Protokoll «Kartenzahlung höher als am Tisch
       offen», am Tisch nichts doppelt.
 - [ ] **A9 Übung:** Testmodus, Kasse › Karte/TWINT → «Übung», die Payrexx-App öffnet sich nicht, nach 3 s «bezahlt».
 - [ ] **A10 Zahlmittel TWINT** bzw. «Ergebnis zuerst in der Payrexx-App zeigen» → die Payrexx-App verhält sich so.
-- [ ] **A11 Aus / Handy ohne «FestPOS Tap»:** keine Zahlart Karte/TWINT bzw. Hinweis «App fehlt – bar kassieren».
+- [ ] **A11 Aus / Handheld ohne «FestPOS Tap»:** keine Zahlart Karte/TWINT bzw. Hinweis «App fehlt – bar kassieren».
 - [ ] **A12 Tagesabschluss:** Zeile «Davon Karte/TWINT (NFC) über Payrexx, n Zahlungen», erwartetes Bargeld ohne
-      diesen Betrag, PDF mit der Zeile; mit der Abrechnung von Payrexx vergleichen.
+      diesen Betrag, PDF mit der Zeile. Payrexx-Export (CSV) im Kassensturz einlesen, «Abrechnung von» Karte/TWINT
+      (NFC): erkannte Spalten notieren (Referenz? Transaktion?), alle Zahlungen zugeordnet, keine «nur in der Kasse».
 - [ ] **A13 Offen beim Abschluss:** Kartenzahlung starten, nicht abschliessen → Tagesabschluss meldet «Kartenzahlung ist
       noch offen», **Abbrechen** → Abschluss geht.
 - [ ] **A14 Späte Zahlung:** Kartenzahlung starten, in der Verwaltung **Abbrechen**, Bestellung bar, Tagesabschluss;
@@ -53,7 +55,7 @@ den Abschnitt «Bekannte Einschränkungen» in `README.md` und `CHANGELOG.md` na
       **Nachbuchen** → nächster Abschluss mit «nachträglich bestätigt», erwartete Kasse kleiner.
 
 ## B – QR-Bestellung am Tisch
-- [ ] **B1 Einrichten:** Verwaltung › Kasse › QR-Bestellung: Hinweis «ungetestet» sichtbar; Adresse, Instanz,
+- [ ] **B1 Einrichten:** Verwaltung › Kasse & App › Kasse › QR-Bestellung am Tisch: Hinweis «ungetestet» sichtbar; Adresse, Instanz,
       Schlüssel, Tunnel-Token, «Verbindung testen» ok; Schlüssel und Token danach nicht mehr sichtbar. Pro Pi steht
       «verbunden» (falls `cloudflared` fehlte: «wird installiert», danach «verbunden»). QR-PDF drucken.
 - [ ] **B2 Bestellen:** QR mit dem eigenen Handy (Mobilfunk, nicht WLAN) scannen → Speisekarte, Tisch stimmt;
@@ -79,3 +81,33 @@ den Abschnitt «Bekannte Einschränkungen» in `README.md` und `CHANGELOG.md` na
 - [ ] **B11 Tagesabschluss:** Online-Zahlungen in der Payrexx-Zeile, abzüglich Rückerstattungen. Rückerstattung nach
       dem Abschluss → nächster Abschluss zeigt «Rückerstattungen früherer Tage», erwartete Kasse unverändert.
 - [ ] **B12 Webhook** (optional, Payrexx › Webhooks `https://<adresse>/api/gast/webhook`): Zahlung ist sofort da.
+      Denselben Webhook nochmals senden (Payrexx › Webhooks › erneut senden) → keine zweite Bestellung, kein zweiter
+      Bon. Einen erfundenen Webhook mit `curl` an die Adresse schicken (Referenz einer offenen Online-Bestellung) →
+      nichts ändert sich, FestPOS fragt den Stand selbst bei Payrexx nach.
+
+## C – Prüfungen aus dem Review 2026-12 (erwartetes Ergebnis nach den Korrekturen)
+- [ ] **C1 Referenz zurück (R1):** Bei A3 im Protokoll bzw. in `GET /api/admin/payrexx/payments` nachsehen, ob die
+      Payrexx-App die Referenz «FestPOS-…» zurückgibt. Wenn ja: notieren – dann kann FestPOS sie künftig verlangen
+      (heute ist eine fehlende Referenz erlaubt, eine andere nie).
+- [ ] **C2 Eine Transaktion, eine Zahlung (R1):** Zwei Bestellungen mit gleichem Betrag, für beide Karte/TWINT
+      starten; die erste bezahlen. Die Antwort von «FestPOS Tap» (Transaktion der ersten) an die zweite Zahlung
+      schicken (`POST /api/tap/result` mit `id` und `token` der zweiten; in der Antwort die Referenz durch die der
+      zweiten Zahlung ersetzen oder löschen – sonst scheitert sie schon an der Referenz) → zweite «nicht bezahlt», Hinweis
+      «gehört schon zu einer anderen Zahlung», Protokoll «Transaktion gehört schon zu einer anderen Zahlung».
+- [ ] **C3 Abgleich deckt Erfundenes auf (R2):** Eine Kartenzahlung mit «Payrexx zeigte «bezahlt»» bestätigen, ohne
+      dass der Gast zahlt. Payrexx-Export einlesen → die Zahlung steht unter «nur in der Kasse», rot «von Hand
+      bestätigt»; die Abweichung entspricht ihrem Betrag.
+- [ ] **C4 Teilbetrag erst nach dem Abschluss (R44):** Online-Bestellung mit zwei Positionen zu je CHF 5.00, vor dem
+      Tagesabschluss `POST /api/admin/gast/orders/{id}/refund` mit `{"amount_cents": 100}` → 409, nichts zurück (ein
+      Betrag in Höhe des ganzen Rests gilt als «alles zurück» und wäre erlaubt). Eine Position stornieren → genau
+      CHF 5.00 zurück, Kassensturz ohne Abweichung. Nach dem Abschluss derselbe Aufruf (CHF 5.00 offen, also weiterhin
+      ein Teilbetrag) → CHF 1.00 zurück, nächster Abschluss «Rückerstattungen früherer Tage».
+- [ ] **C5 Nicht mehr als offen (R45):** Einzeln, zwei Personen: Person 1 startet Karte/TWINT über das ganze Total
+      (nicht bezahlen), Person 2 ebenso → «Mehr, als an der Bestellung noch offen ist». Bestellung mit 5.00 bar angezahlt → Karte über das
+      ganze Total geht nicht, über den Rest schon. Nach dem Tagesabschluss → keine neue Kartenzahlung an dieser
+      Bestellung.
+- [ ] **C6 Zustände von Payrexx (R8):** QR-Bestellung bezahlen, aber den Pi vom Netz nehmen, bevor er die Zahlung
+      sieht; die Zahlung im Payrexx-Konto zurückerstatten, dann den Pi wieder verbinden → keine Bestellung, Gästeseite
+      «abgebrochen», Protokoll «bei Payrexx zurückerstattet, bevor FestPOS sie als bezahlt sah». Dabei notieren, welchen
+      Stand `GET Gateway/{id}/` für Zahlungsseite und Transaktion meldet (z.B. `confirmed` bzw. `refunded`), und ob eine
+      Zahlung je als `authorized` erscheint.

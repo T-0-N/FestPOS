@@ -68,7 +68,7 @@ def test_status_display_warns_on_low_battery(server, browser):  # noqa: F811
     errs = _watch(page)
     page.goto(base + "/status.html")                                   # vom Pi selbst: ohne Anmeldung
     page.wait_for_selector("#devices .bat")
-    page.wait_for_function("() => document.getElementById('detail').textContent.includes('Leer Handy')")
+    _until(page, "document.getElementById('detail').textContent.includes('Leer Handy')", 30000)
     assert "Akku 8 %" in page.inner_text("#detail") and "Lade Handy" not in page.inner_text("#detail")  # lädt: keine Warnung
     assert page.locator("#devices .bat.bad").count() == 1
     assert "⚡" in page.inner_text("#devices")
@@ -182,7 +182,7 @@ def test_admin_sets_up_fully_per_phone(server, browser):  # noqa: F811
     page.click('.tabs [data-tab="list"]')                            # T28: Handys › Geräte
     page.wait_for_selector('#main tr[data-key]:has(.dev-link b:text-is("XCover 7")) [data-active]')
     page.locator('#main tr[data-key]:has(.dev-link b:text-is("XCover 7")) .sw').click()
-    page.wait_for_function("() => document.querySelector('.toast')?.textContent.includes('nicht im Einsatz')")
+    _until(page, "document.querySelector('.toast')?.textContent.includes('nicht im Einsatz')", 30000)
     stored = json.loads(c.get("/api/admin/settings", auth=AUTH).json()["monitor_devices"])
     assert [d.get("active") for d in stored if d["name"] == "XCover 7"] == [False]
     assert "XCover 7" not in [d["name"] for d in c.get("/api/status", auth=AUTH).json()["devices"]]
@@ -249,7 +249,7 @@ def test_volume_keys_change_brightness(server, browser):  # noqa: F811
     errs = _watch(page)
     page.goto(base + "/index.html")
     page.wait_for_selector('[data-act="digit"]')
-    page.wait_for_function("() => window.__binds.volumeUp && window.__binds.volumeDown")
+    _until(page, "window.__binds.volumeUp && window.__binds.volumeDown", 30000)
     page.evaluate("eval(window.__binds.volumeUp)")                 # so ruft Fully den Code auf
     assert page.evaluate("window.__br") == 154
     assert "Helligkeit 60 %" in page.inner_text(".toast")
@@ -374,6 +374,9 @@ def test_reboot_handheld_from_app(phone_server, browser):  # noqa: F811
     # offen: Warenkorb und eine abgelehnte Bestellung -> Warnung mit Liste, dann nochmals fragen
     page.evaluate("""() => {
       localStorage.setItem('festpos.cart', JSON.stringify({a: {pid: 999, q: 3, opts: [], note: ''}}));
+      // R87: Warenkorb einer angemeldeten Person zählt mit, der Übungs-Warenkorb nicht
+      localStorage.setItem('festpos.cart.s5', JSON.stringify({b: {pid: 998, q: 2, opts: [], note: ''}}));
+      localStorage.setItem('festpos.cart.test', JSON.stringify({c: {pid: 997, q: 9, opts: [], note: ''}}));
       localStorage.setItem('festpos.rejected', JSON.stringify([{id: 'x1', table: '7', lines: [], error: 'x', ts: 1}]));
     }""")
     page.reload()
@@ -384,7 +387,7 @@ def test_reboot_handheld_from_app(phone_server, browser):  # noqa: F811
     off = answer(True, False)                                       # Warnung ja, zweite Frage nein
     page.click('[data-act="fully-reboot"]')
     off()
-    assert len(asked) == 2 and "Warenkorb mit 3 Stück" in asked[0] and "1 abgelehnte Bestellung" in asked[0]
+    assert len(asked) == 2 and "Warenkorb mit 5 Stück" in asked[0] and "1 abgelehnte Bestellung" in asked[0]
     assert "erst nach dem Neustart" in asked[0] and asked[1].startswith("Wirklich neu starten")
     assert not page.evaluate("window.__calls.some((c) => c[0] === 'reboot')")       # nach dem Neuladen: nicht neu gestartet
     off = answer(False)                                             # schon die Warnung abgebrochen: keine zweite Frage
@@ -475,4 +478,45 @@ def test_admin_shows_certificate_message_instead_of_blank_page(server, browser):
     page.wait_for_selector("#login .err")
     assert msg in page.inner_text("#login .err") and page.locator("#pw").count() == 1
     assert not [e for e in errs if "status of 403" not in e], errs
+    ctx.close()
+
+
+def test_back_while_template_loads_starts_no_rollout(server, browser):  # noqa: F811
+    """CodeRabbit zu PR 143: IP abgeschickt, die Vorlage lädt noch, dann Zurück und wieder Weiter -> der alte Ablauf
+    darf nicht mehr starten (sonst richtet er das Handy mit den alten Angaben ein)."""
+    base, c = server
+    assert c.put("/api/admin/settings", auth=AUTH, json={"fully_password": "geheim-fully"}).status_code == 200
+    assert c.put("/api/admin/fully/provision", auth=AUTH, json={"ssid": "FestPOS"}).status_code == 200
+    ctx, page, errs = _admin(browser, base)
+    _wizard(page, "fully", "XCover R")
+    page.click("#wiz-next")
+    page.wait_for_selector(".qr-big svg")
+    page.click("#wiz-next")
+    page.wait_for_selector("#wiz-ip")
+    held, later = [], []
+    page.route("**/api/admin/fully/template", lambda route: held.append(route))
+    page.fill('#wiz-ip input[name="ip"]', "127.0.0.31")
+    page.click("#wiz-ip button.pri")
+    deadline = time.time() + 10
+    while not held and time.time() < deadline:
+        page.wait_for_timeout(50)
+    assert held, "Vorlage wurde nicht abgefragt"
+    page.click("#wiz-back")                                             # zurück bis zum Namen, anderer Name
+    page.wait_for_selector(".qr-big svg")
+    page.click("#wiz-back")
+    page.wait_for_selector("#wiz-data")
+    page.fill('#wiz-data input[name="name"]', "XCover S")
+    page.on("request", lambda r: later.append(r.url) if "/api/admin/fully/" in r.url
+            and not r.url.endswith(("/prepare", "/template")) else None)
+    page.click("#wiz-next")
+    page.wait_for_selector(".qr-big svg")
+    page.click("#wiz-next")
+    page.wait_for_selector("#wiz-ip")                                   # wieder derselbe Schritt, neuer Durchgang
+    with page.expect_response("**/api/admin/fully/template"):
+        held.pop().continue_()                                          # gehaltene Anfrage ausdrücklich freigeben
+    page.unroute("**/api/admin/fully/template")
+    page.wait_for_timeout(1500)
+    assert later == [], later
+    assert not page.locator("#froll-steps li").count()
+    assert not errs, errs
     ctx.close()

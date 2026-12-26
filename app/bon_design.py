@@ -790,18 +790,23 @@ def sample(store: Store, p: PreviewIn, dev, lang: str, marks: list | None = None
     from .orders import delivery_times
     from .receipts import MAX_FOOTER_LINES, MAX_HEADER_LINES, _lines_of
     blocks, texts = _preview_blocks(store, p)
+
+    def s(key: str) -> str:                          # Beispieldaten in der Sprache der Vorschau (R31)
+        return t(key, lang)
+    beer, sausage, mustard = s("admin.bon.sample.beer"), s("admin.bon.sample.sausage"), s("admin.bon.sample.mustard")
+    device, event = s("admin.bon.sample.device"), store.setting("event_name", "") or s("admin.bon.sample.event")
     blocks = resolve(blocks, logo_id(store))
     images = load_images(store, image_ids(blocks))
     if p.kind == "receipt":
         vat = lb.vat_enabled(store)
-        head = _lines_of(texts.get("header", ""), MAX_HEADER_LINES) or [store.setting("event_name", "") or "Verein"]
+        head = _lines_of(texts.get("header", ""), MAX_HEADER_LINES) or [event]
         data = {"header": head, "footer": _lines_of(texts.get("footer", ""), MAX_FOOTER_LINES), "currency": "CHF",
                 "table": "12", "table_word": store.setting("table_word", "Tisch"), "order_no": 42,
-                "device": "XCover 1 (Anna)", "payment": "cash", "vat": vat,
+                "device": device, "payment": "cash", "vat": vat,
                 "vat_number": (store.setting("vat_number", "") or "CHE-123.456.789") if vat else None,
                 "design": {"version": 2, "blocks": blocks}}
-        lines = [{"line_no": 1, "name": "Bier 5dl", "qty": 2, "price": 650, "amount": 1300},
-                 {"line_no": 2, "name": "Bratwurst", "options": "mit Senf", "qty": 1, "price": 800, "amount": 800}]
+        lines = [{"line_no": 1, "name": beer, "qty": 2, "price": 650, "amount": 1300},
+                 {"line_no": 2, "name": sausage, "options": mustard, "qty": 1, "price": 800, "amount": 800}]
         if vat:
             rates = lb.vat_rates_on(store)
             lines[0].update(vat_code="normal", vat_bp=rates.get("normal", 810))
@@ -810,28 +815,29 @@ def sample(store: Store, p: PreviewIn, dev, lang: str, marks: list | None = None
                "data": json.dumps(data), "lines": json.dumps(lines), "digest": "h2:1a2b3c4d5e6f", "test": 0}
         return ps.render_receipt(dev, rec, lang=lang, images=images, marks=marks)
     design = {"version": 2, "blocks": blocks}
-    event = store.setting("event_name", "") or "Vereinsfest"
     if p.kind == "pickup":                           # T89: Beispiel-Abholbon
         return ps.render_pickup_bon(dev, event_name=event, number=17, created_at="2026-11-02T19:30:00",
-                                    items=[{"qty": 2, "name": "Bratwurst"}, {"qty": 1, "name": "Pommes frites"}],
-                                    design=design, images=images, device_name="XCover 1 (Anna)", marks=marks)
+                                    items=[{"qty": 2, "name": sausage}, {"qty": 1, "name": s("admin.bon.sample.fries")}],
+                                    design=design, images=images, device_name=device, marks=marks)
     if p.kind == "seat":                             # T89: Beispiel-Ticket
-        return ps.render_ticket_bon(dev, event_name=event, show="Sa 14.11. 20:00", title="Der Besuch der alten Dame",
-                                    seat="C7", kind="Erwachsene", price="CHF 25.00", code="Q7Z2KM4XWPHA9D3B",
+        return ps.render_ticket_bon(dev, event_name=event, show=s("admin.bon.sample.show"),
+                                    title=s("admin.bon.sample.play"), seat="C7", kind=s("admin.bon.sample.adult"), price="CHF 25.00", code="Q7Z2KM4XWPHA9D3B",
                                     design=design, images=images, created_at="2026-11-02T19:30:00", marks=marks)
     if p.kind == "voucher":                          # T89: Beispiel-Gutschein
-        v = {"kind": "value", "value_cents": 2000, "code": "GS-7K2M-Q4XP", "note": "Danke für die Mithilfe",
+        v = {"kind": "value", "value_cents": 2000, "code": "GS-7K2M-Q4XP", "note": s("admin.bon.sample.thanks"),
              "valid_until": "2027-12-31", "created_at": "2026-11-02T19:30:00"}
         return ps.render_voucher_bon(dev, v, event_name=event, product=None, design=design, images=images,
                                      marks=marks)
-    items = [{"qty": 2, "name": "Bier 5dl", "price_cents": 650, "category": "Getränke"},
-             {"qty": 1, "name": "Mineral", "price_cents": 400, "category": "Getränke", "note": "ohne Eis"},
-             {"qty": 1, "name": "Bratwurst", "price_cents": 800, "category": "Essen", "options": "mit Senf"}]
+    drinks = s("admin.bon.sample.drinks")
+    items = [{"qty": 2, "name": beer, "price_cents": 650, "category": drinks},
+             {"qty": 1, "name": s("admin.bon.sample.water"), "price_cents": 400, "category": drinks,
+              "note": s("admin.bon.sample.no_ice")},
+             {"qty": 1, "name": sausage, "price_cents": 800, "category": s("admin.bon.sample.food"), "options": mustard}]
     times = delivery_times(store)
     when = p.delivery if p.delivery and p.delivery != times[0] else None
-    return ps.render_table_bon(dev, dev, event_name=store.setting("event_name", "") or "Vereinsfest", currency="CHF",
+    return ps.render_table_bon(dev, dev, event_name=event, currency="CHF",
                                table="12", order_id=42, created_at="2026-11-02T19:30:00", items=items,
-                               device_name="XCover 1 (Anna)", table_word=store.setting("table_word", "Tisch"),
+                               device_name=device, table_word=store.setting("table_word", "Tisch"),
                                delivery=when, now_label=times[0], lang=lang,
                                design={"version": 2, "blocks": blocks}, images=images, marks=marks)
 

@@ -202,6 +202,11 @@ export function shell() {
     </nav>
     <main class="main"><div id="timeask" hidden></div><div id="main"></div></main>`;
   $("#adminlang")?.addEventListener("change", async (e) => {
+    // R94: die Seite wird neu aufgebaut – vorher wie beim Seitenwechsel nach ungespeicherten Eingaben fragen
+    const typed = $$("input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea", $("#main") || undefined)
+      .some((el) => el.value !== el.defaultValue);
+    if ((isDirty() || typed) && !confirm(t("admin.save.leave_q"))) { e.target.value = I18n.lang; return; }
+    DIRTY.clear();
     try { localStorage.setItem(LANG_KEY, e.target.value); } catch { /* egal */ }
     await I18n.load(e.target.value);
     shell(); showVersion(); show(page);

@@ -94,7 +94,7 @@ def schreibe(path: Path, data: bytes, mode: int = 0o644) -> None:
     tmp.unlink(missing_ok=True)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     try:
-        os.write(fd, data)
+        usbstick.write_all(fd, data)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -482,8 +482,8 @@ def archiv_auf_ordner(ziel: Path, name: str, data: bytes) -> tuple[str, str]:
         out = d / name.replace(".festpos", f"-{n}.festpos")
         n += 1
     schreibe(out, data)
-    with open(out, "rb") as f:                               # zurücklesen: so steht es wirklich auf dem Stick
-        sha = hashlib.sha256(f.read()).hexdigest()
+    usbstick.sync_dir(d)                                     # R33: auch der Ordner (neuer Name) auf dem Stick
+    sha = hashlib.sha256(usbstick.read_back(out)).hexdigest()   # vom Stick, nicht aus dem Zwischenspeicher
     return f"{ARCHIV_STICK}/{out.name}", sha
 
 
@@ -608,6 +608,20 @@ def auftrag_karte_abbrechen(_job: dict) -> dict:
     return karte("--abbrechen")
 
 
+def auftrag_abgeholt(job: dict) -> dict:
+    """Die App hat die Antwort gelesen (z.B. das Kartenpaket mit allen Schlüsseln): gleich löschen, nicht erst nach
+    5 Minuten beim nächsten Auftrag (R59)."""
+    ziel = job.get("job")
+    if not isinstance(ziel, str) or not re.fullmatch(r"[0-9a-f]{16}", ziel):
+        raise Fehler("job")
+    for endung in (".zip", ".json"):
+        try:
+            os.unlink(ERGEBNISSE / f"{ziel}{endung}")
+        except FileNotFoundError:
+            pass
+    return {}
+
+
 AUFTRAEGE = {"keys": auftrag_keys, "kartenpaket": auftrag_kartenpaket, "cluster3": auftrag_cluster3,
              "apk": auftrag_apk, "karten": auftrag_karten, "karte_schreiben": auftrag_karte_schreiben,
              "karte_abbrechen": auftrag_karte_abbrechen, "einrichtung": auftrag_einrichtung,
@@ -615,7 +629,7 @@ AUFTRAEGE = {"keys": auftrag_keys, "kartenpaket": auftrag_kartenpaket, "cluster3
              "os_online": auftrag_os_online, "krypt_umstellen": auftrag_krypt_umstellen,
              "krypt_bestaetigen": auftrag_krypt_bestaetigen, "netz_vorbereiten": auftrag_netz_vorbereiten,
              "netz_bestaetigt": auftrag_netz_bestaetigt, "netz_zurueck": auftrag_netz_zurueck,
-             "netz_gateway": auftrag_netz_gateway}
+             "netz_gateway": auftrag_netz_gateway, "abgeholt": auftrag_abgeholt}
 
 
 def melde(job_id: str, res: dict) -> None:
@@ -662,7 +676,9 @@ def anfragen() -> int:
             pass
     rc, restart = 0, False
     for _, job_id, job in sorted(jobs, key=lambda j: j[0]):
-        fn = AUFTRAEGE.get((job or {}).get("kind"))
+        if not isinstance(job, dict):                        # z.B. eine Liste statt eines Objekts
+            job = {}
+        fn = AUFTRAEGE.get(job.get("kind"))
         try:
             if not fn:
                 raise Fehler("job")
@@ -681,6 +697,10 @@ def anfragen() -> int:
         except OSError as e:
             print(f"Auftrag {(job or {}).get('kind')} gescheitert: {type(e).__name__}", file=sys.stderr)
             melde(job_id, {"ok": False, "code": "io"})
+            rc = 2
+        except Exception as e:                               # unerwarteter Aufbau: die übrigen Aufträge laufen weiter (R35)
+            print(f"Auftrag {(job or {}).get('kind')} gescheitert: {type(e).__name__}", file=sys.stderr)
+            melde(job_id, {"ok": False, "code": "internal"})
             rc = 2
     aufraeumen()
     if restart:

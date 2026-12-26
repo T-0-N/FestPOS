@@ -8,7 +8,6 @@ import hashlib
 import json
 import socket
 import ssl
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -35,13 +34,13 @@ FULLY_SETTINGS = {"kioskMode": True, "enablePullToRefresh": False, "timeToScreen
                   "remoteAdminLan": True, "isRunning": True, "lastVersionInfo": "1.57.1"}
 
 
-def _pem_files(p12: bytes) -> tuple[str, str]:
+def _load_p12(ctx, p12: bytes) -> None:
+    """Zertifikat aus dem p12 in den SSL-Kontext (ohne liegen bleibende Dateien, R132)."""
     from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, pkcs12
+    from tests.fake_router import load_pem
     key, cert, _ = pkcs12.load_key_and_certificates(p12, b"fully")
-    d = Path(tempfile.mkdtemp())
-    (d / "c.pem").write_bytes(cert.public_bytes(Encoding.PEM))
-    (d / "k.pem").write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.TraditionalOpenSSL, NoEncryption()))
-    return str(d / "c.pem"), str(d / "k.pem")
+    load_pem(ctx, cert.public_bytes(Encoding.PEM),
+             key.private_bytes(Encoding.PEM, PrivateFormat.TraditionalOpenSSL, NoEncryption()))
 
 
 class FakeFully:
@@ -181,7 +180,7 @@ class FakeFully:
         ctx = None
         if self.mode in ("https", "mute"):
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.load_cert_chain(*_pem_files(self.p12))
+            _load_p12(ctx, self.p12)
         self.srv = self.loop.run_until_complete(asyncio.start_server(self._handle, "127.0.0.1", self.want_port, ssl=ctx,
                                                                                 reuse_address=True))
         self.port = self.srv.sockets[0].getsockname()[1]
@@ -711,7 +710,8 @@ def test_fully_apk_from_the_pi(client, tmp_path, monkeypatch):
     import base64
     from app import fully
     monkeypatch.setattr(fully, "APK_DIR", tmp_path / "fully")
-    apk = b"PK\x03\x04" + b"apk-inhalt" * 300_000          # ~3 MB: grösser als die übliche Schranke von 1 MB
+    from tests.test_fully_apk import apk_bytes
+    apk = apk_bytes(None, 3_000_000)                       # ~3 MB: grösser als die übliche Schranke von 1 MB
     body = {"apk_url": "https://example.org/x.apk", "checksum": "A" * 43, "apk_local": "1"}
     client.put("/api/admin/fully/provision", auth=AUTH, json=body)
     r = client.get("/api/admin/fully/provision/qr", auth=AUTH)
@@ -910,11 +910,11 @@ def test_fully_license_volume_key_or_device_id(client, tmp_path, monkeypatch):
         assert "fully_volume_key" in backup.SECRET_KEYS
         r = client.post("/api/admin/fully/license", auth=AUTH, json={"ip": "127.0.0.1", "volume": True}).json()
         assert r["licensed"] is True and srv.settings["volumeLicenseKey"] == "VOL-KEY-123"
-        # beim Einrichten steht sie gleich in der Einstellungsdatei
+        # R73: nicht in der Einstellungsdatei (geht unverschlüsselt durchs WLAN) – der Schritt «Lizenz» setzt sie (HTTPS)
         token = client.post("/api/admin/fully/rollout", auth=AUTH, json={"name": "X", "ip": "192.168.55.9"}).json()["id"]
         monkeypatch.setattr(fully, "LOCAL_HOSTS", {"testclient"})
         s = client.get(f"/api/device-cert/fully/settings/{token}", headers={"X-Festpos-Client": "192.168.55.160"}).json()
-        assert s["volumeLicenseKey"] == "VOL-KEY-123"
+        assert "volumeLicenseKey" not in s and "VOL-KEY-123" not in json.dumps(s)
         # entfernen (Einzellizenzen)
         client.put("/api/admin/fully/provision", auth=AUTH, json={**base, "volume_key_clear": True})
         assert not core.rt.store.setting("fully_volume_key")
@@ -943,13 +943,13 @@ def test_kiosk_pin_belongs_to_the_template_but_stays_secret(client, tmp_path, mo
         assert core.rt.store.setting("fully_kiosk_pin_enc") == srv.settings["kioskPinEnc"]   # gelernt
         r = client.post("/api/admin/fully/settings", auth=AUTH, json={"ip": "127.0.0.1"}).json()
         assert r["different"] == []                                                          # jetzt gleich
-        # beim Einrichten steht er in der Einstellungsdatei
+        # R73: nicht in der Einstellungsdatei (unverschlüsselt im WLAN) – der Schritt «Vorlage» setzt ihn über HTTPS
         client.put("/api/admin/fully/provision", auth=AUTH, json={"apk_url": "https://example.org/x.apk",
                                                                   "checksum": "A" * 43, "apk_local": "0"})
         token = client.post("/api/admin/fully/rollout", auth=AUTH, json={"name": "X", "ip": "192.168.55.9"}).json()["id"]
         monkeypatch.setattr(fully, "LOCAL_HOSTS", {"testclient"})
         s = client.get(f"/api/device-cert/fully/settings/{token}", headers={"X-Festpos-Client": "192.168.55.160"}).json()
-        assert s["kioskPin"] == "4711"
+        assert "kioskPin" not in s and "4711" not in json.dumps(s)
         # neuer PIN: wieder abweichend; in einer hochgeladenen Vorlage zählt kioskPin nicht
         client.put("/api/admin/fully/template/pin", auth=AUTH, json={"pin": "0815"})
         assert client.post("/api/admin/fully/settings", auth=AUTH, json={"ip": "127.0.0.1"}).json()["different"] == ["kioskPin"]
@@ -961,34 +961,32 @@ def test_kiosk_pin_belongs_to_the_template_but_stays_secret(client, tmp_path, mo
 
 
 def test_kiosk_pin_error_from_fully(client, tmp_path, monkeypatch):
-    """Beim Ausrollen meldete der Schritt «Vorlage» einen Fehler beim Kiosk-PIN, obwohl er übernommen war: Fully hatte
-    ihn schon aus der Einstellungsdatei. Jetzt: dann nur den verschlüsselten Wert merken; meldet Fully einen Fehler,
-    zählt, ob sich kioskPinEnc geändert hat; sonst steht Fullys Antwort beim Fehler."""
+    """Fully meldet beim Kiosk-PIN manchmal einen Fehler, obwohl es ihn übernommen hat: zählt, ob sich kioskPinEnc
+    geändert hat; sonst steht Fullys Antwort beim Fehler. R73: Beim Ausrollen kommt der PIN nur noch so (HTTPS)."""
     from app import core, fully
     client.put("/api/admin/settings", auth=AUTH, json={"fully_password": PASSWORD})
     client.put("/api/admin/fully/template/pin", auth=AUTH, json={"pin": "4711"})
-    # 1. beim Ausrollen schon mit der Einstellungsdatei gesetzt -> nicht nochmals
     client.put("/api/admin/fully/provision", auth=AUTH, json={"apk_url": "https://example.org/x.apk",
                                                               "checksum": "A" * 43, "apk_local": "0"})
     token = client.post("/api/admin/fully/rollout", auth=AUTH, json={"name": "X", "ip": "127.0.0.1"}).json()["id"]
     with monkeypatch.context() as m:
         m.setattr(fully, "LOCAL_HOSTS", {"testclient"})
-        assert client.get(f"/api/device-cert/fully/settings/{token}",
-                          headers={"X-Festpos-Client": "192.168.55.160"}).json()["kioskPin"] == "4711"
+        assert "kioskPin" not in client.get(f"/api/device-cert/fully/settings/{token}",
+                                            headers={"X-Festpos-Client": "192.168.55.160"}).json()
     assert "4711" not in json.dumps(fully._rollouts())
     srv, _ = _fully_phone(client, tmp_path, monkeypatch)                # danach: Fernverwaltung abgesichert
     try:
-        srv.settings["kioskPinEnc"] = "enc_vom_einrichten"
+        # 1. Schritt «Vorlage» beim Ausrollen: Fully meldet einen Fehler, übernimmt ihn aber -> gesetzt
         srv.pin_error = "Setting kioskPin not found"
         r = client.post("/api/admin/fully/settings", auth=AUTH, json={"ip": "127.0.0.1", "apply": True}).json()
-        assert (r["different"], r["changed"], r["failed"]) == ([], [], [])
-        assert "setStringSetting" not in srv.commands
-        assert core.rt.store.setting("fully_kiosk_pin_enc") == "enc_vom_einrichten"
+        assert (r["changed"], r["failed"]) == (["kioskPin"], [])
+        assert core.rt.store.setting("fully_kiosk_pin_enc") == srv.settings["kioskPinEnc"]
+        enc_first = srv.settings["kioskPinEnc"]
         # 2. neuer PIN: Fully meldet einen Fehler, übernimmt ihn aber -> gesetzt
         client.put("/api/admin/fully/template/pin", auth=AUTH, json={"pin": "0815"})
         r = client.post("/api/admin/fully/settings", auth=AUTH, json={"ip": "127.0.0.1", "apply": True}).json()
         assert (r["changed"], r["failed"]) == (["kioskPin"], [])
-        assert core.rt.store.setting("fully_kiosk_pin_enc") == srv.settings["kioskPinEnc"] != "enc_vom_einrichten"
+        assert core.rt.store.setting("fully_kiosk_pin_enc") == srv.settings["kioskPinEnc"] != enc_first
         # 3. Fehler und nicht übernommen -> fehlgeschlagen, mit Fullys Antwort (nie der PIN)
         client.put("/api/admin/fully/template/pin", auth=AUTH, json={"pin": "1234"})
         srv.pin_takes = False
@@ -1213,3 +1211,128 @@ def test_whitelist_check_and_set_via_fully(client, tmp_path, monkeypatch):
     finally:
         srv.stop()
     assert client.post("/api/admin/fully/whitelist", json={"ip": "127.0.0.1"}).status_code == 401
+
+
+def test_share_internet_has_deadline_and_run_id(client, tmp_path, monkeypatch):
+    """R102: Weitergabe beim Ausrollen – aus schaltet nur der Lauf, der eingeschaltet hat (oder der Knopf «Aus» ohne
+    Lauf); ohne Verlängerung schaltet der Pi sie nach der Frist selbst aus (Tab geschlossen)."""
+    from app import dhcp, fully, update_net
+    calls = []
+    monkeypatch.setattr(update_net, "_net_up", lambda cfg, psk, share=False: calls.append("up") or "wlan0")
+    monkeypatch.setattr(update_net, "_net_down", lambda: calls.append("down"))
+    conf = tmp_path / "dnsmasq.conf"
+    conf.write_text("dhcp-option=option:router,127.0.0.1\n")
+    monkeypatch.setattr(dhcp, "CONF", conf)
+    client.put("/api/admin/update/net", auth=AUTH, json={"repo": "", "via": "wlan", "ssid": "Hotspot", "psk": "geheim-wlan-123"})
+    post = lambda **b: client.post("/api/admin/fully/internet", auth=AUTH, json=b).json()  # noqa: E731
+    try:
+        a = post(on=True)
+        assert a["state"] == "on" and a["run"]
+        b = post(on=True)                                              # neuer Lauf («Ohne QR») übernimmt
+        assert b["run"] != a["run"] and calls == ["up", "up"]
+        assert post(on=False, run=a["run"])["state"] == "on" and calls[-1] == "up"    # alter Lauf: bleibt an
+        assert post(on=True, run=a["run"], renew=True)["state"] == "on" and calls[-1] == "up"
+        until = fully._share["until"]
+        assert post(on=True, run=b["run"], renew=True)["state"] == "on" and fully._share["until"] >= until
+        assert not fully.share_expire(time.monotonic() + 10)                # Frist läuft noch
+        assert fully.share_expire(time.monotonic() + fully.SHARE_LEASE_S + 1)
+        assert calls[-1] == "down" and not fully._share.get("on")
+        assert post(on=True, run=b["run"], renew=True)["state"] == "off" and calls[-1] == "down"   # nicht wieder an
+        c = post(on=True)
+        assert post(on=False, run=c["run"])["state"] == "off" and calls[-1] == "down"
+        post(on=True)
+        assert post(on=False)["state"] == "off"                        # Knopf «Aus»: immer
+        # dauerhaft verbunden: Verbindung bleibt, Weitergabe geht sofort von «alle» auf die eingetragenen Geräte zurück
+        follow = []
+        monkeypatch.setattr(update_net, "keep_on", lambda: True)
+        monkeypatch.setitem(update_net._keep, "state", "up")
+        monkeypatch.setattr(update_net, "_share_follow", lambda: follow.append(fully._share.get("on")))
+        c = post(on=True)
+        assert fully.share_expire(time.monotonic() + fully.SHARE_LEASE_S + 1) and follow == [None]
+        c = post(on=True)
+        assert post(on=False, run=c["run"])["state"] == "off" and follow == [None, None]
+    finally:
+        post(on=False)
+
+
+def test_share_internet_off_does_not_end_newer_run(client, tmp_path, monkeypatch):
+    """R102: Ein «Aus» für Lauf A, dessen Abbau noch läuft, beendet einen inzwischen gestarteten Lauf B nicht; der
+    Ablauf greift nicht mitten in einen Übergang."""
+    import threading
+    from app import dhcp, fully, update_net
+    gate, entered = threading.Event(), threading.Event()
+
+    def slow_down():
+        entered.set()
+        gate.wait(10)
+    monkeypatch.setattr(update_net, "_net_up", lambda cfg, psk, share=False: "wlan0")
+    monkeypatch.setattr(update_net, "_net_down", slow_down)
+    conf = tmp_path / "dnsmasq.conf"
+    conf.write_text("dhcp-option=option:router,127.0.0.1\n")
+    monkeypatch.setattr(dhcp, "CONF", conf)
+    client.put("/api/admin/update/net", auth=AUTH, json={"repo": "", "via": "wlan", "ssid": "Hotspot", "psk": "geheim-wlan-123"})
+    post = lambda **b: client.post("/api/admin/fully/internet", auth=AUTH, json=b).json()  # noqa: E731
+    try:
+        a = post(on=True)
+        res: dict = {}
+        off = threading.Thread(target=lambda: res.update(off=post(on=False, run=a["run"])))
+        off.start()
+        assert entered.wait(10)                                        # Abbau von A läuft
+        assert not fully.share_expire(time.monotonic() + fully.SHARE_LEASE_S + 1)   # mitten im Übergang: warten
+        on = threading.Thread(target=lambda: res.update(on=post(on=True)))
+        on.start()
+        time.sleep(0.3)
+        gate.set()
+        off.join(10)
+        on.join(10)
+        assert res["off"]["state"] == "off" and res["on"]["state"] == "on"
+        assert fully._share.get("on") and fully._share.get("run") == res["on"]["run"]   # B bleibt an
+    finally:
+        gate.set()
+        post(on=False)
+
+
+def test_share_internet_cancel_keeps_lock_until_done(client, tmp_path, monkeypatch):
+    """R102: Bricht der Request ab, während der Abbau im Thread noch läuft, bleibt die Sperre bis zu dessen Ende."""
+    import asyncio
+    import threading
+    from app import dhcp, fully, update_net
+    gate, entered = threading.Event(), threading.Event()
+
+    def slow_down():
+        entered.set()
+        gate.wait(10)
+    monkeypatch.setattr(update_net, "_net_up", lambda cfg, psk, share=False: "wlan0")
+    conf = tmp_path / "dnsmasq.conf"
+    conf.write_text("dhcp-option=option:router,127.0.0.1\n")
+    monkeypatch.setattr(dhcp, "CONF", conf)
+    client.put("/api/admin/update/net", auth=AUTH, json={"repo": "", "via": "wlan", "ssid": "Hotspot", "psk": "geheim-wlan-123"})
+    a = client.post("/api/admin/fully/internet", auth=AUTH, json={"on": True}).json()
+    monkeypatch.setattr(update_net, "_net_down", slow_down)
+
+    async def scenario():
+        t = asyncio.ensure_future(fully.fully_internet(fully.ShareIn(on=False, run=a["run"])))
+        for _ in range(1000):                                          # höchstens 10 s auf den Abbau warten
+            if entered.is_set() or t.done():
+                break
+            await asyncio.sleep(0.01)
+        if not entered.is_set():
+            if t.done():
+                await t                                                # Fehler des Endpunkts sichtbar machen
+            raise AssertionError("Abbau nicht erreicht")
+        t.cancel()                                                     # Request bricht ab
+        await asyncio.sleep(0.1)
+        held = fully._share_lock.locked()                              # Abbau läuft noch: Sperre bleibt
+        gate.set()
+        for _ in range(200):
+            if not fully._share_lock.locked():
+                break
+            await asyncio.sleep(0.01)
+        return held
+    try:
+        assert asyncio.run(scenario())
+        assert not fully._share_lock.locked() and not fully._share.get("on")
+    finally:
+        gate.set()
+        monkeypatch.setattr(update_net, "_net_down", lambda: None)
+        client.post("/api/admin/fully/internet", auth=AUTH, json={"on": False})

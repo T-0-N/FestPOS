@@ -7,11 +7,30 @@ export const chf = (c) => {
   const fr = Math.floor(Math.abs(c) / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "'");
   return (c < 0 ? "−" : "") + fr + "." + String(Math.abs(c) % 100).padStart(2, "0");
 };
-export function parsePrice(s) {
-  const v = String(s).replace(/chf|fr\.?|\s|'/gi, "").replace("–", "").replace("-", "").replace(",", ".").replace(/\.$/, "");
+export function parsePrice(s) {                         // Betrag in Rappen; nicht lesbar oder negativ -> null (R93)
+  const v = String(s).replace(/chf|fr\.?|\s|'/gi, "").replace(",", ".").replace(/\.[-–]$|\.$/, "");
   if (!/^\d+(\.\d{1,2})?$/.test(v)) return null;
   const [fr, rp = ""] = v.split(".");
   return +fr * 100 + +((rp + "00").slice(0, 2));
+}
+// Heute in Ortszeit als JJJJ-MM-TT (toISOString wäre UTC: kurz nach Mitternacht noch der Vortag, R101)
+export const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// R103: Ein Bereich, der sich selbst auffrischt, wartet, solange dort jemand tippt, etwas eingegeben, angekreuzt oder
+// eine Datei gewählt hat. Offene <details> (z.B. ein Fehlerprotokoll) bleiben beim Neuzeichnen offen.
+export function boxBusy(el, checks = true) {             // checks=false: Häkchen allein halten nicht an
+  if (!el) return false;
+  const a = document.activeElement;
+  if (a && el.contains(a) && a.matches(checks ? "input, select, textarea" : "input:not([type=checkbox]):not([type=radio]), select, textarea")) return true;
+  return [...el.querySelectorAll("input, textarea")].some((x) => (x.type === "file" ? x.files?.length > 0
+    : x.type === "checkbox" || x.type === "radio" ? checks && x.checked !== x.defaultChecked : x.value !== x.defaultValue));
+}
+export function softDraw(el, html) {
+  if (!el || boxBusy(el)) return false;
+  const open = [...el.querySelectorAll("details")].map((d) => d.open);
+  el.innerHTML = html;
+  const ds = el.querySelectorAll("details");
+  if (ds.length === open.length) ds.forEach((d, i) => { if (open[i]) d.open = true; });
+  return true;
 }
 export const fmtTime = (iso) => iso ? iso.replace("T", " ").slice(5, 16).replace(/^(\d\d)-(\d\d)/, "$2.$1.") : "";
 export const fmtDate = (iso) => {
@@ -52,7 +71,7 @@ const ERR = { paper_out: "admin.err.paper_out", cover_open: "admin.err.cover_ope
   monitor: "admin.err.monitor", monitor_only: "admin.err.monitor_only" };          // T65 E4: Station nur Monitor
 export const errLabel = (code) => t(ERR[code] || "admin.err.unreachable");
 class ApiError extends Error {
-  constructor(msg, status = 0) { super(msg); this.status = status; }    // status: z.B. 428 = Passwort nötig (Sicherung)
+  constructor(msg, status = 0, detail = null) { super(msg); this.status = status; this.detail = detail; }    // status: z.B. 428 = Passwort nötig (Sicherung); detail: Antwort des Servers
 }
 // Anmeldeformular bei «nicht angemeldet»: setzt shell.js (ein Import von dort gäbe einen Ring core <-> shell)
 let showLogin = () => {};
@@ -88,7 +107,7 @@ export async function api(method, path, body, { raw = false, again = false } = {
   let data = null;
   try { data = await r.json(); } catch { /* leer */ }
   if (!r.ok && !(r.status === 422 && data?.summary)) {
-    throw new ApiError(detailText(data?.detail, r.status), r.status);
+    throw new ApiError(detailText(data?.detail, r.status), r.status, data?.detail ?? null);
   }
   return data;
 }

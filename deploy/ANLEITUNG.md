@@ -60,7 +60,8 @@ anderes Netz heisst darum später neue Zertifikate auf allen Geräten (Netz umzi
 Pi, Drucker, Switch und Access Point sind fest eingestellt (die Pi-Adressen stehen in `festpos.conf`). Die Handhelds
 bekommen ihre Adresse per **DHCP von den Pi**: jedes Handheld immer dieselbe (feste Zuteilung, die „Neues Handheld
 ausrollen“ einträgt), neue Geräte eine aus dem DHCP-Bereich (`DHCP_POOL`). Reserviert ist eine feste IP erst, wenn
-der Pi die WLAN-Adresse (MAC) des Handhelds kennt: beim Werksreset und bei „Fully auf vorhandenem Handheld“ sofort, sonst
+der Pi die WLAN-Adresse (MAC) des Handhelds kennt (eine Adresse ausserhalb des FestPOS-Netzes, die des Servers, eines Pi, Druckers
+oder Routers und eine schon vergebene nimmt die Verwaltung nicht an): beim Werksreset und bei „Fully auf vorhandenem Handheld“ sofort, sonst
 (feste IP nachträglich in der Geräteansicht eingetragen) übernimmt er sie, sobald sich das Handheld mit seinem
 Gerätezertifikat meldet. Die Geräteansicht zeigt, ob die IP schon reserviert ist und welche Adresse das Handheld gerade
 hat; die feste bekommt es beim nächsten Erneuern (wenige Minuten) oder sofort mit WLAN aus und ein. Ein Handheld mit von
@@ -96,12 +97,17 @@ offenen Bestellungen), eine frische Sicherung (letzte Stunde: herunterladen oder
    FestPOS). Die Datenbank zieht dabei mit (rqlite mit den neuen Adressen). Feste Adressen in den Einstellungen,
    Drucker und DHCP-Zuteilungen sind umgerechnet.
 4. **Bestätigen:** den PC ins neue Netz bringen (DHCP oder neue feste Adresse), `https://<neue Adresse>:8443` öffnen und
-   **Umzug bestätigen** – innert 10 Minuten nach dem Neustart. Ohne Bestätigung stellen alle Pi selbst ins alte Netz
+   **Umzug bestätigen** – innert 7 Minuten nach dem Neustart (die Verwaltung zählt herunter; danach lehnt sie ab, damit
+   jeder Pi seinen Rückfall noch rechtzeitig löscht). Ohne Bestätigung stellen alle Pi nach 10 Minuten selbst ins alte Netz
    zurück (auch wenn ein Pi ausfällt und nicht ins neue Netz kommt), die Datenbank wird zurückgerechnet. «Zurück ins
    alte Netz» geht bis dahin auch von Hand.
 5. **Danach:** Die Handhelds bekommen über Fully die neue Start-Adresse (die Verwaltung zeigt, welche noch fehlen, und
    versucht es jede Minute wieder). **Den neuen ca.key herunterladen** (mit einem Passwort verschlüsselt) und getrennt
-   aufbewahren – er wird danach auf dem Pi gelöscht. Neue Sicherung machen. Die Checkliste von Hand abarbeiten.
+   aufbewahren – er wird danach auf dem Pi gelöscht. Ohne Herunterladen löscht ihn der Pi 30 Tage nach der
+   Übergangszeit selbst, bei «Zurück ins alte Netz» sofort, nach einem Abbruch durch die Pi (nicht vorbereitet, Frist
+   abgelaufen) beim nächsten Durchlauf des Monitors; Sicherungen enthalten ihn nicht. Nach
+   einem Abbruch bleibt die neue CA auf den Handhelds installiert, kann ohne Schlüssel aber nichts mehr unterschreiben.
+   Neue Sicherung machen. Die Checkliste von Hand abarbeiten.
 
 **Übergangszeit:** Die alten Adressen bleiben 24 Stunden zusätzlich – mit den alten Zertifikaten. Ein Handheld, das beim
 Umzug aus war, kommt so noch herein und bekommt die neue Start-Adresse; danach (beim nächsten Neustart der Pi) sind die
@@ -156,7 +162,7 @@ des Pi prüfen; Protokoll am Pi mit `journalctl -u festpos-druckernetz`.
 
 ## 1. Pi einrichten
 
-**Normalfall: fertiges FestPOS-Image (T12, ohne Internet am Pi).**
+**Normalfall: fertiges FestPOS-Image (ohne Internet am Pi).**
 1. Von der GitHub-Seite des Projekts unter **Releases** die Datei `festpos-<VERSION>.img.xz` herunterladen, dazu
    `SHA256SUMS` und `SHA256SUMS.sig` in denselben Ordner. **Prüfen** (empfohlen): Python muss installiert sein,
    `ssh-keygen` ist unter Windows 10/11 schon dabei. Das Skript `tools/image_pruefen.py` steht im Quellcode desselben
@@ -226,7 +232,7 @@ einzelnen Pi):
      die Daten spielt der Pi nach dem Neustart **von selbst** ein (Protokoll «Sicherung eingespielt», Prüfliste unter
      Wartung › Sicherung). Ein Pi oder «Teil von 3 Pi» mit Buchstabe (Ersatzkarte im Cluster).
    - *Zu Pi A hinzufügen* – Pi B oder C: das **Kartenpaket** von Pi A wählen (Geräte & Netz › Pi › Auf 3 Pi erweitern ›
-     Kartenpaket herunterladen), dann den Buchstaben. Einfacher geht es mit «SD-Karte schreiben» an Pi A (T10) – diese
+     Kartenpaket herunterladen), dann den Buchstaben. Einfacher geht es mit «SD-Karte schreiben» an Pi A – diese
      Karte kommt gar nicht in die Ersteinrichtung.
 3. **Notfall-Passwort** (Benutzer `admin`, mindestens 16 Zeichen; ein Vorschlag lässt sich übernehmen) – nur bei
    «Neu einrichten». Auf der Karte steht danach nur ein Prüfwert, nicht das Passwort: gut aufschreiben.
@@ -289,7 +295,7 @@ gesperrt (ohne eigenen Admin bleibt er offen, sonst käme niemand mehr hinein).
 **Boot-Partition:** Dort liegen Passwort und Schlüssel. Am Pi ist sie deshalb nur für root lesbar –
 Ändern mit `sudo nano /boot/firmware/festpos.conf`. Am PC geht es mit einem Kartenleser.
 
-**SSH-Zugang (Fernwartung, T23):** SSH geht **nur mit Schlüssel** – kein Passwort, kein root, höchstens 3 Versuche,
+**SSH-Zugang (Fernwartung):** SSH geht **nur mit Schlüssel** – kein Passwort, kein root, höchstens 3 Versuche,
 dazu bremst die Firewall auf 6 neue Verbindungen pro Minute. `sudo` verlangt das Passwort des Benutzers (5 Minuten
 gültig, protokolliert in `/var/log/sudo.log`). Das stellt `festpos-haertung` bei jedem Start ein; von Hand nichts
 ändern (`/etc/ssh/sshd_config.d/10-festpos.conf`, `/etc/sudoers.d/festpos-haertung`).
@@ -345,7 +351,7 @@ danach wieder eine FestPOS-Karte, stellt `festpos-haertung` den Bootloader erneu
   Zuteilungen kommen aus der Verwaltung, neue Geräte bekommen eine aus `DHCP_POOL=150-189` (letzte Stelle; bei 3 Pi
   auf die Pi aufgeteilt, damit nie zwei dieselbe vergeben). `DHCP_GATEWAY`: leer (empfohlen) = **automatisch** nach
   Verwaltung › Geräte & Netz › Netz & Internet: ist «Dauerhaft verbunden» über einen Router im FestPOS-Netz an, bekommen die Handhelds den
-  Router als Gateway, sonst die Pi (VIP), die das Internet weitergeben (siehe „Neues Handheld ausrollen“). Die
+  Router als Gateway, sonst die Pi (VIP), die das Internet weitergeben (siehe „Internet beim Einrichten“ unter «4. Handhelds einrichten»). Die
   Handhelds übernehmen ein neues Gateway beim Erneuern ihrer Adresse, spätestens nach 30 Minuten (sofort: WLAN am
   Handheld aus und wieder ein). Eine feste Adresse, z.B. `192.168.55.1`, gilt immer. `DHCP_DNS`: leer =
   `1.1.1.1`. `DHCP=0` schaltet es ab. Wirkt nach einem Neustart des Pi. `dnsmasq` bringt `setup.sh` mit.
@@ -366,8 +372,13 @@ danach wieder eine FestPOS-Karte, stellt `festpos-haertung` den Bootloader erneu
   Verwaltung, der Pi schreibt ihn gleich nach dem Start in seine `festpos.conf`.
 - `RAFT_TLS=1` – der Datenbank-Verkehr zwischen den Pi ist verschlüsselt und gegenseitig geprüft (wirkt erst
   mit 3 Pi). Ändern nur, wenn danach alle Pi zusammen neu gestartet werden. Steht es bei 3 Pi auf 0 (oder fehlt),
-  zeigt die Übersicht einen Hinweis; ebenso rot, wenn die Gerätezertifikate aus sind (`PHONE_CERTS=0` oder
-  `device-ca.crt` fehlt) – dann kann jedes Gerät im WLAN bestellen.
+  zeigt die Übersicht einen Hinweis; ebenso rot, wenn die Gerätezertifikate aus sind (`PHONE_CERTS=0`) – dann kann
+  jedes Gerät im WLAN bestellen.
+- Fehlt `device-ca.crt` auf der Karte, während `PHONE_CERTS=1` gilt (oder fehlt), **sperrt der Pi das Bestellen**: Die
+  Verwaltung läuft, die Übersicht zeigt «Bestellen gesperrt» rot. Auf den Handhelds steht oben rechts rot «Gesperrt»
+  (nicht «Offline» – das WLAN ist in Ordnung und wird nicht neu verbunden), die Details nennen die fehlende Geräte-CA;
+  die Bestellungen bleiben im Ausgang. Beheben: `make-certs.sh` erneut ausführen bzw. die Karte mit den Zertifikaten einsetzen und
+  neu starten. Nur wer bewusst ohne Gerätezertifikate arbeitet, setzt `PHONE_CERTS=0`.
 
 ## Drucker einrichten (Epson TM-T20III, einmal pro Drucker)
 
@@ -375,7 +386,7 @@ Ab Werk meldet der Drucker bei leerem Papier oder offenem Deckel **nichts**: Er 
 FestPOS nicht. Darum jeden Drucker einmal so einstellen – auch einen Ersatzdrucker oder einen, der auf
 Werkseinstellungen zurückgesetzt wurde.
 
-**Sicherheitsnetz (T15):** FestPOS merkt sich pro Drucker, ob er die Statusabfrage schon einmal beantwortet hat (in
+**Sicherheitsnetz:** FestPOS merkt sich pro Drucker, ob er die Statusabfrage schon einmal beantwortet hat (in
 der Datenbank, gilt also nach einem Neustart und auf jedem Pi). Schweigt so ein Drucker später, schickt FestPOS
 **keinen** Bon mehr, sondern behandelt ihn wie «nicht bereit»: Statusanzeige und Verwaltung zeigen rot «Antwortet
 nicht – Papier und Deckel prüfen», die Bons warten (bzw. gelten die Regel «Wenn nicht erreichbar») und kommen in
@@ -424,7 +435,7 @@ Mit Papier: `2 0x12` und `4 0x12`. Papier heraus, **Deckel zu**: `2 0x32` und `4
 Papier `TimeoutError`, ist «Quittungsbetrieb (Zustand BUSY)» noch falsch. In der Verwaltung › Geräte & Netz › Drucker › **Status**
 und auf der Statusanzeige steht dann innert etwa 20 Sekunden «Papier leer».
 
-### Andere Drucker, andere Geräte, kleine Anlage (T59)
+### Andere Drucker, andere Geräte, kleine Anlage
 Was FestPOS unterstützt – geprüft mit automatischen Tests, an echten Geräten nur mit Pi 5, TM-T20III und XCover 7;
 alles andere vor dem ersten Anlass selbst ausprobieren (Testmodus):
 - **58-mm-Drucker:** Verwaltung › Geräte & Netz › Drucker › Bearbeiten › **Zeichen pro Zeile 32** (80 mm mit
@@ -461,7 +472,7 @@ Das Menü links ist in drei Gruppen geordnet: **Betrieb** (Bestellungen, Druckau
 Die Leiste bleibt beim Scrollen stehen; die Gruppen lassen sich mit einem Klick auf ihren Namen auf- und zuklappen
 (der Browser merkt sich die Wahl). Ist das Fenster niedrig, sind alle Gruppen ausser der aktiven zu. Am Handheld steht
 oben nur die aktuelle Seite mit dem Menü-Knopf ☰. Manche Seiten haben oben Reiter (am Handheld eine Zeile zum
-Wischen), seit T34 vor allem:
+Wischen), vor allem:
 - **Kasse & App:** Veranstalter (Name, Währung, Sprache, Tisch/Platz, Logo) · Kasse · Bestell-App · Bons & Quittung
 - **Geräte & Netz:** Pi · Handhelds & PC (mit den Funktionen pro Handheld) · Einstellungen (Handhelds einrichten in
   4 Schritten, Gültigkeit, feste IP) · Drucker ·
@@ -522,6 +533,8 @@ eine andere Karte derselben Seite, bleiben die Eingaben in den übrigen Karten s
    einfügen** (z.B. 12 Plätze ab A1) setzen – eine lange Reihe wird auf mehrere Zeilen umgebrochen, passt sie nicht
    in den Plan, kommt eine Meldung –, frei ziehen, drehen und umbenennen (jede Beschriftung einmal pro Plan,
    Gross-/Kleinschreibung zählt bei A–Z nicht: «a1» ist derselbe Platz wie «A1», «ä1» und «Ä1» sind zwei Plätze).
+   Hat eine kommende Vorstellung in diesem Plan reservierte oder verkaufte Plätze, lassen sich diese Plätze (auch
+   Tische) nicht entfernen oder verschieben und der Plan nicht löschen – die Meldung nennt die Vorstellungen.
    **Tischwahl am Handheld beginnt mit** *Plan*, *Nummer* oder *Kein Plan* (nur Nummer, ohne Umschalter).
 4. **Geräte & Netz › Einstellungen › Handhelds einrichten:** die 4 Schritte WLAN, Fully-App, Einstellungen & Passwort
    und QR-Code durchgehen (Admin; erledigte Schritte haben ein ✓, die Kachel zeigt «bereit»). Danach jedes
@@ -563,7 +576,8 @@ eine andere Karte derselben Seite, bleiben die Eingaben in den übrigen Karten s
    Gerätezertifikat und in Klammern dieser Name: **„XCover101 (Anna)“**. So ist klar, welches Handheld und wer.
    Dieser Name in der App darf auf mehreren Handhelds gleich sein (z.B. zweimal „Bar“): Die Statusanzeige erkennt die
    Handhelds am Gerätezertifikat und zeigt den Namen aus dem Zertifikat gross, den aus der App klein darunter.
-6. Einmal den QR-Knopf antippen und den **Kamera-Zugriff erlauben** (für die Tisch-QR-Codes).
+6. Einmal den QR-Knopf antippen und den **Kamera-Zugriff erlauben** (für die Tisch-QR-Codes). Dabei lädt das Handheld
+   auch die QR-Erkennung, die es ohne Verbindung braucht.
 
 **Mit Fully Kiosk Browser** geht das alles ohne Handarbeit: Verwaltung › Geräte & Netz › Handhelds & PC › **Gerät hinzufügen** – entweder
 **Neues Handheld einrichten (Werksreset)** mit einem QR-Code pro Handheld oder **Fully auf vorhandenem Handheld** (siehe
@@ -659,7 +673,7 @@ Die PIN funktioniert auch ohne Verbindung zum Server. Sie ist ein **Bedienschutz
 Handheld kurz liegen bleibt), kein Schutz gegen Fachleute: damit sie offline geht, liegt ihr Prüfwert auf jedem Handheld,
 und eine 4- bis 8-stellige Zahl lässt sich daraus rasch erraten. Den eigentlichen Schutz gibt das Gerätezertifikat
 (bei Verlust **Sperren**).
-**PIN pro Gerät (T14):** Verwaltung › Geräte & Netz › Handhelds & PC › Gerät › **PIN dieses Geräts** (nur Admin): eigene PIN setzen, ändern
+**PIN pro Gerät:** Verwaltung › Geräte & Netz › Handhelds & PC › Gerät › **PIN dieses Geräts** (nur Admin): eigene PIN setzen, ändern
 oder entfernen. Angezeigt wird nur «Eigene PIN gesetzt», «Gemeinsame PIN» oder «Keine PIN». Ein Handheld mit eigener PIN
 ist gesperrt, auch wenn die gemeinsame PIN aus ist; es bekommt nur den Prüfwert seiner eigenen PIN. Zeitsperre und
 «sperren, wenn der Bildschirm aus war» gelten für alle. Jede Änderung steht im Protokoll (ohne PIN).
@@ -681,13 +695,25 @@ Verwaltung › Offene Tische übergeben); sonst könnte ihn kein Handheld mehr a
   Geräts (nur «Nur Statusanzeige» bleibt am Gerät). Am Handheld vergibt die Festleitung «Bedienung», «Bedienung +
   Storno» oder «Einlass»; die Rolle Festleitung vergibt nur ein Admin in der Verwaltung. **Einlass** darf nur Tickets
   und Freibillette prüfen: an jedem Handheld mit Ticketing startet die Ansicht «Einlass»; Bestellen, Kassieren,
-  Ticketkasse und Lager sind gesperrt.
+  Ticketkasse und Lager sind gesperrt. Bestellungen, die eine andere Person aufgenommen hat und die noch im Ausgang
+  warten, sendet das Handheld trotzdem; eine Bestellung, die als «Einlass» aufgenommen wurde, landet unter
+  «abgelehnt» und hält die übrigen nicht auf.
 - **Anmelden:** Namen antippen (zuoberst, wer zuletzt an diesem Gerät war; bei vielen Personen das Kürzel
   eintippen) und die PIN eingeben. Die PIN prüft der Server. Nach 5 falschen PINs 30 Sekunden warten, nach 10 ist die
   Person gesperrt (Festleitung oder Verwaltung gibt frei). **Ohne Verbindung** kommt nur wieder hinein, wer innerhalb
-  der eingestellten Dauer schon an diesem Gerät angemeldet war – eine neue Anmeldung braucht den Server.
-- **PIN vergessen:** Festleitung (Personal › Person › PIN zurücksetzen) oder Verwaltung; die Person wählt bei der
-  nächsten Anmeldung eine neue PIN.
+  der eingestellten Dauer schon an diesem Gerät angemeldet war – eine neue Anmeldung braucht den Server. Das gilt
+  auch, wenn der Pi gerade mit einem Fehler antwortet (z.B. während ein anderer Pi übernimmt); nach zu vielen falschen
+  PINs bleibt es beim Warten.
+- **PIN vergessen:** Festleitung (Personal › Person › PIN zurücksetzen) oder Verwaltung. Danach erscheint ein
+  **Start-Code** (6 Ziffern, gilt 24 Stunden und nur einmal): die Person tippt ihn bei der nächsten Anmeldung ein und
+  wählt dann ihre neue PIN. Dasselbe gilt für eine Person, die in der Verwaltung ohne PIN erfasst wurde. Ohne den Code
+  kann niemand die Person übernehmen, auch nicht, wer zuerst am Handheld tippt. Den Code nur persönlich weitergeben.
+  Verloren oder abgelaufen: **Neuer Start-Code** (Verwaltung › Personal, bzw. Festleitung › Personal › Person); der
+  alte gilt dann nicht mehr. Nach 5 falschen Codes 30 Sekunden warten, nach 10 ist die Person gesperrt. Wer schon vor
+  diesem Update ohne PIN erfasst war, braucht einen neuen Start-Code.
+- **Ausweis ungültig:** Wurde eine angemeldete Person gesperrt, ihre Rolle geändert oder ist die Anmeldung abgelaufen,
+  zeigt das Handheld bei der nächsten Aktion, die nur mit Verbindung geht (offener Tisch, Ticketkasse, Depot, Storno,
+  Quittung …), wieder die Anmeldung. Bestellungen und Zahlungen, die im Ausgang warten, gehen trotzdem weiter.
 - **Abmelden:** oben auf den Namen › **Abmelden**. Wer noch offene Tische hat, behält sie (abrechnen später an einem
   beliebigen Gerät) oder übergibt sie an eine andere Person. Der Warenkorb bleibt bei der Person.
 - **Was gehört der Person:** Bestellungen (auch solche, die ohne Verbindung warten und später gesendet werden),
@@ -869,7 +895,9 @@ Danach zeigt der Bon in der Kasse, was noch gilt: teilweise Storniertes mit klei
 ganz Storniertes durchgestrichen mit «storniert» statt Betrag; bei **Einzeln** lässt sich nur noch wählen, was gilt.
 Am **offenen Tisch** geht es beim **Abrechnen** genauso – das Fenster zeigt die Positionen aller Bestellungen am Tisch,
 das Storno wird auf die passenden Bestellungen gebucht (die neueste zuerst). Nicht stornierbar sind Stück, die schon
-jemand **Einzeln** bezahlt hat, und mehr als noch offen ist (zuerst die Zahlung zurücknehmen).
+jemand **Einzeln** bezahlt hat, und mehr als noch offen ist (zuerst die Zahlung zurücknehmen). Eine Bestellung eines
+offenen Tisches lässt sich nur so stornieren, nicht einzeln aus dem Verlauf; ist der Tisch schon abgerechnet, storniert
+die Festleitung in der Verwaltung (Bestellungen).
 
 **Zur Verwaltung oder Statusanzeige:** Einstellungen (☰ auf der Tisch-/Platzwahl oder Status › Einstellungen) ›
 Erweiterte Einstellungen › **Verwaltung öffnen** oder
@@ -921,8 +949,8 @@ Handheld kassiert wurde, wenn sie mehr als 2 Minuten später ankam.
 
 Lehnt der Server eine Bestellung ab (z.B. Produkt inzwischen deaktiviert, Tisch unbekannt), erscheint oben
 rot **„⚠ 1 abgelehnt“**. Antippen: **In den Warenkorb** holt die Bestellung zurück zum Korrigieren und
-nochmals Senden, **Verwerfen** löscht sie. Abgelehnte Bestellungen wurden nicht gedruckt. Jede abgelehnte Bestellung bleibt in
-der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden (T42) – und steht in der Verwaltung im
+nochmals Senden (mit Gewicht und verrechnetem Depot; fehlt ein Produkt, sagt es die App), **Verwerfen** löscht sie. Abgelehnte Bestellungen wurden nicht gedruckt. Jede abgelehnte Bestellung bleibt in
+der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden – und steht in der Verwaltung im
 **Protokoll** («Bestellung vom Handheld abgelehnt», mit Tisch und Grund), auch wenn das Handheld danach ausfällt.
 
 ---
@@ -952,9 +980,11 @@ der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden
   Name (z.B. «Happy Hour»), Produkt oder Kategorie, Tagen, Von–Bis und festem Preis oder Rabatt in %. Während eine
   Regel gilt, zeigen die Handhelds den Namen auf der Kachel und den alten Preis durchgestrichen; der Pi bucht den
   Zeitpreis (auch bei der QR-Bestellung). Massgebend ist die Uhr des Pi; die Handhelds übernehmen Beginn und Ende innert
-  Sekunden. Wer genau an der Grenze kassiert, bekommt den Preis des Pi – die Abweichung steht wie bei jeder
+  Sekunden. Eine Bestellung ohne Netz, die später gesendet wird, bekommt den Preis zur Zeit der Erfassung (höchstens
+  2 Stunden zurück, sonst den aktuellen). Wer genau an der Grenze kassiert, bekommt den Preis des Pi – die Abweichung steht wie bei jeder
   Preisänderung im Abschluss («Preis beim Kassieren anders als gebucht»). Eine Regel fürs Produkt geht vor einer für
   seine Kategorie; gelten mehrere, die günstigste. «Bis» vor «Von» = über Mitternacht, Von = Bis = ganzer Tag.
+  Ein Rabatt in % wird auf 5 Rappen gerundet (halbe aufwärts): Bier 3.50 −15 % kostet 3.00, nicht 2.98.
 - Reicht die Restmenge für eine Bestellung nicht (zwei Handhelds gleichzeitig), wird die ganze Bestellung abgelehnt –
   nichts wird halb gedruckt. Die Meldung nennt alle betroffenen Produkte auf einmal.
 - **Vor dem Kassieren auf den Server warten** – Verwaltung › Kasse & App › Kasse (Admin):
@@ -966,7 +996,7 @@ der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden
   Datei steht; fehlt sie, bleibt der Bestand. Die Vorschau zeigt „Bratwurst jetzt 37 → 120“. **Achtung:** eine alte
   Exportdatei setzt die Zähler auf ihren damaligen Stand zurück.
 
-**Allergene und Altersgrenze** (T56, T57) – Verwaltung › Produkte › Produkt bearbeiten › **Allergene & Alter**
+**Allergene und Altersgrenze** – Verwaltung › Produkte › Produkt bearbeiten › **Allergene & Alter**
 (ab Festleitung):
 - Allergene: *keine Angabe* (Standard), *keine Allergene* oder die enthaltenen der 14 Hauptallergene (Gluten,
   Krebstiere, Eier, Fisch, Erdnüsse, Soja, Milch, Schalenfrüchte, Sellerie, Senf, Sesam, Sulfite, Lupinen, Weichtiere).
@@ -1106,7 +1136,8 @@ Festleitung hat es); ein- und ausschalten kann nur, wer Kasse & App ändern darf
   Wechsel mit PIN steht im Protokoll (Gerät, wer, von – nach). Schaltet man die persönliche Anmeldung aus, während
   «Mit Personal-PIN» gilt, stellt FestPOS auf die Ticketing-PIN um – ist noch keine gesetzt, fragt die Bestell-App
   gleich danach (ohne PIN wird nicht ausgeschaltet); die Übersicht zeigt den Hinweis, bis jemand «Gesehen» drückt.
-- **Am Handheld:** Tickets › Vorstellung wählen (gilt bis zum nächsten Tag; «Wechseln» oben, je nach Einstellung mit PIN). Plätze antippen =
+- **Am Handheld:** Tickets › Vorstellung wählen (gilt bis Mitternacht, danach ist die erste Wahl wieder frei; «Wechseln» oben, je
+  nach Einstellung mit PIN). Plätze antippen =
   wählen, dann **Reservieren** (Name nötig) oder **Tickets verkaufen**: nur angeben, wie viele davon Kinder, AHV/IV
   oder Freikarten sind – der Rest ist die erste Art; danach die gewohnte Kasse. Ein reservierter Platz öffnet die
   Reservation: alle kassieren, Plätze entfernen (✕) oder dazu, Angaben ändern, freigeben. Die Suche findet Platz,
@@ -1118,7 +1149,8 @@ Festleitung hat es); ein- und ausschalten kann nur, wer Kasse & App ändern darf
   Antwort, bleibt derselbe Verkauf mit fester Anzahl stehen: nochmals tippen bucht nicht doppelt. «Zurück» verwirft ihn
   erst nach Nachfrage (war er schon gebucht, zeigt der Plan die Plätze als verkauft).
 - **Einlass:** «Prüfen» öffnet die Kamera und bleibt offen; jedes Ticket ist einmal gültig (grün), ein zweites Mal rot
-  mit der Uhrzeit des ersten Einlasses. Die Ansicht **Einlass** (Handheld nur für den Einlass oder Person mit der Rolle
+  mit der Uhrzeit des ersten Einlasses. Ein Ticket für einen **anderen Tag** zeigt rot «nicht entwertet» mit Platz und
+  Vorstellung; erst **Trotzdem einlassen** entwertet es (steht so im Protokoll). Die Ansicht **Einlass** (Handheld nur für den Einlass oder Person mit der Rolle
   «Einlass») zeigt die laufende Vorstellung mit «eingelassen von verkauft», die Eintritte mit Freibillett und die
   letzten Scans dieses Handhelds.
 - **Freibillette** (Reiter Freibillette, z.B. für Gönnerinnen und Gönner): **Ausgeben** – Anzahl, Eintritte pro
@@ -1138,7 +1170,9 @@ Festleitung hat es); ein- und ausschalten kann nur, wer Kasse & App ändern darf
   (und nach der letzten Vorstellung alle) löscht der Saisonabschluss.
 - **Storno** einer Ticket-Zeile gibt den Platz frei bzw. zurück an die Reservation; der QR-Code gilt nicht mehr –
   beim Einlass zeigt er «storniert» (bis zum Saisonabschluss), auch wenn der Platz inzwischen neu verkauft ist.
-- Reservationen und Verkauf nur für Vorstellungen, die weder vorbei noch geschlossen sind. Ändern zwei Geräte
+- Reservationen und Verkauf nur für Vorstellungen, die weder vorbei noch geschlossen sind. «Vorbei» zählt nach dem
+  Festtag (beginnt um 06:00): eine Vorstellung vom Samstagabend gilt bis Sonntag 06:00 als heute – Abendkasse,
+  Einlass und Freibillette gehen nach Mitternacht weiter. Ändern zwei Geräte
   dieselbe Reservation gleichzeitig, gilt die erste Änderung; die zweite meldet «inzwischen geändert – bitte neu
   öffnen».
 - Nur mit Verbindung zum Pi – ein Platz darf nie zweimal verkauft werden. Personendaten der Reservationen werden mit
@@ -1199,15 +1233,18 @@ Fehlermeldungen, die gespeichert werden (z.B. bei Druckaufträgen), stehen in de
 - *weiter warten*: Bons bleiben in der Warteschlange, bis der Drucker wieder da ist (bisheriges Verhalten).
 - *Bons umleiten auf …*: nach der eingestellten Zeit druckt der gewählte Drucker die Bons, mit dem Balken
   „Umgeleitet - Küche - Drucker gestört“ oben. Solange der Drucker gestört bleibt, gehen neue Bons direkt dorthin.
+  Ist der Drucker in der Verwaltung ausgeschaltet, gehen seine Bons sofort dorthin.
 - *Warnung drucken auf …*: der andere Drucker druckt einmal „ACHTUNG – Drucker Küche nicht erreichbar,
   N Bons warten“. Die Bons warten und kommen, sobald der Drucker wieder läuft.
+- Ist ein Drucker ausgeschaltet und leitet er nicht um, warten seine Bons; das Handheld meldet das bei der Bestellung.
 
 **Tischwahl** (Verwaltung › Tische): *Erzwingen* (nur erfasste Tische), *Warnen* (App fragt „Vertippt?“,
-Bestellen bleibt möglich) oder *Freie Wahl*.
+Bestellen bleibt möglich) oder *Freie Wahl*. Ein Tisch wird erst nach einer Rückfrage gelöscht; läuft an ihm noch ein
+offener Tisch, kann dort auch mit *Erzwingen* weiter nachbestellt werden, bis er abgeschlossen ist.
 
 | Situation | Was tun |
 |---|---|
-| Drucker aus / Papier leer / Deckel offen | Nichts verloren: FestPOS fragt den Drucker vor jedem Bon ab und schickt nichts in einen gestörten Drucker. Die Bons warten (oder werden nach der eingestellten Regel umgeleitet) und kommen in richtiger Reihenfolge, sobald er wieder bereit ist. Statusanzeige und Verwaltung zeigen den Grund („Papier leer“, „Deckel offen“). Voraussetzung: Drucker eingestellt wie unter «Drucker einrichten». |
+| Drucker aus / Papier leer / Deckel offen | Nichts verloren: FestPOS fragt den Drucker vor jedem Bon ab und schickt nichts in einen gestörten Drucker. Die Bons warten (oder werden nach der eingestellten Regel umgeleitet) und kommen in richtiger Reihenfolge, sobald er wieder bereit ist. Statusanzeige und Verwaltung zeigen den Grund („Papier leer“, „Deckel offen“). Geht das Papier mitten in einem Bon aus, kann der eben gesendete Bon halb gedruckt sein: Bons, die der Drucker in den 30 Sekunden vor «Papier leer» bekam, stehen deshalb unter Verwaltung › Druckaufträge als «unklar» – nach dem Papierwechsel prüfen, dann «Nachdrucken» oder «Erledigt» (Quittungen ausgenommen). Voraussetzung: Drucker eingestellt wie unter «Drucker einrichten». |
 | Drucker rot «Antwortet nicht – Papier und Deckel prüfen» | Der Drucker hat früher auf die Statusabfrage geantwortet und schweigt jetzt – meist Papier leer oder Deckel offen bei einem Drucker mit Werkseinstellung («Zustand BUSY»). FestPOS schickt nichts, die Bons warten. Papier einlegen, Deckel schliessen; kommt die Meldung weiter: Drucker aus- und einschalten, dann «Drucker einrichten» nachholen. |
 | Drucker defekt | Verwaltung › Druckaufträge › **Offene Bons umleiten** auf den anderen Drucker (oder Geräte & Netz › Drucker › Bearbeiten). Danach Produkte umstellen. Den defekten Drucker **deaktivieren**, nicht löschen: Löschen geht erst, wenn keine offenen oder unklaren Bons mehr an ihm hängen (sonst wären sie weg). |
 | Bon „unklar“ | Druckstatus unbekannt (Server fiel genau beim Drucken aus, die Verbindung zum Drucker brach mitten im Senden ab, oder die Meldung „gedruckt“ ging verloren). Beim Drucker nachschauen, dann Verwaltung › Druckaufträge: **Erledigt** oder **Nachdrucken**. Nachgedruckte Bons tragen oben ein schwarzes **NACHDRUCK**. |
@@ -1243,7 +1280,10 @@ Bons, Protokoll und Statusanzeige nehmen die Uhr des Pi. Die Zeitzone kommt aus 
   Zeitserver (`NTP`, Geräte & Netz › Netz & Internet › Gateway, DNS & Zeitserver). Das zählt als Bestätigung.
 - **Andere Pi**: chrony gleicht die Pi untereinander ab. Startet ein Pi mit leerer RTC-Batterie, holt er die Zeit
   selbst von einem Pi mit sicherer Uhr (braucht `CLUSTER_SECRET`).
-- **Festleitung**: Die Handhelds stellen den Pi **nicht** (mehr). Stattdessen fragt die Verwaltung nach.
+- **Festleitung**: Die Handhelds stellen den Pi **nicht** (mehr). Stattdessen fragt die Verwaltung nach. Die Uhr vor die
+  letzte Bestellung bzw. das letzte Gerätezertifikat zu stellen oder um mehr als einen Tag zu verschieben (meist ein
+  Tippfehler bei Monat oder Jahr), verlangt die Bestätigung mit Passwort bzw. Code. So lässt sich auch eine Uhr
+  korrigieren, die zu weit vorne stand – die Bestellungen aus dieser Zeit behalten ihren (falschen) Zeitstempel.
 
 **Hinweis «Bitte Uhrzeit prüfen»** (nur Festleitung und Admin, oben auf jeder Seite nach der Anmeldung):
 - wenn die Zeit noch nie bestätigt wurde, nach einem Neustart und letzter Bestätigung vor mehr als 7 Tagen (also am
@@ -1285,7 +1325,8 @@ Der Pi gibt sich zusätzlich per DHCP als Zeitserver an (Option 42) – das nutz
 Auf einem USB-Stick (FAT32, exFAT, NTFS oder ext4) einen Ordner **`festpos-sicherung`** anlegen und den Stick an
 einen Pi stecken. Dieser Pi schreibt gleich und dann alle 15 Minuten eine verschlüsselte Sicherung hinein
 (`festpos-a-JJJJMMTT-hhmmss.festpos`) und behält dort die letzten 20 (ältere `.sqlite` dieses Pi zählen mit); andere
-Dateien bleiben unberührt. Jede Datei wird nach dem Schreiben einmal zurückgelesen. Die Fully-APK (jeder Pi hat
+Dateien bleiben unberührt. Jede Datei wird nach dem Schreiben einmal zurückgelesen; lässt sich der Stick danach nicht
+fertig schreiben oder aushängen, gilt die Sicherung als gescheitert (anderen Stick nehmen). Die Fully-APK (jeder Pi hat
 sie, siehe „Fully aktualisieren“) legt der Pi einmal daneben (`fully.apk`, nicht verschlüsselt, nur wenn sie neu ist). Der Stick ist
 nur während der paar Sekunden des Schreibens eingebunden und kann sonst jederzeit abgezogen werden. Ein Stick ohne
 diesen Ordner (z.B. ein Update-Stick) wird nie beschrieben.
@@ -1366,7 +1407,7 @@ Blöcke frei (`fstrim`); ganz sicher weg sind alte Daten auf einer SD-Karte erst
 
 Verwaltung › Geräte & Netz › Pi › **Auf 3 Pi erweitern** (Admin, nur im Einzelbetrieb) führt durch die drei Schritte:
 
-1. **Karten vorbereiten** – am einfachsten **hier schreiben** (T10): USB-Kartenleser mit einer leeren SD-Karte
+1. **Karten vorbereiten** – am einfachsten **hier schreiben**: USB-Kartenleser mit einer leeren SD-Karte
    (32 GB empfohlen, mindestens 16 GB) an Pi A stecken, «Karte für Pi B schreiben», Buchstaben zum Bestätigen
    eintippen. Pi A kopiert sein System ohne Datenbank, Logs und Schlüssel dieses Pi (5–15 Minuten, nicht während
    eines Anlasses) und legt die Einstellungen für Pi B auf die Karte; danach ist der Leser ausgeworfen. Dasselbe für
@@ -1404,13 +1445,14 @@ dafür braucht es aber einen Router zwischen den Netzen. Ohne das schützen Fire
 | Situation | Was tun |
 |---|---|
 | 1 Pi fällt aus | Nichts. Die anderen übernehmen in 1–3 s. |
+| 1 Pi vom Netz abgeschnitten (Kabel, Switch-Port) | Nichts. Er sieht nach wenigen Sekunden keinen Leader mehr und gibt die VIP ab, die anderen beiden machen weiter. Kabel wieder rein: Er holt sich den neuen Stand. |
 | SD-Karte defekt | Pi aus, Ersatzkarte mit gleichem Buchstaben rein, Pi an. Holt sich alle Daten selbst. Die Ersatzkarte schreibt ein anderer Pi: Geräte & Netz › Pi › **SD-Karte schreiben** (USB-Kartenleser) › Buchstabe des defekten Pi. Ohne Kartenleser: **Ersatzkarte vorbereiten** › Kartenpaket, Ordner auf die Boot-Partition einer mit `setup.sh` eingerichteten Karte. Die alte Karte danach nicht mehr einsetzen. |
 | «SD-Karte schreiben» findet den Leser nicht | Leser direkt am Pi einstecken (nicht über einen Hub), andere Karte versuchen. Gesperrte Geräte zeigen den Grund: Systemplatte, USB-SSD (kein Wechselmedium), Sicherungs- oder Update-Stick, zu klein. Abgebrochen oder gescheitert: Die Karte ist leer und startet nicht – einfach nochmals schreiben. Protokoll «SD-Karte schreiben gescheitert» mit Code; Einzelheiten `journalctl -u festpos-karte`. |
 | 2 Pis gleichzeitig tot | Bestellen gesperrt (Schutz vor doppelten Bons). Auf dem letzten Pi: `sudo festpos-notfall einzelbetrieb`. Die Statusanzeige zeigt dann „Notfall-Einzelbetrieb“. Zurückholen der anderen: siehe unten. |
 | Alle Karten neu, `CLUSTER_SIZE=3` | Niemand gründet. Auf Pi A: `sudo festpos-notfall gruenden` (oder `CLUSTER_SIZE=1` und neu starten). Geht auch, wenn die Pi schon vergeblich versucht haben beizutreten. |
 | Neuer Pi tritt nicht bei | Er versucht es alle paar Sekunden weiter. Netzwerkkabel, `CLUSTER_SIZE` und Buchstabe in `node.conf` prüfen; Stand mit `sudo festpos-notfall status`. |
 | Statusanzeige: Drucker «unbekannt» auf den anderen Pi, Journal «Pi … antwortet nicht (Infos, Drucker)» | Die Pi holen Druckerstand und Infos direkt beim anderen (Port 8443, mit `CLUSTER_SECRET`). Netzwerk prüfen und ob `CLUSTER_SECRET` in `festpos.conf` auf allen Pi gleich ist. Bestellen und Drucken laufen weiter. |
-| Schreibt der Pi zu viel auf die SD-Karte? | `sudo python3 /opt/festpos/tools/sd-messung.py 60` – zeigt pro Stunde, wer wie viel schreibt (liest nur). Im Leerlauf sollen kaum Raft-Einträge entstehen. |
+| Schreibt der Pi zu viel auf die SD-Karte? | `sudo python3 /opt/festpos/deploy/sd-messung.py 60` – zeigt pro Stunde, wer wie viel schreibt (liest nur). Im Leerlauf sollen kaum Raft-Einträge entstehen. |
 | Datenbank startet nicht, Log: „ÄLTEREM Stand“ | Dieser Pi lief im Einzelbetrieb, und die anderen beiden laufen mit ihrem alten Stand. Er wartet absichtlich, damit nichts überschrieben wird. Auf den anderen beiden `sudo festpos-notfall neu-beitreten`, danach startet er von selbst. |
 
 ### Nach dem Notfall-Einzelbetrieb: die anderen Pi zurückholen
@@ -1428,6 +1470,16 @@ diesem alten Stand nie eine Mehrheit bilden.
 
 Sobald ein zweiter Pi wieder dabei ist, endet der Einzelbetrieb von selbst. Beiseite gelegte Datenbanken
 liegen unter `/var/lib/festpos/rqlite.verworfen-nr…` (die drei neusten bleiben, ältere werden gelöscht).
+Der Pi im Einzelbetrieb legt bei jedem Start der Datenbank zusätzlich eine Kopie unter
+`/var/lib/festpos/rqlite.einzelbetrieb-kopie` an. Sie verschwindet, sobald der Einzelbetrieb endet. Übernimmt doch
+einmal ein alter Stand die Mehrheit („ÄLTEREN Stand … gestoppt“ im Log), bleibt sie liegen – auch wenn der
+Einzelbetrieb später endet – und wird bei weiteren Starts nicht mehr ersetzt; nach dem Prüfen von Hand löschen
+(lässt sie sich nicht markieren, heisst sie danach `rqlite.einzelbetrieb-kopie.behalten`; geht auch das nicht, sperrt
+sie eine Datei `.festpos-kopie-behalten` im Datenverzeichnis; nur wenn auch das scheitert, ist sie bloss bis zum
+nächsten Neustart des Pi gesperrt – vorher von Hand sichern, z.B. auf einen USB-Stick; meldet das Log „auch keine
+Sperre möglich“, sofort). Fehlt Platz, startet die Datenbank trotzdem, aber ohne Kopie: Im Log
+(`journalctl -u rqlited`) steht dann „WARNUNG – Einzelbetrieb ohne Kopie“; `sudo festpos-notfall status` zeigt, ob
+eine Kopie da ist.
 Das gilt auch, wenn eine Karte ihren Buchstaben wechselt: Ihre alte Datenbank wird nicht gelöscht, nur beiseite gelegt.
 
 ---
@@ -1499,8 +1551,9 @@ von selbst.
 
 **Kritische Aktionen bestätigen:** Update verteilen, zurücksetzen oder wiederholen, Update aus dem Internet, Benutzer
 und Rollen anlegen, ändern oder löschen, Netz & Internet, Drucker-Netz, Sicherung einspielen, Bestellungen löschen,
-neues Sicherungs-Passwort, Kartenpaket, Karte schreiben und die Einstellungen unter Benutzer › Zugriff fragen nochmals
-nach dem Passwort (und dem Code). Die Bestätigung gilt 5 Minuten für alle diese Aktionen, auf allen Pi, und steht wie
+neues Sicherungs-Passwort, Kartenpaket, Karte schreiben, Fully-APK und «FestPOS Tap» hochladen, die Einstellungen unter Benutzer › Zugriff sowie bei der
+QR-Bestellung Payrexx-Instanz, Payrexx-Schlüssel, Adresse und Tunnel (setzen oder entfernen) fragen nochmals nach dem
+Passwort (und dem Code). Ein/Aus und Beträge der QR-Bestellung brauchen keine Bestätigung. Die Bestätigung gilt 5 Minuten für alle diese Aktionen, auf allen Pi, und steht wie
 jede kritische Aktion im Protokoll.
 
 - **Notfall-Login:** geht nur im FestPOS-Netz oder am Pi selbst (z.B. über einen SSH-Tunnel), jede Anmeldung steht
@@ -1514,6 +1567,9 @@ jede kritische Aktion im Protokoll.
   sich von seinem Gerät aus in den letzten 12 Stunden schon richtig angemeldet hat (so sperrt jemand, der im WLAN
   Passwörter durchprobiert und dabei die Adresse wechselt, die Festleitung an ihrem PC nicht aus). Wer ganz sicher
   gehen will, lässt die Verwaltung mit `ADMIN_FROM` in `festpos.conf` nur vom Admin-PC aus zu (Schritt 1).
+  Dieselbe Sperre gilt, wenn in einer offenen Sitzung Passwort oder Code nochmals verlangt werden (Bestätigen,
+  eigenes Passwort ändern, zweiter Faktor aus, neue Notfall-Codes, Passkey hinzufügen) – wer eine offen gelassene
+  Verwaltung übernimmt, kann nicht beliebig raten.
 - **Anmeldung im Browser-Dialog (Basic Auth)**, z.B. für die einfache Statusanzeige auf einem alten iPad: damit lässt
   sich nur **ansehen** (mit zweitem Faktor auch mit `curl` nur lesen). Ändern geht im Browser nur aus der Verwaltung selbst (mit ihrer eigenen Anmeldung); eine
   Anfrage, die eine andere Webseite im Namen des angemeldeten Browsers schickt, weist der Pi ab. `curl` und eigene
@@ -1522,7 +1578,8 @@ jede kritische Aktion im Protokoll.
   **Passwort ändern**.
 - **Aktiv** ausschalten sperrt einen Benutzer sofort, auch eine offene Anmeldung endet. Ein neues Passwort
   beendet ebenfalls alle offenen Anmeldungen dieser Person. **Überall abmelden** (unten links im Menü beim Namen) beendet alle
-  Anmeldungen des eigenen Kontos auf allen Geräten, z.B. wenn ein Browser offen liegen geblieben ist.
+  Anmeldungen des eigenen Kontos auf allen Geräten, z.B. wenn ein Browser offen liegen geblieben ist. **Abmelden** beendet
+  nur diese Anmeldung, aber auf dem Server: das Token gilt danach auf keinem Pi mehr, auch nicht als Kopie.
 - Wer nur einen Teil darf, sieht links nur diese Seiten und Reiter. Der Server prüft die Rechte bei jeder Anfrage selbst.
 - Gespeichert wird nur ein Hash (scrypt), nie das Passwort. Die Benutzer sind in der Sicherung enthalten;
   nach dem Einspielen einer Sicherung gelten deren Benutzer und alle melden sich neu an.
@@ -1547,7 +1604,7 @@ Gewähr.
 - Jede Bestellung und jedes Storno bekommt beim Anlegen eine **Prüfsumme** (HMAC-SHA256 mit einem Schlüssel aus
   `CLUSTER_SECRET`, der nur auf den Pi liegt – nicht in der Datenbank; in der Sicherung nur verschlüsselt). Wer nachträglich
   in der Datenbank einen Betrag oder eine Menge ändert, fällt beim Tagesabschluss auf. Bei **Quittungen** deckt die
-  Prüfsumme seit T41 alles ab, was gedruckt wird: auch Empfänger (Name und Ort), Zahlart, MWST-Nummer, Kopf- und
+  Prüfsumme alles ab, was gedruckt wird: auch Empfänger (Name und Ort), Zahlart, MWST-Nummer, Kopf- und
   Fusszeilen und die Beträge pro Position. Ältere Quittungen werden weiter nach der früheren Regel geprüft.
 - Steht bei `CLUSTER_SECRET` der Platzhalter, leitet FestPOS den Schlüssel aus dem Server-Zertifikat ab (Übersicht
   zeigt einen Hinweis). Damit ein neues Zertifikat die Prüfsummen nicht unprüfbar macht, schreiben `make-certs.sh`,
@@ -1575,8 +1632,8 @@ Gewähr.
   (Rückgeld, Teilen, Einzeln – jede Person, jede Teilzahlung geht sofort an den Server), dann **Bezahlt · Tisch
   schliessen**. Abrechnen geht nur mit Verbindung zum Server. Zahlen zwei Handhelds gleichzeitig am selben Tisch, nimmt der Server nie
   mehr als offen an; kommt beim Schliessen eben eine neue Bestellung oder Zahlung dazu, meldet das Handheld «Am Tisch
-  hat sich eben etwas geändert» – neu laden und nochmals prüfen (T40). «Nicht bezahlt» storniert alles in einem
-  Schritt: kommt dabei eine Zahlung oder Bestellung dazu, wird nichts storniert (T43).
+  hat sich eben etwas geändert» – neu laden und nochmals prüfen. «Nicht bezahlt» storniert alles in einem
+  Schritt: kommt dabei eine Zahlung oder Bestellung dazu, wird nichts storniert.
 - **Wer darf einen offenen Tisch abrechnen:** nur das Handheld, das ihn eröffnet hat / dazu Handhelds mit der Rolle
   Festleitung / jedes Handheld. Bestellen darf jedes Handheld an jedem Tisch. Der Tisch gehört dem Gerät (Geräte-ID; bleibt
   beim Erneuern des Zertifikats).
@@ -1586,9 +1643,9 @@ Gewähr.
   gilt als bezahlt mit der gewählten Zahlart) oder **Nicht bezahlt** (alles Offene als Storno «Nicht bezahlt», ohne
   Storno-Bons – nur ohne Zahlung; sonst einzelne Positionen unter Bestellungen oder am Handheld beim Abrechnen
   stornieren und den Rest abrechnen).
-- **Tagesabschluss:** geht erst, wenn kein Tisch mehr offen ist und keine Kartenzahlung (NFC) mehr offen ist (T45; die
+- **Tagesabschluss:** geht erst, wenn kein Tisch mehr offen ist und keine Kartenzahlung (NFC) mehr offen ist (die
   Seite listet offene Kartenzahlungen mit **Abbrechen** – nur, wenn sie in der Payrexx-App nicht bezahlt sind). Wird während des
-  Abschlusses ein Tisch eröffnet, bricht der Abschluss ab, T40). Der Umsatz zählt wie
+  Abschlusses ein Tisch eröffnet, bricht der Abschluss ab). Der Umsatz zählt wie
   bisher bei der Bestellung; die Zahlart der Bestellungen eines Tisches wird nach seinen Zahlungen aufgeteilt
   (z.B. 5.00 bar und 12.00 Karte; pro Bedienung nie negativ, Summen auf den Rappen genau). Jede Zahlung steht in der CSV (`typ` = `tischzahlung`) und im Protokoll.
 - **Quittung** beim Abrechnen: über den ganzen Tisch (alle Bestellungen, «Bestellungen #0001, #0003») oder pro Person
@@ -1625,7 +1682,9 @@ Gewähr.
   einmal mit Hinweis und Vibration – die Bedienung sieht erst «Papier leer»): Verwaltung › **Handhelds** › Spalte **Rolle** (ab Festleitung; gilt für den Namen im
   Gerätezertifikat, auch nach dem Erneuern; wirkt spätestens nach 20 Sekunden). Standard ist **Bedienung**
   (kein Storno). Ein Handheld storniert nur Bestellungen aus seinem Verlauf und offene Tische, die es abrechnen darf.
-- **Rolle „Nur Statusanzeige“** (7.11.): Das Gerät öffnet statt der Bestell-App gleich die **Statusanzeige** (auch nach
+  Bestellungen eines offenen Tisches storniert es nur am Tisch (schon «Einzeln» bezahlte Positionen sind dort
+  geschützt), nach dem Abrechnen geht das nur noch in der Verwaltung; ein direktes Storno lehnt der Pi ab.
+- **Rolle „Nur Statusanzeige“**: Das Gerät öffnet statt der Bestell-App gleich die **Statusanzeige** (auch nach
   dem Neustart von Fully) und darf nicht bestellen – z.B. ein Handheld an der Theke oder in der Küche, das nur Drucker und
   Bestellungen zeigt. Ohne Anmeldung, nur anschauen. Wird die Rolle wieder eine andere, kehrt es innert etwa
   20 Sekunden von selbst in die Bestell-App zurück.
@@ -1644,8 +1703,8 @@ Gewähr.
    (zählen nirgends mit). Jeweils mit Anzahl, Betrag und Bestellnummern; sie stehen auch im PDF.
 2. **Kassensturz:** Wechselgeld zu Beginn und gezähltes Bargeld eintragen. Karte und TWINT sind mit den an der
    Kasse erfassten Beträgen vorausgefüllt (mit Trinkgeld, so wie es auf deren Abrechnung steht) – mit den
-   Abrechnungen von SumUp und TWINT vergleichen und korrigieren. Statt von Hand geht das auch mit der Datei
-   (T61): beim Anbieter die Transaktionen als **CSV** exportieren (aus Excel: «Speichern unter» › CSV), unter
+   Abrechnungen von SumUp und TWINT vergleichen und korrigieren. Statt von Hand geht das auch mit der Datei:
+   beim Anbieter die Transaktionen als **CSV** exportieren (aus Excel: «Speichern unter» › CSV), unter
    «Abrechnung von» Karte oder TWINT wählen, **Abrechnung einlesen (CSV) …**. FestPOS erkennt Datum, Betrag, Status
    und – wenn die Datei sie hat – die Zahlungsart (TWINT bzw. Visa, Mastercard … werden dann getrennt), zählt
    erfolgreiche Zahlungen in CHF (Rückerstattungen negativ) und zeigt pro Tag, ab der ersten offenen Bestellung und
@@ -1656,8 +1715,12 @@ Gewähr.
    Gewähr. Darunter ordnet FestPOS **jede Zahlung** einer Buchung der Kasse zu (gleicher Betrag, mit oder ohne
    Trinkgeld der Datei, höchstens 20 Minuten auseinander) und listet, was **nur in der Datei** bzw. **nur in der
    Kasse** steht – z.B. an der Kasse mit einer anderen Zahlart erfasst, am Terminal geteilt, Storno nach der Zahlung
-   oder falsche Uhr am Terminal. Ein Storno steht als eigene Rückzahlung (minus); bei einer Bestellung mit mehreren
-   Zahlarten (Teilen/Einzeln) anteilig pro Zahlart wie in der Auswertung – am Terminal kann die Rückzahlung anders
+   oder falsche Uhr am Terminal. **Payrexx** lässt sich ebenso einlesen (Export der Transaktionen im Payrexx-Konto):
+   dort ordnet FestPOS zuerst über die **Transaktionsnummer** oder die **Referenz «FestPOS-…»** zu, wenn die Datei
+   sie hat, dann nach Betrag und Zeit. Eine Kartenzahlung **nur in der Kasse** hat Payrexx vielleicht nie erhalten –
+   im Payrexx-Konto suchen, besonders die «von Hand bestätigt». Den Payrexx-Betrag rechnet der Kassensturz selbst
+   (kein Feld zum Übernehmen). Ein Storno steht als eigene Rückzahlung (minus); bei einer Bestellung mit mehreren
+   Zahlarten (Teilen/Einzeln) wie in der Auswertung zuerst gegen Bargeld, dann gegen Karte – am Terminal kann die Rückzahlung anders
    aufgeteilt sein. Das sind Hinweise zum Nachschauen, keine Fehler. Eine Schnittstelle ins Internet
    gibt es dafür nicht. Mit Trinkgeld zusätzlich **„Trinkgeld ausbezahlt
    (bar)“**: was am Abend bar aus der Kasse ans Personal geht (auch das Trinkgeld, das per Karte/TWINT/Payrexx kam).
@@ -1746,7 +1809,7 @@ Gewähr.
   Bezugsteuer und Korrekturen – die Abrechnung macht und verantwortet der Betreiber; FestPOS gibt für die Zahlen und
   Ziffern keine Gewähr.
 
-**Bons & Quittung** – Verwaltung › Kasse & App › **Bons & Quittung** (nur Admin, T24). Oben wählen: **Quittung**,
+**Bons & Quittung** – Verwaltung › Kasse & App › **Bons & Quittung** (nur Admin). Oben wählen: **Quittung**,
 **Küchen- und Getränkebon**, **Abholbon**, **Ticket** oder **Gutschein**, dazu **Vorlage** und **Papier** (80 oder 58 mm – nur für die Vorschau; die Breite
 gehört zum Drucker unter Geräte › Drucker). Darunter drei Spalten:
 - **Bausteine** in Druckreihenfolge. Am **⋮⋮** ziehen (Maus oder Finger): die Zeile löst sich und schwebt, die anderen
@@ -1811,11 +1874,19 @@ gehört zum Drucker unter Geräte › Drucker). Darunter drei Spalten:
   «Bereits bezahlt» abgezogen. Hat sich am Tisch inzwischen etwas geändert, wird keine Rechnung erstellt (nochmals
   versuchen).
 - Nicht möglich: für Bestellungen mit Teilzahlungen, Übungsbestellungen und für Bestellungen, die schon in einem
-  Tagesabschluss sind.
+  Tagesabschluss sind. Kommt beim Erstellen ein Storno oder eine Teilzahlung dazu, wird keine Rechnung erstellt
+  (nochmals versuchen). Eine Bestellung auf Rechnung nimmt keinen Gutschein mehr an.
+- **Zeichen:** Name, Adresse und Mitteilung kommen in den QR-Code. Erlaubt sind lateinische Buchstaben mit Akzenten,
+  Ziffern, die üblichen Satzzeichen und «€»; Emojis oder andere Schriften lehnt FestPOS mit Hinweis ab.
 - **Offene Posten:** die Karte zeigt offene (überfällige rot), bezahlte und stornierte Rechnungen. **Bezahlt** markieren
   von Hand (Datum, Betrag, Bemerkung) oder mit **Zahlungen abgleichen (camt.054)**: die XML-Datei der Gutschriften aus
   dem E-Banking hochladen – FestPOS findet die Rechnung über die Referenz; ist der Betrag zu tief, bleibt sie offen.
-  **Stornieren** behält die Nummer (danach ist eine neue Rechnung möglich). **Erinnerung** erstellt eine
+  Zahlungen in Teilen auf dieselbe Referenz werden zusammengezählt; steht dieselbe Buchung zweimal in der Datei, zählt
+  sie einmal (ohne Referenz der Bank gilt als gleich: gleicher Betrag am gleichen Tag).
+  **Stornieren** behält die Nummer (danach ist eine neue Rechnung möglich). Bei einer **Sammelrechnung** eines
+  Tisches, der noch in keinem Tagesabschluss ist, wird die Zahlung «Rechnung» zurückgenommen und der Tisch ist wieder
+  offen – neu verrechnen oder anders abrechnen; läuft am selben Tisch schon ein neuer Tisch, zuerst diesen abrechnen.
+  Ist der Tisch schon im Abschluss, bleibt er zu (wie bei einer Bestellung). **Erinnerung** erstellt eine
   Zahlungserinnerung als PDF (derselbe Betrag und dieselbe Referenz, Datum der Rechnung und Fälligkeit; Gebühren oder
   Verzugszins setzt FestPOS keine – das entscheidet der Betreiber); die Liste zeigt, wie oft und wann zuletzt erinnert
   wurde. Alles steht im Protokoll.
@@ -1851,9 +1922,13 @@ gehört zum Drucker unter Geräte › Drucker). Darunter drei Spalten:
      letzten Saison, alle ihre Quittungen und Kopien – unverändert, mit Prüfsummen –, jeder Abschluss als PDF, dazu
      bezahlte und stornierte Rechnungen (`rechnungen.json`, offene bleiben auf dem Pi). Verschlüsselt wie eine Sicherung.
   2. **Sichern und bestätigen:** «Auf den USB-Stick» (FestPOS schreibt es in den Ordner `festpos-archiv` und liest es
-     zur Kontrolle zurück) oder «Herunterladen» und die Datei zur Kontrolle wieder hochladen.
+     zur Kontrolle zurück; meldet der Stick beim Abschliessen einen Fehler, gilt das Archiv nicht als bestätigt) oder
+     «Herunterladen» und die Datei zur Kontrolle wieder hochladen.
   3. **Gastdaten der Saison löschen** (Passwort nochmals): erst jetzt löscht FestPOS die Quittungen dieser Abschlüsse
      samt Name und Ort der Gäste auf dem Pi, ebenso die archivierten Rechnungen. Ohne bestätigtes Archiv geht das nicht.
+  Das Archiv liegt nur auf dem Pi, der es erstellt hat. Läuft die Verwaltung inzwischen auf einem anderen Pi, zeigt die
+  Karte, wo es liegt; ein dort neu erstelltes Archiv ersetzt es, und der erste Pi löscht seines selbst. «SD-Karte
+  schreiben» kopiert kein Archiv mit.
   Quittungs- und Rechnungsnummern laufen weiter, die Tagesabschlüsse bleiben auf dem Pi (ohne Gastdaten) und ihre Prüfsummenkette
   läuft weiter. Ein Archiv lässt sich jederzeit auf derselben Karte wieder hochladen und prüfen; am PC öffnet es
   `python3 tools/archiv.py <datei>` (Passwort, prüft die Dateien und legt PDF und Daten in einen Ordner).
@@ -1916,7 +1991,7 @@ Sicherung, und die Handhelds haben es auch offline.
   dunkel, ein dunkles Logo wäre dort unsichtbar. Für ein helles Logo (z.B. weisse Schrift) ausschalten.
 - **Anderes Logo hochladen** ersetzt es, **Logo entfernen** bringt das grüne Zeichen zurück.
 - Auf **Bons und Quittungen** druckt FestPOS ein Logo mit dem Baustein «Logo» (Kasse & App › Bons & Quittung,
-  Abschnitt «Bons und Quittung gestalten»); dort lässt sich ein eigenes, einfarbiges Bon-Logo hochladen – ohne gilt
+  siehe «Bons & Quittung» unter «Kassenbuch»); dort lässt sich ein eigenes, einfarbiges Bon-Logo hochladen – ohne gilt
   dieses Logo.
 
 ## Herunterfahren und Neu starten
@@ -1995,7 +2070,8 @@ Zahlart sonst nicht erfasst wird).
 - Nur mit Verbindung zum Pi; nicht für offene Tische, Eigenverbrauch und schon mit Karte/TWINT bezahlte Bestellungen.
   Zwei Handhelds zugleich lösen nie mehr ein, als auf dem Gutschein ist.
 - Zurück: Ein eingelöster Gutschein lässt sich am Handheld nicht zurücknehmen; storniert die Verwaltung die **ganze**
-  Bestellung, gilt der Gutschein wieder (Wert zurück bzw. Produkt wieder offen).
+  Bestellung, gilt der Gutschein wieder (Wert zurück bzw. Produkt wieder offen). Ein **Teil-Storno** geht zuerst gegen
+  das Bargeld, dann gegen Karte usw.; der Gutschein bleibt verbraucht, soweit die Bestellung ihn noch deckt.
 - **MWST:** Der Umsatz zählt beim Einlösen wie verkauft (mit der MWST der Produkte); der Gutschein ist nur die Zahlart.
 - **Tagesabschluss:** Zahlart «Gutschein», nicht im erwarteten Bargeld. Export: auf das Konto «Gutscheine»
   (Standard 2030) – dort steht beim Verkauf bzw. Sponsoring die Gegenbuchung.
@@ -2010,7 +2086,8 @@ Zahlart sonst nicht erfasst wird).
     ist nicht nötig;
   - **mit dieser Bestellung verrechnen**: erscheint als Zeile «Depot zurück (Becher)» mit Minusbetrag im Warenkorb
     der nächsten Bestellung. Mehr zurück als die Bestellung kostet geht nicht – dann auszahlen.
-- Storno einer Bestellung nimmt ihr Depot mit zurück (die Depot-Zeile lässt sich auch einzeln stornieren).
+- Storno einer Bestellung nimmt ihr Depot mit zurück (die Depot-Zeile lässt sich auch einzeln stornieren). Eine
+  verrechnete Depot-Rückgabe (Minusbetrag) nur zusammen mit den Produkten – das Total darf nicht negativ werden.
 - **Tagesabschluss:** Depot ausgegeben, zurück (verrechnet und ausbezahlt) und **Saldo** – kein Umsatz, keine MWST.
   Das erwartete Bargeld rechnet den Saldo mit (es ist Geld der Gäste). Export: auf das Konto «Depot» (Standard 2040).
 - QR-Bestellungen am Tisch (Gäste zahlen online) haben kein Depot.
@@ -2063,8 +2140,9 @@ wechseln). Sehen und «Fertig» antippen dürfen: ein Tablet oder Handheld mit G
   Bestellungen der Station erscheinen nur am Monitor, die Adresse ist freiwillig. **Papier nur als Ersatz:** Ist seit
   45 Sekunden kein Monitor dieser Station offen (Tablet aus, Akku leer, Seite zu), gehen die Bons an den Drucker unter
   «Wenn nicht erreichbar» – dafür dort einen Drucker wählen. Quittungen, Abholbons und Testbons an diese Station gehen
-  immer an den Ersatzdrucker; ohne Ersatzdrucker scheitern sie sichtbar unter Druckaufträge. Die Abholanzeige zählt
-  nicht als Monitor. Die Station steht nicht auf der Statusanzeige (kein Papier zu prüfen); in der Liste der Drucker
+  immer an den Ersatzdrucker; ohne Ersatzdrucker scheitern sie sichtbar unter Druckaufträge. Als Monitor zählen nur
+  der Bildschirm am Pi und Geräte mit Gerätezertifikat ohne Anmeldung (z.B. ein Tablet) – nicht die Abholanzeige und
+  nicht die Verwaltung, die eine Station ansieht. Die Station steht nicht auf der Statusanzeige (kein Papier zu prüfen); in der Liste der Drucker
   steht «Nur Monitor». Wichtig: Fällt der Monitor aus und ist kein Ersatzdrucker gewählt, sieht die Küche neue
   Bestellungen erst, wenn der Monitor wieder läuft.
 - **Umgeleitet:** Gehen die Bons einer Station auf einen anderen Drucker (Umleiten von Hand oder automatisch), bleiben
@@ -2329,7 +2407,7 @@ Zertifikat der Fernverwaltung. Darunter **Apps**: FestPOS Tap (installiert / ges
 **Installieren** bzw. **Auf … aktualisieren**) und Fully Kiosk mit **Fully aktualisieren**. Die Knöpfe stehen in
 Gruppen: **Prüfen** (Prüfen, Vorlage anwenden, Fernverwaltung öffnen), **Neu starten** (Fully, Handheld) und
 **Zertifikate** (CA einspielen, Gerätezertifikat, Neues Fully-Zertifikat – die Datei für die Fernverwaltung, siehe oben).
-- **Installationssperren (T30):** Fully kann das Installieren von APKs sperren – «Disable APK Installs»
+- **Installationssperren:** Fully kann das Installieren von APKs sperren – «Disable APK Installs»
   (Device-Owner-Einstellungen) und auf Samsung «Disable non-Google-Play Apps» (KNOX). Beim Installieren von FestPOS Tap
   und der Fully-APK sucht der Pi diese Einstellungen in den Einstellungen des Handhelds, schaltet die eingeschalteten
   kurz aus und danach wieder ein (Fully selbst: etwa 2 Minuten später, weil Fully beim Aktualisieren neu startet). Die
@@ -2368,8 +2446,9 @@ nächsten, jeder lässt sich auch direkt antippen. Der Ablauf «Gerät hinzufüg
 fragt nichts davon; fehlt etwas, öffnet sein Knopf gleich den passenden Schritt):
 - **Fully-APK vom Pi (empfohlen):** die Fully-Variante für Geräteinhaber (`…-emm.apk`) einmal am PC von
   fully-kiosk.com herunterladen und in Schritt 2 **Fully-App** mit **APK hochladen** auf den Pi bringen. Der Pi
-  liest Version und Paket aus der APK (eine APK aus dem Play Store, Paket `de.ozerov.fully`, weist er ab), rechnet die
-  Prüfsumme selbst und **kopiert die APK auf alle Pi** (innert etwa einer Minute; die Karte zeigt den Stand pro Pi).
+  liest Version und Paket aus der APK (eine APK aus dem Play Store, Paket `de.ozerov.fully`, weist er ab), prüft die
+  **Signatur** (nur eine APK, die der Herausgeber von Fully Kiosk signiert hat; auch beim Kopieren und vom Stick),
+  rechnet die Prüfsumme selbst und **kopiert die APK auf alle Pi** (innert etwa einer Minute; die Karte zeigt den Stand pro Pi).
   Android lädt sie beim Einrichten über `http://<Pi>/fully/fully.apk` – von einem Pi, der sie schon hat. In Schritt 4
   „QR-Code zum Einrichten“ bei **Fully-APK von: diesem Pi** gibt es darum weder Adresse noch Prüfsumme. **Oder aus dem
   Internet:** Fully-APK von **Internet** wählen, dann erscheinen Adresse und Prüfsumme (beide Pflicht) – aus dem
@@ -2384,7 +2463,10 @@ fragt nichts davon; fehlt etwas, öffnet sein Knopf gleich den passenden Schritt
   Schalter **(b) Internet für die Handhelds beim Einrichten** an ist (Standard). Die Verbindung (WLAN des Pi, z.B.
   Handy-Hotspot, Router im FestPOS-Netz oder USB-Netzwerkadapter) stellt man auf derselben Seite einmal ein. Der Pi
   schaltet sie beim Einrichten ein, leitet den Verkehr aus dem FestPOS-Netz hinaus (Weiterleitung mit
-  Adressumsetzung) und schaltet am Ende wieder ab, spätestens nach 30 Minuten. Solange sie an ist, haben **alle**
+  Adressumsetzung) und schaltet am Ende wieder ab, spätestens nach 30 Minuten. Wird die Verwaltung während des
+  Einrichtens geschlossen oder neu geladen, schaltet der Pi die Weitergabe an alle Geräte nach 10 Minuten selbst ab.
+  Ist er dauerhaft verbunden, bleibt die Verbindung, und wie sonst im Dauerbetrieb haben dann nur die eingetragenen
+  Handhelds und die Pi Internet. Solange sie an ist, haben **alle**
   Geräte im FestPOS-Netz Internet (auch noch nicht eingetragene); die Seite Internet zeigt „Internet ist an“ mit
   **Internet aus**. Die Verwaltung dafür über `192.168.55.10` öffnen – das ist das Gateway der Handhelds. Ist der Pi
   schon dauerhaft über den Router verbunden (Schalter c), sind die Handhelds direkt über den Router im Internet.
@@ -2430,16 +2512,16 @@ Pro Handheld:
 3. Seite offen lassen. Die Schritte erscheinen mit ✓ oder ✕ und Grund:
    - **QR scannen – Fully holt seine Einstellungen:** Android verbindet das WLAN (Adresse aus dem DHCP-Bereich),
      installiert Fully als Geräteinhaber, Fully holt seine Einstellungen beim Pi
-     (`http://<Pi>/fully/<Code>.json`, im QR-Code): die Vorlage mit Kiosk-PIN, dazu Fernverwaltung,
+     (`http://<Pi>/fully/<Code>.json`, im QR-Code): die Vorlage (ohne Kiosk-PIN), dazu Fernverwaltung,
      Gerätename und Speicherzugriff. Dabei merkt sich der Pi die **MAC** des Handhelds und trägt die feste Zuteilung
      ein. Der QR-Code gilt 30 Minuten; die Einstellungsdatei gibt es nur in dieser Zeit und nur mit dem Code aus
      dem QR-Code. Für die Fernverwaltung steht darin ein **Einmal-Passwort**, nicht das echte Fully-Passwort.
      Sobald FestPOS beim Absichern auf das echte Passwort umgestellt hat, gibt es die Datei nicht mehr – wird das
      Handheld danach nochmals zurückgesetzt, braucht es einen neuen QR-Code (**Gerät hinzufügen**).
-     Die Datei geht unverschlüsselt durchs FestPOS-WLAN (Fully kann sie beim Einrichten nicht anders holen): wer das
-     WLAN-Passwort hat und in diesem Moment mitschneidet, sähe den **Kiosk-PIN** und eine hinterlegte
-     Volumenlizenz. Darum Handhelds einrichten, bevor das WLAN-Passwort an viele Leute geht – und das WLAN-Passwort
-     nur der Festleitung geben.
+     Die Datei geht unverschlüsselt durchs FestPOS-WLAN (Fully kann sie beim Einrichten nicht anders holen). Darum
+     stehen **Kiosk-PIN** und Volumenlizenz nicht darin – die setzen die Schritte «Einstellungen aus der Vorlage» und
+     «Fully-Lizenz» über HTTPS. Die Fully-APK, die CA und die übrigen Dateien holt Fully aber weiterhin über `http://`:
+     Handhelds darum einrichten, bevor das WLAN-Passwort an viele Leute geht – und es nur der Festleitung geben.
    - Fragt Fully nach einem **Provisioning Code**, ist das kein Lizenzschlüssel, sondern ein Profil der Fully
      Cloud. FestPOS gibt ohne eigenen Fully-Code `FFF` mit, dann kommt die Frage nicht; falls doch: überspringen.
    - **Feste Adresse (DHCP):** Nach spätestens etwa 2 Minuten hat das Handheld seine feste IP. Ein zurückgesetztes
@@ -2454,8 +2536,8 @@ Pro Handheld:
      das Einmal-Passwort dafür bis zu 24 Stunden).
    - **Fernverwaltung absichern**, **CA einspielen**, **Gerätezertifikat**, **Einstellungen aus der Vorlage** –
      danach läuft alles nur noch über HTTPS.
-   - **Fully-Lizenz:** Ist eine **Volumenlizenz** unter „Einrichtungs-QR“ hinterlegt, steht sie schon in der
-     Einstellungsdatei, und FestPOS setzt sie hier nochmals. Bei **Einzellizenzen** zeigt der Schritt die
+   - **Fully-Lizenz:** Ist eine **Volumenlizenz** unter „Einrichtungs-QR“ hinterlegt, setzt FestPOS sie hier (über
+     HTTPS). Bei **Einzellizenzen** zeigt der Schritt die
      **Geräte-ID** von Fully: im Lizenzportal von Fully (<https://license.fully-kiosk.com/license/>) eine neue Lizenz dieser
      Geräte-ID zuweisen oder eine bestehende auf sie verschieben. Nach dem Zurücksetzen hat ein Handheld eine neue
      Geräte-ID, darum muss die Lizenz dann umziehen. Fully prüft die Lizenz beim Start: FestPOS startet Fully
@@ -2505,8 +2587,8 @@ für alle Handhelds** (Admin).
    übersprungen. Manche Einstellungen wirken erst nach **App neu starten** (Statusanzeige › Handheld antippen).
 
 **Kiosk-PIN:** In derselben Karte eintragen. Er gehört zur Vorlage, ist aber ein Geheimnis: Er wird nie
-angezeigt, steht nicht in der heruntergeladenen Datei und in der Sicherung nur verschlüsselt. Beim Ausrollen steht er in der
-Einstellungsdatei (der Schritt «Vorlage» setzt ihn dann nicht nochmals), beim Abgleichen setzt FestPOS ihn. Fully
+angezeigt, steht nicht in der heruntergeladenen Datei und in der Sicherung nur verschlüsselt. Beim Ausrollen setzt ihn der
+Schritt «Vorlage» über HTTPS (auch ohne übrige Vorlage), ebenso beim Abgleichen. Fully
 zeigt den PIN nur verschlüsselt; FestPOS merkt sich nach dem ersten Setzen diesen Wert und erkennt so, ob ein Handheld
 einen anderen PIN hat. Meldet Fully beim Setzen einen Fehler, hat den PIN aber übernommen, gilt er als gesetzt; sonst
 steht beim Fehler Fullys Antwort.
@@ -2627,7 +2709,7 @@ Das Router-Passwort steht in der Datenbank (auf allen Pi, in der Sicherung versc
 Leserechten.
 Kennungen von SIM und Modem (IMSI, ICCID, IMEI) übernimmt FestPOS nicht.
 
-## Kartenzahlung über Payrexx mit NFC (optional, T13)
+## Kartenzahlung über Payrexx mit NFC (optional)
 
 > **Noch ungetestet (Version 1.0):** Die Zahlung über Payrexx lief noch nie gegen ein echtes Payrexx-Konto. Vor dem
 > Einsatz am Anlass mit dem Testmodus von Payrexx alles durchspielen: [docs/testplan-payrexx.md](../docs/testplan-payrexx.md).
@@ -2653,10 +2735,14 @@ gebaut von `.github/workflows/android.yml`). Verwaltung › Kasse & App › Kass
 Geräte & Netz › Einstellungen › Karte **App «FestPOS Tap»** (dort mit Stand im Titel; nur Admin): Datei hochladen, dann **Auf die Handhelds installieren** – Fully installiert sie auf allen Handhelds mit
 Fully-Fernverwaltung (wie die Fully-APK). **Ein einzelnes Handheld** (neu dazugekommen, Installation nicht
 angekommen, neue Version): Handhelds & PC › Gerät öffnen › Karte Fully › **FestPOS Tap installieren** bzw. **Auf … aktualisieren**.
+Der Pi nimmt nur eine **signierte** APK an und merkt sich das Zertifikat der ersten (Anfang des Fingerabdrucks
+neben der Version). Kommt später eine mit anderem Zertifikat, fragt die Verwaltung mit beiden Fingerabdrücken nach –
+das passiert nur, wenn der Schlüssel der App neu erstellt wurde, oder die Datei stammt nicht von FestPOS. Hochladen
+verlangt die Bestätigung mit Passwort.
 Die Handhelds laden die APK unverschlüsselt vom Pi (`http://<Pi>/fully/…`, Fully kann es nicht anders). Ein Update
 einer schon installierten App nimmt Android nur mit derselben Signatur an; bei der **ersten** Installation von
-«FestPOS Tap» prüft niemand die Datei – wer im FestPOS-WLAN ist und den Verkehr umleitet, könnte eine andere App
-unterschieben. Darum wie beim Ausrollen: installieren, bevor das WLAN-Passwort an viele Leute geht.
+«FestPOS Tap» könnte jemand, der im FestPOS-WLAN ist und den Verkehr umleitet, eine andere App unterschieben. Darum
+wie beim Ausrollen: installieren, bevor das WLAN-Passwort an viele Leute geht.
 Dort steht «wird installiert …», danach «Version … installiert am …» (von Fully bestätigt) oder «geschickt» bzw.
 «fehlgeschlagen» (siehe „Installationssperren“ unter Geräteansicht › Fully Kiosk). Ohne Fully-Fernverwaltung: APK von Hand installieren.
 
@@ -2681,23 +2767,29 @@ gilt als gescheitert und das Trinkgeld fehlt in der Abrechnung.
 Der Pi hört «bezahlt» vom Handheld, nicht von Payrexx selbst (er braucht dafür kein Internet). Was die Bedienung
 **von Hand bestätigt** hat («Payrexx zeigte bezahlt», ohne Transaktionsnummer), steht darum im Abschluss und im PDF
 eigens da: **«Davon von Hand bestätigt … – mit der Abrechnung von Payrexx vergleichen»**. Diese Zahlungen vor dem
-Unterschreiben des Abschlusses in der Payrexx-Abrechnung suchen; fehlt eine, fehlt das Geld in der Kasse.
+Unterschreiben des Abschlusses in der Payrexx-Abrechnung suchen; fehlt eine, fehlt das Geld in der Kasse. Einfacher:
+den Payrexx-Export im Kassensturz einlesen («Abrechnung von» **Karte/TWINT (NFC)**) – jede Kartenzahlung ohne
+Gegenstück steht dann unter «nur in der Kasse».
+
+Eine Kartenzahlung geht pro Person höchstens über das, was an der Bestellung noch offen ist (ohne Trinkgeld); an
+einer Bestellung im Tagesabschluss startet keine mehr. Eine Transaktion bestätigt nur **eine** Zahlung.
 
 | Störung | Was tun |
 |---|---|
 | «App FestPOS Tap fehlt auf diesem Handheld» bzw. nichts öffnet sich | In der Verwaltung «Auf die Handhelds installieren» oder APK von Hand installieren. |
 | «FestPOS Tap» meldet «Payrexx-App fehlt» | «Payrexx Tap to Pay» aus dem Play Store installieren und anmelden. |
 | Payrexx-App zeigte «bezahlt», FestPOS aber nicht (Verbindung zum Pi weg) | Nach 15 Sekunden erscheint **Payrexx zeigte «bezahlt»** – antippen und bestätigen (steht im Protokoll mit dem Gerätenamen). **Nicht nochmals kassieren.** |
-| «Diese Kartenzahlung hat ein anderes Handy gestartet» | Bestätigen von Hand, Abbrechen und Abfragen darf nur das Handy, das die Zahlung gestartet hat, ein Handy, das den offenen Tisch abrechnen darf, oder die Festleitung (T39). Die Festleitung holen oder das startende Handy nehmen. |
-| «Erfolg, aber ohne Betrag» | Die Payrexx-App meldete Erfolg, aber keinen lesbaren Betrag: FestPOS wertet das nicht als bezahlt und startet die Zahlung weder per Knopf noch beim erneuten Öffnen nochmals (T43/T44 – sonst droht eine zweite Belastung). In der Payrexx-App nachsehen; war es bezahlt, **Payrexx zeigte «bezahlt»** antippen, sonst Abbrechen und neu starten. |
+| «Diese Kartenzahlung hat ein anderes Handy gestartet» | Bestätigen von Hand, Abbrechen und Abfragen darf nur das Handy, das die Zahlung gestartet hat, ein Handy, das den offenen Tisch abrechnen darf, oder die Festleitung. Die Festleitung holen oder das startende Handy nehmen. |
+| «Erfolg, aber ohne Betrag» | Die Payrexx-App meldete Erfolg, aber keinen lesbaren Betrag: FestPOS wertet das nicht als bezahlt und startet die Zahlung weder per Knopf noch beim erneuten Öffnen nochmals (sonst droht eine zweite Belastung). In der Payrexx-App nachsehen; war es bezahlt, **Payrexx zeigte «bezahlt»** antippen, sonst Abbrechen und neu starten. |
 | Protokoll «Kartenzahlung: zweite erfolgreiche Belastung» (am startenden Handheld roter Hinweis, auch später) | Für eine schon bezahlte Zahlung meldete die Payrexx-App eine weitere erfolgreiche Transaktion – der Gast wurde zweimal belastet. Die zweite Transaktion steht im Protokoll: in der Payrexx-App bzw. im Payrexx-Konto zurückerstatten. |
 | Protokoll «Kartenzahlung höher als am Tisch offen» | Während der Kartenzahlung wurde am Tisch schon anders bezahlt (z.B. bar) oder der Tisch geschlossen. Die Kartenzahlung zählt, wird aber nicht an den Tisch gebucht: die Differenz im Payrexx-Konto zurückerstatten oder bar herausgeben. |
 | Zahlung nach «Abbrechen» doch durchgegangen | FestPOS verbucht sie trotzdem (Geld ist geflossen) und vermerkt es im Protokoll. |
+| «Diese Payrexx-Transaktion gehört schon zu einer anderen Zahlung» bzw. Protokoll «Transaktion gehört schon zu einer anderen Zahlung» | «FestPOS Tap» meldete das Ergebnis einer früheren Zahlung nochmals (oder es wurde kopiert). Die Zahlung ist nicht bezahlt. In der Payrexx-App nachsehen: Kam keine neue Zahlung durch, nochmals an das Handheld halten oder bar kassieren. |
 | Protokoll «Ergebnis passt nicht zur Bestellung» | Die Payrexx-App meldete einen anderen Betrag oder Bezug: in der Payrexx-App bzw. im Payrexx-Konto prüfen und allenfalls zurückerstatten. |
 | Storno einer mit NFC bezahlten Bestellung | FestPOS bucht das Storno wie immer; das Geld in der Payrexx-App oder im Payrexx-Konto unter Transaktionen zurückerstatten. |
-| Tagesabschluss: «Kartenzahlung ist noch offen» | Eine Kartenzahlung wurde gestartet, aber weder bestätigt noch abgebrochen. Am Handy klären oder auf der Seite Tagesabschluss **Abbrechen** (T45, auch die Festleitung). Kommt danach doch «bezahlt», wird sie trotzdem verbucht. Ist der Tag schon abgeschlossen (T46): War die Bestellung mit Karte, TWINT, Andere oder Payrexx bezahlt, hat der Gast zweimal bezahlt – Protokoll «zu viel bezahlt», den Betrag im Payrexx-Konto zurückerstatten, die Kasse bleibt. War sie bar (oder ohne Zahlart), fragt die Seite Tagesabschluss: Kasse jenes Abschlusses prüfen. Stimmte sie, hat der Gast bar bezahlt → im Payrexx-Konto zurückerstatten, dann **Gast hat bar bezahlt – zurückerstattet**. Fehlte genau dieser Betrag → **Gast hat nicht bar bezahlt – nachbuchen**: der nächste Abschluss zeigt «Kartenzahlungen früherer Tage, nachträglich bestätigt» (Payrexx plus, erwartete Kasse kleiner – gleicht den Fehlbetrag aus). Die Festleitung darf beides. |
+| Tagesabschluss: «Kartenzahlung ist noch offen» | Eine Kartenzahlung wurde gestartet, aber weder bestätigt noch abgebrochen. Am Handy klären oder auf der Seite Tagesabschluss **Abbrechen** (auch die Festleitung). Kommt danach doch «bezahlt», wird sie trotzdem verbucht. Ist der Tag schon abgeschlossen: War die Bestellung mit Karte, TWINT, Andere oder Payrexx bezahlt, hat der Gast zweimal bezahlt – Protokoll «zu viel bezahlt», den Betrag im Payrexx-Konto zurückerstatten, die Kasse bleibt. War sie bar (oder ohne Zahlart), fragt die Seite Tagesabschluss: Kasse jenes Abschlusses prüfen. Stimmte sie, hat der Gast bar bezahlt → im Payrexx-Konto zurückerstatten, dann **Gast hat bar bezahlt – zurückerstattet**. Fehlte genau dieser Betrag → **Gast hat nicht bar bezahlt – nachbuchen**: der nächste Abschluss zeigt «Kartenzahlungen früherer Tage, nachträglich bestätigt» (Payrexx plus, erwartete Kasse kleiner – gleicht den Fehlbetrag aus). Die Festleitung darf beides. |
 
-## QR-Bestellung am Tisch (optional, T22)
+## QR-Bestellung am Tisch (optional)
 
 > **Noch ungetestet (Version 1.0):** Die Zahlung über Payrexx lief noch nie gegen ein echtes Payrexx-Konto. Vor dem
 > Einsatz am Anlass mit dem Testmodus von Payrexx alles durchspielen: [docs/testplan-payrexx.md](../docs/testplan-payrexx.md).
@@ -2733,7 +2825,9 @@ Versehen auf FestPOS selbst, sperrt FestPOS jede solche Anfrage (Meldung im Jour
 1. **Tunnel anlegen:** Cloudflare › Zero Trust › Networks › Tunnels › *Create a tunnel* (cloudflared), Name «festpos».
    Den angezeigten **Token** kopieren – er ist geheim (wie ein Passwort). Die Installationsbefehle, die Cloudflare
    dazu anzeigt, braucht es nicht: Sobald der Tunnel an ist, installiert jeder Pi `cloudflared` selbst aus der
-   Paketquelle von Cloudflare (braucht das Internet aus Schritt 3) und hält es aktuell (einmal pro Woche).
+   Paketquelle von Cloudflare (braucht das Internet aus Schritt 3) und hält es aktuell (einmal pro Woche). Den
+   Schlüssel der Paketquelle bringt das FestPOS-Update mit (`deploy/cloudflare-main.gpg`); der Pi nimmt nur einen
+   Schlüssel mit dem bekannten Fingerabdruck. Wechselt Cloudflare den Schlüssel, braucht es ein FestPOS-Update.
 2. **Öffentliche Adresse:** im Tunnel unter *Public Hostname* z.B. `bestellen.<deine-domain>` → Typ **HTTP**, URL
    **`127.0.0.1:8090`**. Genau das und nichts anderes – nie 443 oder 8443.
 3. **Internet:** Verwaltung › Geräte & Netz › Netz & Internet › Verbindung (Router im Netz, WLAN oder USB-A-Netzwerkadapter) und Schalter
@@ -2797,18 +2891,19 @@ Schritten, Zahlarten, Speisekarte mit Preisen (aus FestPOS, abschaltbar), Kontak
 
 **Im Betrieb:** Online-Bestellungen erscheinen wie andere Bestellungen (Gerät «Online», Zahlart «Karte/TWINT»), im
 Tagesabschluss in der Zeile Payrexx. Sie sind schon bezahlt und kommen darum auch mit «Tisch offen lassen» **nie** auf
-den offenen Tisch (T38). Es gelten die Preise, die der Gast bezahlt hat, auch wenn sich ein Preis inzwischen geändert
+den offenen Tisch. Es gelten die Preise, die der Gast bezahlt hat, auch wenn sich ein Preis inzwischen geändert
 hat. Ein Bon, der nicht gedruckt werden kann (auch Renderfehler), führt nach der eingestellten Zeit zu Storno und
 Rückerstattung. *Online-Bestellungen* (gleiche Karte) zeigt alle mit Stand und dem Knopf
 **Zurückerstatten** (ganze Bestellung: Storno und Geld zurück). Wird eine Online-Bestellung in der Verwaltung oder am
 Handheld (Storno-Rolle) teilweise storniert, geht genau dieser Betrag automatisch zurück (das Trinkgeld erst, wenn alles
-storniert ist). Jede Rückerstattung ist ein eigener Auftrag, der zusammen mit dem Storno gespeichert wird (T37): fällt
+storniert ist). Einen Teilbetrag ohne Storno gibt es vor dem Tagesabschluss nicht (sonst sänken Umsatz und MWST
+nicht): dafür die Positionen stornieren. Jede Rückerstattung ist ein eigener Auftrag, der zusammen mit dem Storno gespeichert wird: fällt
 der Pi mitten drin aus, geht das Geld beim nächsten Durchgang trotzdem zurück, und nie mehr als bezahlt. Der
-Tagesabschluss zählt eine zugesagte, aber noch nicht ausgeführte Rückerstattung schon als zurück (T44, auch beim
+Tagesabschluss zählt eine zugesagte, aber noch nicht ausgeführte Rückerstattung schon als zurück (auch beim
 Trinkgeld) – darum darf auch abgeschlossen werden, während Payrexx gerade nicht erreichbar ist. **Nach dem
 Tagesabschluss** (Gast reklamiert am nächsten Tag) geht **Zurückerstatten** weiterhin: der alte Abschluss bleibt, wie
 er ist, und der nächste Abschluss bucht die Rückerstattung als «Rückerstattungen früherer Tage» (Umsatz, MWST,
-Trinkgeld und Payrexx minus; die Kasse ändert sich nicht). Dasselbe gilt für «nicht gedruckt» nach einem Abschluss (T45). Mit eingeschaltetem Trinkgeld (Kasse) wählt der Gast im Warenkorb kein / aufrunden /
+Trinkgeld und Payrexx minus; die Kasse ändert sich nicht). Dasselbe gilt für «nicht gedruckt» nach einem Abschluss. Mit eingeschaltetem Trinkgeld (Kasse) wählt der Gast im Warenkorb kein / aufrunden /
 5 % / 10 %; es ist im Payrexx-Betrag und steht im Tagesabschluss als Trinkgeld Payrexx. Schliessen: Schalter aus – die
 Gäste sehen «gerade geschlossen, bitte bei der Bedienung bestellen».
 
@@ -2820,11 +2915,12 @@ Gäste sehen «gerade geschlossen, bitte bei der Bedienung bestellen».
 | «Benutzer des Gästedienstes fehlt» | Pi wurde noch nie mit dieser Version gestartet: einmal neu starten. |
 | «Rückerstattung offen» (rot), Zeile «wird gesendet» | Payrexx war nicht erreichbar (kein Internet): FestPOS sendet jede Minute nochmals, bis es klappt. Nichts tun. |
 | «Rückerstattung offen», Zeile «gescheitert» | Payrexx hat die Rückerstattung abgelehnt. **Zurückerstatten** (oder **Nochmals senden**) versucht es nochmals; klappt es nicht, im Payrexx-Konto unter Transaktionen von Hand zurückerstatten (Transaktionsnummer in der Liste) und dann **Ist erledigt**. |
-| «Rückerstattung offen», Zeile «unklar – im Payrexx-Konto prüfen» | Payrexx hat nicht geantwortet (Timeout); das Geld kann schon zurück sein. FestPOS sendet darum **nicht** von selbst nochmals (T37). Im Payrexx-Konto unter Transaktionen nachsehen: Rückerstattung da → **Ist erledigt**; nicht da → **Nochmals senden**. Beides steht im Protokoll. |
+| «Rückerstattung offen», Zeile «unklar – im Payrexx-Konto prüfen» | Payrexx hat nicht geantwortet (Timeout); das Geld kann schon zurück sein. FestPOS sendet darum **nicht** von selbst nochmals. Im Payrexx-Konto unter Transaktionen nachsehen: Rückerstattung da → **Ist erledigt**; nicht da → **Nochmals senden**. Beides steht im Protokoll. |
 | Journal: «Anfrage über Cloudflare direkt an FestPOS» | Der Tunnel zeigt falsch: in Cloudflare die URL auf `127.0.0.1:8090` stellen. |
-| Gast hat bezahlt, sieht aber nichts | Seite offen lassen oder neu laden – der Pi fragt Payrexx nach. Nach 30 Minuten ohne Bestätigung gilt die Zahlung als abgebrochen, aber erst, wenn Payrexx das bestätigt hat (T38); ohne Antwort bleibt sie bis zu 24 h offen. |
+| Gast hat bezahlt, sieht aber nichts | Seite offen lassen oder neu laden – der Pi fragt Payrexx nach. Nach 30 Minuten ohne Bestätigung gilt die Zahlung als abgebrochen, aber erst, wenn Payrexx das bestätigt hat; ohne Antwort bleibt sie bis zu 24 h offen. |
 | Gast sieht «Abbruch wird geprüft …» | Payrexx war beim Abbrechen nicht erreichbar. Der Pi fragt jede Minute nach; hatte der Gast schon bezahlt, geht das Geld automatisch zurück. |
-| Online-Bestellung «Zahlung kam nach dem Abbruch an» | Der Gast hat abgebrochen, die Zahlung kam trotzdem durch. FestPOS druckt nichts und erstattet automatisch zurück (Entscheid 10.11.). Abgebrochene Zahlungen prüft der Pi noch 2 h alle 5 Minuten (eine Payrexx-Zahlungsseite gilt 15 Minuten). |
+| Protokoll «Online-Bestellung: bei Payrexx zurückerstattet, bevor FestPOS sie als bezahlt sah» | Payrexx meldet die Zahlung als (teilweise) zurückerstattet oder zurückgebucht, bevor der Pi sie als bezahlt sah – meist im Payrexx-Konto von Hand erstattet. FestPOS legt keine Bestellung an. Im Payrexx-Konto prüfen, ob der Gast das ganze Geld zurückbekommen hat. Eine Zahlung, die Payrexx erst «reserviert» (authorized) hat, bleibt bis zu 24 h offen statt abgebrochen zu werden. |
+| Online-Bestellung «Zahlung kam nach dem Abbruch an» | Der Gast hat abgebrochen, die Zahlung kam trotzdem durch. FestPOS druckt nichts und erstattet automatisch zurück. Abgebrochene Zahlungen prüft der Pi noch 2 h alle 5 Minuten (eine Payrexx-Zahlungsseite gilt 15 Minuten). |
 
 ## Neue Version einspielen
 
@@ -3016,7 +3112,9 @@ Verwaltung › Wartung › Update › **Betriebssystem** zeigt pro Pi den Stand 
 «Fehler» mit dem Grund) und den Kernel. Ein neuer Kernel wirkt erst nach einem **Neustart** – den macht niemand automatisch: «Neustart nötig» beim Pi,
 dann unter Geräte & Netz › Pi die Pi einzeln neu starten (den druckenden zuletzt). Ist der Stand älter als 6 Monate,
 erinnert die Übersicht. Hat ein Pi gerade Internet (dauerhaft verbunden), holt **«Mit Internet holen»** die
-Sicherheitsupdates direkt über apt – nur aus den Sicherheitsquellen; hält apt dabei Pakete zurück, steht
+Sicherheitsupdates direkt über apt – aus den Sicherheitsquellen von Debian und der normalen Paketquelle von
+Raspberry Pi. Von dort kommen auch Funktions-Updates (neue Versionen von Chromium, Firmware, Kernel), darum nicht kurz
+vor einem Anlass; hält apt dabei Pakete zurück, steht
 «fehlgeschlagen» mit ihren Namen. Das Paket wird damit grösser (einige 100 MB).
 
 **Vor dem Update** (sicher ist sicher): Für jeden Pi eine Ersatzkarte bereithalten (Geräte & Netz › Pi › **SD-Karte
@@ -3089,7 +3187,7 @@ Im Cluster einen Pi nach dem anderen, den **druckenden zuletzt** (welcher das is
 Meldet `update.sh` einen HINWEIS zu Netz/Firewall, die Pi danach ebenfalls einzeln neu starten (wieder den
 druckenden zuletzt).
 
-## Erster Anlass (neuer Veranstalter, T62)
+## Erster Anlass (neuer Veranstalter)
 
 In der Übersicht zeigt die Karte **«Erster Anlass»** (nur Admin) die Schritte bis zum ersten Fest; FestPOS erkennt
 selbst, was schon eingerichtet ist, und verlinkt die Seite für den Rest. «Erledigt» heisst nur «eingerichtet», nicht
@@ -3145,24 +3243,28 @@ Kurz, was der Kassier wann tut; Einzelheiten im Abschnitt «Kassenbuch». Rolle 
    dann warten, bis die grüne Lampe nicht mehr blinkt, und den Strom ziehen
 
 
-## Anlage übergeben (Verleih an einen anderen Veranstalter, T60)
+## Anlage übergeben (Verleih an einen anderen Veranstalter)
 
 Wird die Anlage verliehen oder geht sie an einen anderen Veranstalter, dürfen sich die Daten zweier Betreiber nie
 mischen. Verwaltung › Wartung › Sicherung › **Anlage übergeben** (nur Admin, mit Bestätigung):
 1. Vorher erledigen (die Karte zeigt, was noch fehlt): alle Bestellungen in einem **Tagesabschluss**, keine offenen
    Tische, keine wartenden Kartenzahlungen, keine offenen **Rechnungen**, **Saison abschliessen** (Archiv bestätigt,
    Gastdaten gelöscht) und das **Paket für die Steuerprüfung** nach dem letzten Abschluss herunterladen. Archiv,
-   Passwort und Paket nimmt der bisherige Veranstalter mit – auf dem Pi bleibt davon nichts.
-2. Optional den Namen des neuen Veranstalters eintragen, `ÜBERGEBEN` eintippen, **Übergeben und Protokoll erstellen**.
+   Passwort und Paket nimmt der bisherige Veranstalter mit – auf dem Pi bleibt davon nichts. Den **USB-Stick** mit
+   den automatischen Sicherungen leeren oder dem bisherigen Veranstalter mitgeben: Die Sicherungen darauf enthalten
+   alle seine Daten.
+2. Optional den Namen des neuen Veranstalters eintragen, das angezeigte Wort eintippen (Deutsch `ÜBERGEBEN`, in jeder
+   Sprache der Verwaltung gültig), **Übergeben und Protokoll erstellen**.
    FestPOS löscht in einem Schritt Bestellungen, Abschlüsse, Protokoll, Personal, Benutzer, Rechnungen, Gutscheine,
    Vorstellungen mit Reservationen und Tickets, Zugänge zu Payrexx und zur QR-Bestellung, Kopf und Fuss der Quittung,
-   MWST-Nummer, Logo und Konten der Buchhaltung. Es bleiben Pi, Drucker, Handhelds mit Zertifikaten, Netz,
+   MWST-Nummer, Logo und Konten der Buchhaltung; ein noch nicht bestätigtes Saison-Archiv auf diesem Pi. Das
+   **Sicherungs-Passwort** ist danach neu (mit dem bisherigen lassen sich nur die alten Sicherungen öffnen). Es bleiben Pi, Drucker, Handhelds mit Zertifikaten, Netz,
    Preisliste, Tische mit Tischplan (auch die Pläne fürs Ticketing) und MWST-Sätze.
 3. Das **Übergabeprotokoll** (PDF) wird heruntergeladen: was gelöscht wurde, Zeitraum und letzter Kettenwert der
    Abschlüsse, Fingerabdruck des bisherigen und des **neuen Prüfschlüssels**. Ausdrucken, beide Seiten unterschreiben.
    Es steht auch als erster Eintrag im neuen Protokoll.
-4. Der neue Veranstalter ändert das Notfall-Passwort (`festpos.conf`, Abschnitt 2) und die PIN der Handhelds, legt
-   eigene Benutzer an, bestätigt den Hinweis zur Verantwortung und prüft Preisliste, Quittung, MWST und Konten.
+4. Der neue Veranstalter ändert das Notfall-Passwort (`festpos.conf`, Abschnitt 2) und die PIN der Handhelds, druckt
+   das neue Sicherungs-Passwort aus (Wartung › Sicherung), legt eigene Benutzer an, bestätigt den Hinweis zur Verantwortung und prüft Preisliste, Quittung, MWST und Konten.
    Bestell- und Abschlussnummern beginnen wieder bei 1, die Kette der Abschlüsse neu. Die Abschlüsse signiert FestPOS
    ab jetzt mit einem **eigenen Schlüssel des neuen Betreibers** (neue Schlüssel-Epoche): der Fingerabdruck des
    bisherigen Betreibers passt nicht zu den neuen Abschlüssen und umgekehrt. Den neuen Fingerabdruck der
@@ -3177,17 +3279,19 @@ Getrennte Anlässe zweier Veranstalter **gleichzeitig** auf einer Anlage sind ni
 Vorher einen **Tagesabschluss** erstellen (siehe „Kassenbuch“: ohne eigenes `CLUSTER_SECRET` lassen sich die
 Prüfsummen offener Bestellungen danach nicht mehr prüfen).
 
-Setzt `festpos.conf` auf den Standard zurück – **übernommen werden das Notfall-Passwort (Prüfwert), `CLUSTER_SECRET` und alle Netzwerk-/IP-Einstellungen** –,
+Setzt `festpos.conf` auf den Standard zurück – **übernommen werden das Notfall-Passwort (Prüfwert), `CLUSTER_SECRET` und die Einstellungen des Netzes** (Netz, VIP, Adressen der Pi, DHCP-Bereich, Schnittstelle, Anzahl Pi, SSH- und Admin-Netz, Router, DNS, Zeitserver, Zeitzone, DHCP- und Internet-Einstellungen). **Nicht übernommen** werden der Tunnel-Token (Fernzugang danach neu einrichten) und `PHONE_CERTS` (Gerätezertifikate sind danach wieder Pflicht). Das Skript
 erzeugt Zertifizierungsstellen und Server-Zertifikat neu (30 Jahre gültig) und leert die Geräteliste (neue Gerätezertifikate gelten wie eingestellt, Standard 10 Jahre). Produkte, Bestellungen und Einstellungen
 bleiben. Vorher wird alles nach `/root/festpos-backup-DATUM/` gesichert.
 
 ```bash
-cd ~/festpos/deploy                 # aktueller Projektordner (wie beim Update)
-sudo bash festpos-zuruecksetzen     # fragt nach, mit JA bestätigen
+sudo bash /opt/festpos/deploy/festpos-zuruecksetzen     # fragt nach, mit JA bestätigen
 sudo reboot
 ```
+
+Das Skript liegt in der installierten Version, ein Projektordner ist nicht nötig (auch nach einer Image-Installation).
+Die neuen Zertifikate entstehen in `~/festpos-tls/`.
 
 Danach auf jedem Handheld und PC: alte „FestPOS Lokale CA" und das alte Gerätezertifikat entfernen,
 neue `ca.crt` (http://192.168.55.10/ca.crt, oder `~/festpos-ca.crt` auf dem Pi) installieren, in der Verwaltung
 neue Gerätezertifikate ausstellen. `~/festpos-ca/` (darin `ca.key`) auf einen USB-Stick kopieren und vom Pi löschen.
-Bei 3 Pi: den Ordner `festpos-tls` auf die anderen Pi kopieren und dort `sudo festpos-zertifikate <Ordner>`.
+Bei 3 Pi: den Ordner `~/festpos-tls` auf die anderen Pi kopieren und dort `sudo festpos-zertifikate <Ordner>`.

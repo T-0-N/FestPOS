@@ -52,6 +52,7 @@ class Config:
     server_cert = os.environ.get("FESTPOS_TLS_CERT", "")
     phone_certs_problem = os.environ.get("FESTPOS_PHONE_CERTS_PROBLEM", "")   # von festpos-node gesetzt
     phone_certs = os.environ.get("FESTPOS_PHONE_CERTS", "1") == "1"            # wie app/serve.py: nur «1» heisst an
+    phone_certs_missing = os.environ.get("FESTPOS_PHONE_CERTS_MISSING") == "1"  # app/serve.py: CA fehlt, Bestellen zu
     raft_tls = os.environ.get("FESTPOS_RAFT_TLS", "") == "1"                   # Verschlüsselung zwischen den Pi
     rq_data = os.environ.get("FESTPOS_RQ_DATA", "/var/lib/festpos/rqlite")     # Datenverzeichnis von rqlited
     admin_from = os.environ.get("FESTPOS_ADMIN_FROM", "")                     # Verwaltung nur von hier (leer = alle)
@@ -114,7 +115,23 @@ def _cluster_secret() -> tuple[str, bool]:
 
 
 Config.cluster_secret, Config.cluster_secret_derived = _cluster_secret()
+if os.environ.get("FESTPOS_TLS_KEY") and not timesync.secret_usable(Config.cluster_secret):
+    # R41: am Pi gibt es immer eines (festpos.conf oder aus dem Server-Schlüssel). Fehlt es trotzdem, wären Geheimnisse
+    # und Prüfsummen mit einem bekannten Schlüssel gesichert – laut melden statt still weiterzumachen
+    log.error("CLUSTER_SECRET fehlt und lässt sich nicht aus %s ableiten: Geheimnisse und Prüfsummen sind nur mit "
+              "einem bekannten Schlüssel gesichert", os.environ.get("FESTPOS_TLS_KEY"))
 secretbox.use(lambda: Config.cluster_secret)            # Hauptschlüssel der verschlüsselten Geheimnisse (#8)
+
+_spawned: set[asyncio.Task] = set()
+
+
+def spawn(coro, name: str | None = None) -> asyncio.Task:
+    """Hintergrundaufgabe starten und festhalten: asyncio hält nur eine schwache Referenz – ohne diese könnte der
+    Garbage Collector sie mitten im Lauf entfernen (R50)."""
+    task = asyncio.create_task(coro, name=name)
+    _spawned.add(task)
+    task.add_done_callback(_spawned.discard)
+    return task
 
 
 class Runtime:
@@ -258,6 +275,14 @@ def require_cluster_secret(request: Request, throttle: Throttle) -> None:
 LOGIN_MAX_FAILS, LOGIN_WINDOW_S, LOGIN_NAME_MAX_FAILS = 10, 300, 30
 login_throttle = Throttle(LOGIN_MAX_FAILS, LOGIN_WINDOW_S, name_max=LOGIN_NAME_MAX_FAILS)
 
+
+def recheck_name(u: dict) -> str:
+    """Name, unter dem Fehlversuche in einer laufenden Sitzung zählen (Passwort/Code nochmals: bestätigen, 2FA aus,
+    neue Codes, Passkey, eigenes Passwort). Nicht der Anmeldename: jede Anfrage dieser Sitzung meldet ihn mit
+    login_throttle.ok() als richtig und löschte so die Zählung – wer eine offene Sitzung übernimmt, könnte sonst
+    zwischen zwei Rateversuchen eine beliebige Seite laden (Review 2026-12, R55)."""
+    return f"{u.get('name') or ''}\u0000nochmals"
+
 # ---------------------------------------------------------------------------
 # Anmeldung der Verwaltung: Sitzungs-Token statt Passwort im Browser
 # ---------------------------------------------------------------------------
@@ -306,14 +331,16 @@ def idle_seconds(user: dict) -> int:
     return 0 if user.get("role") == "view" else idle_minutes() * 60
 
 
-def issue_session(uid: int = 0, gen: int = 0, idle_s: int = 0, exp: int | None = None, confirmed: int = 0) -> dict:
+def issue_session(uid: int = 0, gen: int = 0, idle_s: int = 0, exp: int | None = None, confirmed: int = 0,
+                  sid: str = "") -> dict:
     """Neues Token. idle_s: Frist ohne Bedienung (0 = keine); exp: Ablauf behalten (Verlängern nach Bedienung);
-    confirmed: kritische Aktionen bestätigt bis (Zeit, 0 = nicht; twofa.py) – Zufallsteil «~Frist~bestätigt»."""
+    confirmed: kritische Aktionen bestätigt bis (Zeit, 0 = nicht; twofa.py) – Zufallsteil «~Frist~bestätigt».
+    sid: Zufallsteil behalten (Verlängern, Bestätigen) – er nennt die Anmeldung, «Abmelden» sperrt ihn (R62)."""
     now = int(time.time())
     exp = exp or now + SESSION_HOURS * 3600
     idle = min(exp, now + idle_s) if idle_s > 0 else 0
     conf = min(exp, confirmed) if confirmed > now else 0
-    nonce = secrets.token_urlsafe(12) + (f"~{idle}" if idle or conf else "") + (f"~{conf}" if conf else "")
+    nonce = (sid or secrets.token_urlsafe(12)) + (f"~{idle}" if idle or conf else "") + (f"~{conf}" if conf else "")
     msg = f"{exp}.{int(uid)}.{int(gen)}.{nonce}"
     sig = hmac.new(_session_key(), msg.encode(), hashlib.sha256).hexdigest()
     return {"token": f"{msg}.{sig}", "expires": exp, "hours": SESSION_HOURS,
@@ -338,6 +365,33 @@ def _parse_session(token: str) -> tuple[str, int, int, int, int, int] | None:
     return "ok", exp, uid, gen, idle, conf
 
 
+LOGOUT_KEY = "logout."                              # settings: logout.<Anmeldung> = Ablauf (R62)
+_logouts: dict = {"until": 0.0, "sids": frozenset()}
+
+
+def session_id(token: str) -> str:
+    """Die Anmeldung, zu der ein Token gehört (bleibt beim Verlängern gleich); «» = kein lesbares Token."""
+    parts = token.split(".")
+    return parts[3].split("~")[0] if len(parts) == 5 else ""
+
+
+def forget_logouts() -> None:
+    _logouts["until"] = 0.0
+
+
+def _logged_out(sid: str) -> bool:
+    """Wurde diese Anmeldung abgemeldet? Wie die Benutzer höchstens auth.CACHE_S alt – im Cluster gilt das Abmelden
+    so nach wenigen Sekunden auf jedem Pi."""
+    now = time.monotonic()
+    if now >= _logouts["until"] and rt.store is not None:
+        try:
+            rows = rt.store.query("SELECT key FROM settings WHERE key LIKE 'logout.%'")
+            _logouts.update(sids=frozenset(r["key"][len(LOGOUT_KEY):] for r in rows), until=now + auth.CACHE_S)
+        except Exception:  # noqa: BLE001 – Datenbank gerade nicht da: letzter Stand gilt kurz weiter
+            _logouts["until"] = now + 1
+    return sid in _logouts["sids"]
+
+
 def session_user(token: str) -> tuple[str, dict | None]:
     """('ok', Benutzer) | ('expired', None) – echt, aber abgelaufen/gesperrt | ('idle', None) – echt, aber zu lange
     ohne Bedienung | ('invalid', None) – gefälscht."""
@@ -354,6 +408,8 @@ def session_user(token: str) -> tuple[str, dict | None]:
     user = auth.lookup(uid)
     if not user or int(user.get("gen", 0)) != gen:
         return "expired", None                      # gesperrt, gelöscht oder neues Passwort: neu anmelden
+    if _logged_out(session_id(token)):
+        return "expired", None                      # abgemeldet: auch eine Kopie des Tokens gilt nicht mehr (R62)
     return "ok", user
 
 
@@ -363,7 +419,7 @@ def refresh_session(token: str, user: dict) -> dict | None:
     if not p or session_user(token)[0] != "ok":
         return None
     _, exp, uid, gen, _, conf = p
-    return issue_session(uid, gen, idle_seconds(user), exp, conf)
+    return issue_session(uid, gen, idle_seconds(user), exp, conf, session_id(token))
 
 
 def confirm_session(token: str, user: dict, seconds: int) -> dict | None:
@@ -372,7 +428,7 @@ def confirm_session(token: str, user: dict, seconds: int) -> dict | None:
     if not p or session_user(token)[0] != "ok":
         return None
     _, exp, uid, gen, _, _ = p
-    return issue_session(uid, gen, idle_seconds(user), exp, int(time.time()) + seconds)
+    return issue_session(uid, gen, idle_seconds(user), exp, int(time.time()) + seconds, session_id(token))
 
 
 def session_confirmed(request: Request, user: dict) -> bool:
@@ -393,11 +449,24 @@ def security_warnings() -> list[str]:
         out.append(f"admin_pw_{p}")                 # admin_pw_placeholder | admin_pw_short | admin_pw_short_locked
     if Config.cluster_secret_derived:
         out.append("secret_derived")                # Prüfsummen hängen am Server-Zertifikat
-    if not Config.phone_certs or Config.phone_certs_problem:
+    if Config.phone_certs_missing:
+        out.append("phone_certs_missing")           # device-ca.crt fehlt: Bestellen gesperrt (R52)
+    elif not Config.phone_certs or Config.phone_certs_problem:
         out.append("phone_certs_off")               # jedes Gerät im WLAN kann bestellen
     if len(Config.peers) > 1 and not Config.raft_tls:
         out.append("raft_tls_off")                  # 3 Pi: Raft (Port 4002) unverschlüsselt und ohne Prüfung der Pi
+    if _secrets_unreadable():
+        out.append("secret_unreadable")             # gespeichertes Passwort o. Ä. mit diesem CLUSTER_SECRET nicht lesbar
     return out
+
+
+def _secrets_unreadable() -> bool:
+    if rt.store is None:
+        return False
+    try:
+        return bool(secretbox.unreadable(rt.store))
+    except Exception:  # noqa: BLE001 – Datenbank gerade nicht da: kein Hinweis (die Übersicht meldet das selbst)
+        return False
 
 
 def session_state(token: str) -> str:
@@ -631,16 +700,39 @@ BODY_LIMITS = (                                   # (Pfadanfang, Höchstgrösse)
     ("/api/admin/plan/areas/", 16 * MB),             # Grundriss für den Tischplan (Foto oder Scan, höchstens 15 MB)
     ("/api/admin/bon-design/logo", 9 * MB),          # Logo für den Bondrucker
     ("/api/admin/bon-design/image", 9 * MB),         # Bild im Bon-Baukasten (Baustein «Bild»)
+    ("/api/admin/season/verify", 310 * MB),          # Saison-Archiv prüfen (saison.MAX_UPLOAD)
+    ("/api/admin/logo", 9 * MB),                     # Logo der Bestell-App und Gästeseite (catalog.MAX_UPLOAD)
+    ("/api/admin/web/image", 9 * MB),                # Bild der Gästeseite
+    ("/api/admin/tickets/free/image", 9 * MB),       # Bild auf dem Freibillett
+    ("/api/admin/tickets/shows/*/import", 3 * MB),   # Ticket-Import (tickets.MAX_IMPORT)
 )
 DEFAULT_BODY_LIMIT = 1 * MB
 
 
 def body_limit(path: str) -> int:
-    return next((n for p, n in BODY_LIMITS if path.startswith(p)), DEFAULT_BODY_LIMIT)
+    """Pfadanfang, oder mit «*» (ein Pfadteil) der ganze Pfad."""
+    def hit(p: str) -> bool:
+        if "*" not in p:
+            return path.startswith(p)
+        a, b = p.split("*", 1)
+        return path.startswith(a) and path.endswith(b) and "/" not in path[len(a):len(path) - len(b)]
+    return next((n for p, n in BODY_LIMITS if hit(p)), DEFAULT_BODY_LIMIT)
+
+
+def via_cloudflare(request: Request) -> bool:
+    """T22: Über den Cloudflare Tunnel darf nur der Gästedienst erreichbar sein; er reicht keine Cloudflare-Header
+    weiter. Kommt trotzdem eine solche Anfrage hier an, zeigt der Tunnel falsch (z.B. auf Port 8443)."""
+    if "cf-ray" in request.headers or "cf-connecting-ip" in request.headers:
+        log.warning("Anfrage über Cloudflare direkt an FestPOS (%s) – Tunnel muss auf localhost:8090 zeigen",
+                    request.url.path[:60])
+        return True
+    return False
 
 
 class RequestGate:
-    """ASGI-Middleware: Verwaltungs-Anfragen ohne gültige Anmeldung sofort abweisen, zu grosse Anfragen ablehnen."""
+    """ASGI-Middleware: Anfragen über Cloudflare als Erstes abweisen (vor jeder Anmeldung: sie kämen von 127.0.0.1 und
+    gälten sonst als lokal – R6), Verwaltungs-Anfragen ohne gültige Anmeldung sofort abweisen, zu grosse Anfragen
+    ablehnen."""
 
     def __init__(self, app):
         self.app = app
@@ -658,6 +750,8 @@ class RequestGate:
             i18n.current.reset(token)
 
     async def _handle(self, scope, receive, send, path: str, request: Request) -> None:
+        if via_cloudflare(request):
+            return await _send_json(send, 403, {"detail": t("err.gast.forbidden")})
         if path.startswith("/api/admin/") and path not in ("/api/admin/login", "/api/admin/login/totp",
                                                            "/api/admin/login/passkey", "/api/admin/login/passkey/options"):
             try:

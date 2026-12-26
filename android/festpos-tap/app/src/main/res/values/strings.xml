@@ -4,4 +4,6 @@
     <string name="wait">Zahlung läuft … Karte oder Handy an das Gerät halten.</string>
     <string name="report">Ergebnis wird an FestPOS gemeldet …</string>
     <string name="no_payrexx">Payrexx-App fehlt – im Play Store «Payrexx Tap to Pay» installieren.</string>
+    <string name="invalid">Ungültiger Aufruf – keine Zahlung gestartet. Die Zahlung in FestPOS prüfen.</string>
+    <string name="not_reported">FestPOS hat das Ergebnis nicht erhalten oder nicht angenommen – die Zahlung in FestPOS prüfen und bei Bedarf von Hand bestätigen.</string>
 </resources>

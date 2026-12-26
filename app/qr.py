@@ -10,6 +10,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
+from . import pdf_font  # noqa: F401  (Schrift für alle Zeichen in den PDFs, R67)
 from . import i18n
 
 BRAND = HexColor("#019724")      # Hauptfarbe (Grün, wie --hi in app.css)
@@ -134,7 +135,7 @@ def tables_pdf(labels: list[str], event_name: str = "", table_word: str = "Tisch
         c.drawString(x0 + pad, y0 + pad, i18n.t(hint_key))
     if not labels:
         c.setFont("Helvetica", 14)
-        c.drawString(margin, ph - margin - 20, "Keine Tische angelegt.")
+        c.drawString(margin, ph - margin - 20, i18n.t("admin.tables.pdf_empty"))
     c.save()
     return buf.getvalue()
 

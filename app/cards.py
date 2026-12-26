@@ -116,6 +116,10 @@ async def kartenpaket(c: CardsIn, request: Request):
     except OSError:
         raise HTTPException(502, t("err.cards.failed", code="zip")) from None
     await db(lb.audit, rt.store, ledger.actor_of(request), "kartenpaket", letters=",".join(letters))
+    try:                                         # Paket mit allen Schlüsseln nicht im Arbeitsspeicher liegen lassen (R59)
+        await db(submit, "abgeholt", {"job": job})
+    except (HTTPException, OSError):
+        pass                                     # der Helfer löscht es sonst nach 5 Minuten beim nächsten Auftrag
     name = f"festpos-kartenpaket-{time.strftime('%Y%m%d')}.zip"
     return Response(data, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})

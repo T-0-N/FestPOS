@@ -77,6 +77,13 @@ def _resolve(m: dict, opts, products: dict[int, dict]) -> tuple[list[tuple[int, 
     used: set[str] = set()
     for ch in m["choices"]:
         names = {products[x]["name"].lower(): x for x in ch["pids"] if x in products}
+        short: dict[str, set] = {}                   # vor R64 gekürzt gespeicherte Auswahl (30 Zeichen) …
+        for x in ch["pids"]:
+            if x in products:
+                short.setdefault(products[x]["name"][:options_mod.OLD_LEN].rstrip().lower(), set()).add(x)   # so gekürzt
+        for k, xs in short.items():                  # … nur, wenn eindeutig (sonst wie früher: nicht gefunden)
+            if len(xs) == 1 and k not in names:
+                names[k] = next(iter(xs))
         for o in opts:
             head, _, tail = o.partition(": ")
             v = tail if tail and head.lower() == ch["name"].lower() else o

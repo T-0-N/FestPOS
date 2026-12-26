@@ -243,6 +243,14 @@ def lookup(key: str, lang: str | None = None) -> Any:
     return None
 
 
+def locale(lang: str | None = None) -> str:
+    """Sprachcode fürs HTML (lang="…") der gewünschten bzw. aktuellen Sprache, z.B. "de-CH" (R69)."""
+    files = _files()
+    code = _code(lang, files)
+    meta = (_read(files[code]).get("_meta") or {}) if code in files else {}
+    return str(meta.get("locale") or code)
+
+
 def t(key: str, lang: str | None = None, /, **params: Any) -> str:
     """Text zum Schlüssel in der gewünschten (sonst aktuellen) Sprache. Mehrzahl über count=…"""
     v = lookup(key, lang)

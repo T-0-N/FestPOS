@@ -87,3 +87,54 @@ def test_quota_per_helper_and_day(client, shop, phone):  # noqa: F811
     assert client.get("/api/admin/helpers", auth=AUTH).json()["helpers"][0]["used"] == {drinks: 2}
     assert client.delete(f"/api/admin/helpers/{hid}", auth=AUTH).status_code == 200
     assert client.get("/api/nav").json()["extras"] is True                            # Seite «Helfer & Gutscheine»
+
+
+def test_quota_checked_in_write_too(client, shop, phone, monkeypatch):  # noqa: F811
+    """Zwei Pi buchen zugleich für denselben Helfer (Wechsel der Adresse): beide sahen das Kontingent frei. Der
+    Schreibbefehl prüft es nochmals – der zweite scheitert mit «Kontingent», die Bestellung bleibt unbezahlt."""
+    from app import selfuse
+    client.put("/api/admin/settings", auth=AUTH, json={"selfuse_enabled": True, "selfuse_quota": True})
+    drinks = str(next(c["id"] for c in client.get("/api/admin/categories", auth=AUTH).json() if c["name"] == "Getränke"))
+    hid = client.post("/api/admin/helpers", auth=AUTH, json={"name": "Beat", "quota": {drinks: 3}}).json()["id"]
+    oid1, u1 = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 2}])
+    oid2, u2 = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 2}])
+    assert _selfuse(client, u1, helper_id=hid).status_code == 200
+    real = selfuse._check_quota
+    calls = []
+
+    def stale_first(store, helper_id, order_id):     # erste Prüfung mit altem Stand (der andere Pi war noch nicht da)
+        calls.append(order_id)
+        if len(calls) > 1:
+            real(store, helper_id, order_id)
+    monkeypatch.setattr(selfuse, "_check_quota", stale_first)
+    r = _selfuse(client, u2, helper_id=hid)
+    assert r.status_code == 409 and "Getränke" in r.json()["detail"], r.text
+    from app import core
+    assert core.rt.store.scalar("SELECT payment FROM orders WHERE id=?", (oid2,)) != "selfuse"
+    assert client.get("/api/admin/helpers", auth=AUTH).json()["helpers"][0]["used"] == {drinks: 2}
+    # ohne Kontingent-Überschreitung geht es wie bisher
+    oid3, u3 = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 1}])
+    assert _selfuse(client, u3, helper_id=hid).status_code == 200
+
+
+def test_reassigned_order_stays_with_old_helper_when_quota_full(client, shop, phone, monkeypatch):  # noqa: F811
+    """Schon als Eigenverbrauch gebucht, nochmals für einen anderen Helfer gesendet, dessen Kontingent inzwischen ein
+    anderer Pi aufgebraucht hat: abgelehnt, und die Bestellung bleibt beim bisherigen Helfer (die Zahlart stimmte
+    schon – das hiess früher «geklappt»)."""
+    from app import core, selfuse
+    client.put("/api/admin/settings", auth=AUTH, json={"selfuse_enabled": True, "selfuse_quota": True})
+    drinks = str(next(c["id"] for c in client.get("/api/admin/categories", auth=AUTH).json() if c["name"] == "Getränke"))
+    a = client.post("/api/admin/helpers", auth=AUTH, json={"name": "Anna", "quota": {drinks: 5}}).json()["id"]
+    b = client.post("/api/admin/helpers", auth=AUTH, json={"name": "Beat", "quota": {drinks: 3}}).json()["id"]
+    oid_x, ux = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 2}])
+    _, uy = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 2}])
+    assert _selfuse(client, ux, helper_id=a).status_code == 200
+    assert _selfuse(client, uy, helper_id=b).status_code == 200             # Beat: 2 von 3
+    monkeypatch.setattr(selfuse, "_check_quota", lambda *a: None)          # Vorprüfung mit altem Stand
+    r = _selfuse(client, ux, helper_id=b)
+    assert r.status_code == 409, r.text
+    st = core.rt.store
+    assert st.scalar("SELECT helper_id FROM selfuse_uses WHERE order_id=?", (oid_x,)) == a
+    assert selfuse.used_today(st, b) == {drinks: 2} and selfuse.used_today(st, a) == {drinks: 2}
+    monkeypatch.undo()
+    assert _selfuse(client, ux, helper_id=a).status_code == 200            # derselbe Helfer nochmals: geht

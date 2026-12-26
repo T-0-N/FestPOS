@@ -4,4 +4,6 @@
     <string name="wait">Pagamento in corso … avvicinare la carta o il telefono al dispositivo.</string>
     <string name="report">Invio del risultato a FestPOS …</string>
     <string name="no_payrexx">App Payrexx mancante – installare «Payrexx Tap to Pay» dal Play Store.</string>
+    <string name="invalid">Richiesta non valida – nessun pagamento avviato. Verificare il pagamento in FestPOS.</string>
+    <string name="not_reported">FestPOS non ha ricevuto o non ha accettato il risultato – verificare il pagamento in FestPOS e confermarlo a mano se necessario.</string>
 </resources>

@@ -83,6 +83,23 @@ def launch_url(r: dict, server: str) -> str:
     return f"intent://pay#Intent;scheme=festpostap;package={APP_PACKAGE};{extras};end"
 
 
+# Review 2026-12, R45: offener Betrag einer Bestellung (ohne Tisch) für eine neue Kartenzahlung – Netto (Total minus
+# Storno, gerundet wie bei den Teilzahlungen) minus Teilzahlungen mit anderer Zahlart minus Kartenzahlungen: bestätigte
+# und offene anderer Personen, beim Teilen («s…», ohne eindeutigen Index) auch offene derselben Person (ohne
+# Trinkgeld), mindestens so viel, wie als Teilzahlung «payrexx» gebucht ist.
+# Geprüft im Schreibbefehl, mit der Bestellung noch nicht abgeschlossen. Parameter: Betrag ohne Trinkgeld, 7 × die
+# Bestellung, die Person (part), nochmals die Bestellung.
+_OPEN_NET = ("((SELECT total_cents FROM orders WHERE id=?) - COALESCE((SELECT SUM(amount_cents) FROM cancellations "
+             "WHERE order_id=?), 0))")
+_OPEN_SQL = (f"? <= MAX({_OPEN_NET}, ({_OPEN_NET} + 2) / 5 * 5) "
+             "- COALESCE((SELECT SUM(amount_cents) FROM order_payments WHERE order_id=? AND undone_at IS NULL "
+             "AND COALESCE(payment, '')<>'payrexx'), 0) "
+             "- MAX(COALESCE((SELECT SUM(amount_cents) FROM order_payments WHERE order_id=? AND undone_at IS NULL "
+             "AND payment='payrexx'), 0), COALESCE((SELECT SUM(amount_cents - tip_cents) FROM payrexx_payments "
+             "WHERE order_id=? AND (status='confirmed' OR (status='waiting' AND (part<>? OR part LIKE 's%')))), 0)) "
+             "AND (SELECT closing_id FROM orders WHERE id=?) IS NULL")
+
+
 def start(client_uuid: str | None, amount: int, part: str, key: str, device: str, tip: int = 0,
           tab_id: int | None = None, device_id: str | None = None) -> dict:
     """Zahlung anlegen (oder die mit diesem Schlüssel / die offene dieser Bestellung bzw. Person zurückgeben).
@@ -104,9 +121,12 @@ def start(client_uuid: str | None, amount: int, part: str, key: str, device: str
         o = {**o, "total_cents": s["open"]}            # höchstens, was am Tisch noch offen ist
         where, arg = "tab_id=?", tab_id
     else:
-        o = rt.store.query_one("SELECT id, total_cents, test FROM orders WHERE client_uuid=?", (client_uuid or "",))
+        o = rt.store.query_one("SELECT id, total_cents, test, closing_id FROM orders WHERE client_uuid=?",
+                               (client_uuid or "",))
         if not o:
             raise HTTPException(404, t("err.payrexx.order"))
+        if o["closing_id"]:                            # R45: im Tagesabschluss – keine neue Kartenzahlung
+            raise HTTPException(409, t("err.ledger.closed"))
         where, arg = "order_id=?", o["id"]
     def existing() -> dict | None:
         same = rt.store.query_one(f"SELECT * FROM payrexx_payments WHERE {where} AND part=? AND status IN "
@@ -124,12 +144,17 @@ def start(client_uuid: str | None, amount: int, part: str, key: str, device: str
         raise HTTPException(409, t("err.payrexx.amount"))
     if not o["test"] and not ready():
         raise HTTPException(409, t("err.payrexx.off"))
+    vals = (key, o["id"], part, amount, tip, "waiting", int(bool(o["test"])), device[:60],
+            secrets.token_urlsafe(24), now_iso(), tab_id, device_id)                       # link: Einmal-Schlüssel
+    cols = ("INSERT INTO payrexx_payments(key, order_id, part, amount_cents, tip_cents, status, test, device, link, "
+            "created_at, tab_id, device_id) ")
+    if tab_id:                                         # Tisch: Obergrenze prüft die Tischzahlung (_tab_stmt)
+        sql, args = cols + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id", vals
+    else:                                              # R45: höchstens, was an der Bestellung noch offen ist
+        sql, args = (cols + f"SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE {_OPEN_SQL} RETURNING id",
+                     (*vals, amount - tip, *([o["id"]] * 7), part, o["id"]))
     try:
-        res = rt.store.execute("INSERT INTO payrexx_payments(key, order_id, part, amount_cents, tip_cents, status, "
-                               "test, device, link, created_at, tab_id, device_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
-                               "RETURNING id",
-                               (key, o["id"], part, amount, tip, "waiting", int(bool(o["test"])), device[:60],
-                                secrets.token_urlsafe(24), now_iso(), tab_id, device_id))  # link: Einmal-Schlüssel
+        res = rt.store.execute(sql, args)
     except StoreError as e:
         if not e.is_unique_violation:
             raise
@@ -140,6 +165,12 @@ def start(client_uuid: str | None, amount: int, part: str, key: str, device: str
         if (same := existing()) is not None:
             return same
         raise HTTPException(409, t("err.payrexx.waiting")) from None
+    if not res.rows:                                   # R45: nicht mehr offen (oder eben abgeschlossen)
+        old = rt.store.query_one("SELECT * FROM payrexx_payments WHERE key=?", (key,))
+        if old:                                        # derselbe Knopf zugleich: die erste Anfrage war schneller
+            return old
+        closed = rt.store.scalar("SELECT closing_id FROM orders WHERE id=?", (o["id"],))
+        raise HTTPException(409, t("err.ledger.closed" if closed else "err.payrexx.too_much"))
     return _row(res.rows[0]["id"])
 
 
@@ -173,6 +204,27 @@ def _tab_booked(r: dict) -> bool:
     return bool(rt.store.scalar("SELECT 1 FROM tab_payments WHERE key=?", (f"payrexx-{r['id']}",)))
 
 
+# Review 2026-12, R1: eine Payrexx-Transaktion bestätigt höchstens EINE Zahlung – weder als Transaktion noch als
+# gemeldete zweite Belastung einer anderen Zahlung (Nummern durch Leerzeichen getrennt, exakt verglichen). Geprüft im
+# Schreibbefehl: zwei Meldungen zugleich können dieselbe Transaktion nicht zweimal verwenden.
+_TX_ELSEWHERE = ("EXISTS (SELECT 1 FROM payrexx_payments o WHERE o.id<>? AND (o.transaction_id=? OR "
+                 "instr(' ' || COALESCE(o.extra_tx, '') || ' ', ' ' || ? || ' ')>0))")
+
+
+def _tx_elsewhere(pid: int, tx: str | None) -> bool:
+    return bool(tx) and bool(rt.store.scalar(f"SELECT {_TX_ELSEWHERE}", (pid, tx, tx)))
+
+
+def _tx_reused(r: dict, tx: str) -> None:
+    """Gemeldete Transaktion gehört schon zu einer anderen Zahlung (wiederholte oder kopierte Meldung): nicht
+    bestätigen. Offene Zahlung -> «fehlgeschlagen» (Fehler tx_reused), mit Protokoll im selben Batch."""
+    audit = lb.audit_stmt("payrexx", "payrexx_tx_reused", order=r["order_id"], amount=r["amount_cents"],
+                          part=r["part"], transaction=tx)
+    rt.store.batch([("UPDATE payrexx_payments SET status='failed', error='tx_reused', checked_at=? WHERE id=? AND "
+                     "status='waiting'", (now_iso(), r["id"])),
+                    (audit[0].replace(" VALUES (?,?,?,?)", " SELECT ?,?,?,? WHERE changes()=1"), audit[1])])
+
+
 def _confirm(r: dict, tx: str | None, how: str = "nfc") -> bool:
     """Einmal «bezahlt» (aus «waiting» oder «cancelled» – Geld ist geflossen) – mit Protokoll; ganze Bestellung:
     Zahlart setzen. T39: Bestätigung, Tischzahlung und Protokoll in EINEM Batch. Passt der Betrag nicht mehr an den
@@ -181,7 +233,8 @@ def _confirm(r: dict, tx: str | None, how: str = "nfc") -> bool:
                           tip=r.get("tip_cents") or 0, transaction=tx, how=how, after_cancel=r["status"] == "cancelled",
                           test=bool(r["test"]))
     stmts = [("UPDATE payrexx_payments SET status='confirmed', transaction_id=?, paid_at=?, checked_at=?, error=NULL "
-              "WHERE id=? AND status IN ('waiting','cancelled','failed')", (tx, now_iso(), now_iso(), r["id"])),
+              f"WHERE id=? AND status IN ('waiting','cancelled','failed') AND (? IS NULL OR NOT {_TX_ELSEWHERE})",
+              (tx, now_iso(), now_iso(), r["id"], tx, r["id"], tx, tx)),
              # Protokoll nur, wenn die Bestätigung eben eine Zeile geändert hat (changes() = vorheriger Befehl)
              (audit[0].replace(" VALUES (?,?,?,?)", " SELECT ?,?,?,? WHERE changes()=1 AND ?=0"),
               (*audit[1], int(bool(r["test"]))))]
@@ -326,9 +379,12 @@ def _double(r: dict, tx: str | None) -> None:
     belastet. Nie still verwerfen: an der Zahlung vermerken und ins Protokoll (zurückerstatten in der Payrexx-App)."""
     if r["status"] != "confirmed" or not tx or tx == r["transaction_id"]:
         return                                             # dieselbe Meldung nochmals: nichts Neues
+    if _tx_elsewhere(r["id"], tx):                         # R1: gehört zu einer anderen Zahlung – keine Belastung
+        return                                             # dieser hier (Meldung wiederholt oder kopiert)
     if not r["transaction_id"]:                            # von Hand bestätigt («Payrexx zeigte bezahlt»): das ist
-        if rt.store.execute("UPDATE payrexx_payments SET transaction_id=? WHERE id=? AND transaction_id IS NULL",
-                            (tx, r["id"])).rows_affected:  # die erste Transaktion, keine zweite Belastung
+        if rt.store.execute("UPDATE payrexx_payments SET transaction_id=? WHERE id=? AND transaction_id IS NULL "
+                            f"AND NOT {_TX_ELSEWHERE}",    # die erste Transaktion, keine zweite Belastung
+                            (tx, r["id"], r["id"], tx, tx)).rows_affected:
             return
         r = _row(r["id"])                                  # ein anderes Ergebnis war eben schneller: neu vergleichen
         if tx == r["transaction_id"]:
@@ -337,9 +393,10 @@ def _double(r: dict, tx: str | None) -> None:
     # vergleichen (durch Leerzeichen getrennt), nicht als Teil einer anderen Nummer
     audit = lb.audit_stmt("payrexx", "payrexx_double", order=r["order_id"], amount=r["amount_cents"], part=r["part"],
                           transaction=r["transaction_id"], second=tx)
+    # R1: auch hier im Schreibbefehl prüfen, dass keine andere Zahlung die Transaktion eben bekommen hat
     rt.store.batch([("UPDATE payrexx_payments SET extra_tx=COALESCE(extra_tx || ' ', '') || ?, double_at=? WHERE id=? AND "
-                     "(extra_tx IS NULL OR instr(' ' || extra_tx || ' ', ' ' || ? || ' ')=0)",
-                     (tx, now_iso(), r["id"], tx)),
+                     f"(extra_tx IS NULL OR instr(' ' || extra_tx || ' ', ' ' || ? || ' ')=0) AND NOT {_TX_ELSEWHERE}",
+                     (tx, now_iso(), r["id"], tx, r["id"], tx, tx)),
                     (audit[0].replace(" VALUES (?,?,?,?)", " SELECT ?,?,?,? WHERE changes()=1"), audit[1])])
 
 
@@ -389,9 +446,15 @@ def tap_result(pid: int, token: str, ok: bool, raw: str | None, message: str | N
         raise HTTPException(403, t("err.payrexx.token"))
     res = parse_result(raw) if raw else {"ok": False, "message": message or "cancelled"}
     ref = f"FestPOS-{r['order_id']:04d}-{r['id']}"
+    # Entscheid (Review 2026-12, R1): eine fehlende Referenz bleibt zulässig – ob die Payrexx-App sie zurückgibt, ist
+    # ungetestet (docs/testplan-payrexx.md); eine andere Referenz gilt nie. Dieselbe Transaktion bestätigt nur einmal.
     if ok and res["ok"] and res["amount"] == r["amount_cents"] and (res.get("reference") in (None, "", ref)):
-        if not _confirm(r, res.get("transaction")):
-            _double(_row(pid), res.get("transaction"))
+        tx = res.get("transaction")
+        if not _confirm(r, tx):
+            if tx and _tx_elsewhere(pid, tx):
+                _tx_reused(_row(pid) or r, tx)
+            else:
+                _double(_row(pid), tx)
     elif ok and res["ok"] and res["amount"] is None and r["status"] == "waiting":
         # T39: Erfolg ohne lesbaren Betrag – nicht als bezahlt werten; die Bedienung prüft in der Payrexx-App und
         # bestätigt von Hand («Payrexx zeigte bezahlt»)
@@ -613,11 +676,11 @@ def tap_apk_meta() -> dict | None:
 
 
 @admin_router.post("/payrexx/apk")
-async def upload_tap_apk(request: Request, file: UploadFile = File(...)):
-    """APK von «FestPOS Tap» (Release-Anhang festpos-tap.apk) auf diesen Pi; nur dieses Paket wird angenommen."""
-    import hashlib
-    import os
-    from . import fully_apk
+async def upload_tap_apk(request: Request, file: UploadFile = File(...), signer: str = ""):
+    """APK von «FestPOS Tap» (Release-Anhang festpos-tap.apk) auf diesen Pi; nur dieses Paket wird angenommen.
+    R34: Sie muss signiert sein (v2/v3). Das Zertifikat der ersten APK gilt danach; eine APK mit anderem Zertifikat
+    nur, wenn die Verwaltung genau dieses ausdrücklich übernimmt (signer=<SHA-256>) – sonst 409 mit beiden."""
+    from . import apk_sig, fully_apk
     data = await file.read(30 * 1024 * 1024 + 1)
     if len(data) > 30 * 1024 * 1024:
         raise HTTPException(413, t("err.payrexx.apk"))
@@ -629,14 +692,65 @@ async def upload_tap_apk(request: Request, file: UploadFile = File(...)):
     if info.get("package") != APP_PACKAGE:
         tmp.unlink(missing_ok=True)
         raise HTTPException(422, t("err.payrexx.apk"))
+    try:
+        certs = await db(apk_sig.signer_certs, tmp)
+    except (OSError, ValueError):
+        certs = []
+    if len(certs) != 1:                                  # unsigniert oder mehrere Unterzeichner: nicht annehmen
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(422, t("err.payrexx.apk_unsigned"))
+    if not _tap_apk_lock.acquire(blocking=False):        # zweiter Upload gleichzeitig: nicht am Zertifikat vorbei
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(409, t("err.payrexx.apk_busy"))
+    try:
+        return await _tap_apk_store(request, tmp, dst, data, info, certs[0], signer)
+    finally:
+        _tap_apk_lock.release()
+
+
+async def _tap_apk_store(request: Request, tmp, dst, data: bytes, info: dict, cert: str, signer: str) -> dict:
+    import hashlib
+    import os
+    old = await db(tap_signer)
+    if old and cert != old and signer.lower() != cert:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(409, {"code": "apk_signer", "old": old, "new": cert,
+                                  "text": t("err.payrexx.apk_signer", old=fp_short(old), new=fp_short(cert))})
     os.chmod(tmp, 0o644)
     os.replace(tmp, dst)
     meta = {"version": info.get("version_name"), "code": info.get("version_code"), "node": Config.node,
-            "checksum": hashlib.sha256(data).hexdigest(), "at": int(time.time())}
-    await db(rt.store.execute, "INSERT INTO settings(key,value) VALUES ('payrexx_tap_apk',?) ON CONFLICT(key) DO UPDATE "
-                               "SET value=excluded.value", (json.dumps(meta),))
-    await db(lb.audit, rt.store, ledger.actor_of(request), "payrexx_tap_apk", version=meta["version"])
+            "checksum": hashlib.sha256(data).hexdigest(), "at": int(time.time()), "signer": cert}
+    stmts = [("INSERT INTO settings(key,value) VALUES ('payrexx_tap_apk',?) ON CONFLICT(key) DO UPDATE "
+              "SET value=excluded.value", (json.dumps(meta),)),
+             ("INSERT INTO settings(key,value) VALUES ('payrexx_tap_signer',?) ON CONFLICT(key) DO UPDATE "
+              "SET value=excluded.value", (cert,)),
+             lb.audit_stmt(ledger.actor_of(request), "payrexx_tap_apk", version=meta["version"],
+                           signer=fp_short(cert), **({"signer_old": fp_short(old)} if old and old != cert else {}))]
+    await db(rt.store.batch, stmts)
     return meta
+
+
+TAP_SIGNER_UNKNOWN = "?"
+
+
+def tap_signer() -> str:
+    """Zertifikat (SHA-256), mit dem «FestPOS Tap» bisher signiert war – leer, solange noch keine APK kam. Ohne
+    Einstellung (APK von vor R34) gilt das Zertifikat der APK, die auf diesem Pi liegt; ist es dort nicht eindeutig
+    lesbar (unsigniert, mehrere Unterzeichner), «?»: dann braucht jede neue APK die Rückfrage."""
+    fp = str(rt.store.setting("payrexx_tap_signer") or "")
+    if fp or not tap_apk_path().is_file():
+        return fp
+    from . import apk_sig
+    try:
+        certs = apk_sig.signer_certs(tap_apk_path())
+    except (OSError, ValueError):
+        return TAP_SIGNER_UNKNOWN
+    return certs[0] if len(certs) == 1 else TAP_SIGNER_UNKNOWN
+
+
+def fp_short(fp: str) -> str:
+    """Anfang eines Fingerabdrucks zum Vergleichen von Auge: «BF9A 9E13 ED71 40AF»."""
+    return " ".join(fp[i:i + 4] for i in range(0, 16, 4)).upper()
 
 
 def tap_sent() -> dict:
@@ -653,6 +767,7 @@ class TapInstallIn(BaseModel):
     ip: str | None = Field(default=None, max_length=64)       # nur dieses Handheld (Geräteansicht); leer = alle
 
 
+_tap_apk_lock = threading.Lock()                # Upload «FestPOS Tap»: Zertifikat prüfen und speichern am Stück
 _tap_lock = threading.Lock()                    # payrexx_tap_sent: mehrere Handhelds melden gleichzeitig
 _tap_tasks: set = set()
 

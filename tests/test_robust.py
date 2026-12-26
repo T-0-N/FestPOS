@@ -84,6 +84,31 @@ def test_own_job_not_uncertain_on_leader_hiccup(store, monkeypatch, script):
     assert len(bons) == 1
 
 
+
+def test_printed_job_done_although_new_leader_marked_it_uncertain(store, monkeypatch):
+    """Während dieser Pi druckt, wird ein anderer Leader und setzt alle «druckt» auf «unklar» (_on_promote). Kommt der
+    Bon danach sauber durch, ist er «gedruckt» – sonst druckte die Verwaltung ihn nach (doppelt in der Küche)."""
+    async def t():
+        bar = await FakePrinter().start()
+        kitchen = await FakePrinter().start()
+        seed(store, bar.port, kitchen.port)
+        sp = PrintSpooler(store, leader_poll=0.05)
+        await sp.start(); await wait_leader(sp)
+        other_leader = ("UPDATE print_jobs SET status='uncertain', last_error='x', error_code='uncertain' "
+                        "WHERE status='printing'")                       # wie _on_promote eines anderen Pi
+        _slow_send(monkeypatch, 0.4, during=lambda: store.execute(other_leader))
+        order(store, sp, "5", [(1, 1)])
+        for _ in range(100):
+            if store.scalar("SELECT status FROM print_jobs") == "done":
+                break
+            await asyncio.sleep(0.05)
+        await sp.stop(); await bar.stop(); await kitchen.stop()
+        return bar.bons
+    bons = run(t())
+    job = store.query_one("SELECT status, error_code, last_error FROM print_jobs")
+    assert job["status"] == "done" and job["error_code"] is None and job["last_error"] is None, job
+    assert len(bons) == 1
+
 # ------------------------------------------------------------ REV-003: Überwachung stirbt nicht
 
 def test_leader_loop_survives_error_on_promote(store):

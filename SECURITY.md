@@ -20,6 +20,8 @@ aktualisieren (Verwaltung › Wartung › Update).
   seiner Boot-Partition liegt. Ein Schlüssel kommt nie über die Verwaltung dorthin – nur von der Karte oder mit einem
   schon vertrauenswürdig signierten Paket (Schlüsselwechsel, siehe unten); zurückgezogene Schlüssel gelten nie mehr.
 - **Handhelds** brauchen ein Gerätezertifikat der eigenen Zertifizierungsstelle (pro Installation erzeugt).
+  Einschränkung: Fehlt auf einem Pi die Geräte-CA (`device-ca.crt`), startet er ohne diese Prüfung und warnt in der
+  Übersicht.
 - **Verwaltung** mit Benutzern und Rollen; auf Wunsch nur mit Gerätezertifikat. Zweiter Faktor (TOTP) für Admins
   Pflicht (einstellbar pro Rolle); kritische Aktionen wie Update, Benutzer, Netz und Sicherung einspielen verlangen
   Passwort und Code nochmals und stehen im Protokoll.
@@ -60,7 +62,9 @@ Gerät ein Update-Schlüssel (der **private** Teil) in falsche Hände, nehmen di
 bis der Schlüssel zurückgezogen ist. Ein Pi verwirft danach jedes Paket mit diesem Schlüssel, auch vom USB-Stick.
 Das funktioniert ab Version 1.1.0; ältere Pi zuerst auf eine Version ab 1.1.0 aktualisieren.
 
-**Projekt-Schlüssel (Releases von T-0-N/FestPOS):**
+**Projekt-Schlüssel (Releases von T-0-N/FestPOS):** Fingerabdruck des aktuellen Schlüssels
+`SHA256:WzsQW7BNNsWihuJ4Nk9pj9MSYCDjf/UZ0ago7+zHdUs` (`ssh-keygen -lf deploy/festpos-update-projekt.pub`). Beim Wechsel hier, im README
+und im Release-Text nachführen.
 
 1. Neuen Schlüssel erzeugen (offline, am besten auf einem Rechner ohne Netz):
    `ssh-keygen -t ed25519 -C "FestPOS Update JAHR" -f festpos-update-neu`

@@ -1,4 +1,4 @@
-# FestPOS Tap – Begleit-App für die NFC-Zahlung (T13)
+# FestPOS Tap – Begleit-App für die NFC-Zahlung
 
 Payrexx «Tap to Pay» läuft in der Payrexx-App auf dem XCover und wird von anderen Apps über einen Android-Intent
 angesprochen (App-zu-App-Schnittstelle, `com.payrexx.taptopay.SOFTPOS`, siehe github.com/payrexx/TapToPaySDK). Das

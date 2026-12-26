@@ -205,6 +205,10 @@ festpos_install_app() {         # festpos_install_app QUELLE -> Programm und App
   install -m 0644 "$src/deploy/update.sh" "$src/deploy/install-lib.sh" "$DEST/deploy.neu/"
   install -m 0644 "$src/deploy/karte-ohne.txt" "$DEST/deploy.neu/"     # was nicht auf eine neue Karte gehört (T10)
   install -m 0644 "$src/deploy/festpos.conf.example" "$DEST/deploy.neu/"   # Vorlage für die Ersteinrichtung (T11)
+  install -m 0644 "$src/tools/sd-messung.py" "$DEST/deploy.neu/"        # Schreibzugriffe messen (ANLEITUNG, Fehlersuche)
+  # Alles zurücksetzen (ANLEITUNG) ohne Projektordner, z.B. nach einer Image-Installation (R16)
+  install -m 0755 "$src/deploy/festpos-zuruecksetzen" "$src/deploy/make-certs.sh" "$DEST/deploy.neu/"
+  install -m 0644 "$src/deploy/festpos-conf.sh" "$DEST/deploy.neu/"
   # Schlüssel der Paketquelle von Cloudflare (cloudflared für den Tunnel, festpos-update), falls mitgeliefert
   if [ -f "$src/deploy/cloudflare-main.gpg" ]; then install -m 0644 "$src/deploy/cloudflare-main.gpg" "$DEST/deploy.neu/"; fi
   rm -rf "${DEST:?}/deploy"

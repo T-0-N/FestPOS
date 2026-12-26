@@ -17,7 +17,7 @@ import logging
 import re
 from dataclasses import dataclass
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import ledger_base as lb
@@ -1256,65 +1256,97 @@ def load_printers(store: Store) -> dict[int, PrinterCfg]:
     return {r["id"]: PrinterCfg.from_row(r) for r in store.query("SELECT * FROM printers")}
 
 
-def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> bytes:
-    device = printers[job["printer_id"]]
-    station = printers.get(job["station_id"], device)
-    if job["kind"] == "test":
-        return render_test_bon(device)
-    if job["kind"] == "warn":
-        return render_warn_bon(device, event_name=store.setting("event_name"), text=job["note"] or "",
-                               created_at=job["created_at"])
-    if job["kind"] == "voucher":
-        v = store.query_one("SELECT * FROM vouchers WHERE id=?", (int(job["note"] or 0),))
-        if v is None:
-            raise ValueError(t("err.voucher.unknown"))
-        prod = store.scalar("SELECT name FROM products WHERE id=?", (v["product_id"],)) if v["product_id"] else None
-        from . import bon_design                     # T89: Gestaltung aus dem Bon-Baukasten
-        design = bon_design.design_of(store, "voucher")
-        return render_voucher_bon(device, v, event_name=store.setting("event_name"), product=prod,
-                                  currency=store.setting("currency", "CHF"), design=design,
-                                  images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])))
-    if job["kind"] == "closing":
-        r = store.query_one("SELECT * FROM closings WHERE id=?", (int(job["note"] or 0),))
-        if r is None:
-            raise ValueError(t("err.ledger.closing_unknown"))
-        return render_closing_bon(device, r, event_name=store.setting("event_name"),
-                                  currency=store.setting("currency", "CHF"))
-    if job["kind"] == "qr":
-        return render_qr_bon(device, event_name=store.setting("event_name"), label=job["note"] or "?",
-                             table_word=store.setting("table_word", "Tisch"))
+def _job_voucher(store: Store, job: dict, device: PrinterCfg) -> bytes:
+    v = store.query_one("SELECT * FROM vouchers WHERE id=?", (int(job["note"] or 0),))
+    if v is None:
+        raise ValueError(t("err.voucher.unknown"))
+    prod = store.scalar("SELECT name FROM products WHERE id=?", (v["product_id"],)) if v["product_id"] else None
+    from . import bon_design                     # T89: Gestaltung aus dem Bon-Baukasten
+    design = bon_design.design_of(store, "voucher")
+    return render_voucher_bon(device, v, event_name=store.setting("event_name"), product=prod,
+                              currency=store.setting("currency", "CHF"), design=design,
+                              images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])))
 
-    if job["kind"] == "receipt":
-        rec = store.query_one("SELECT * FROM receipts WHERE request_id=?", (job["note"],))
-        if rec is None:
-            raise ValueError(t("srv.job.receipt_missing"))
-        from . import bon_design                     # Bilder, die beim Ausstellen galten (bleiben in der Datenbank)
-        blocks = bon_design.receipt_blocks(json.loads(rec["data"] or "{}").get("design"))
-        return render_receipt(device, rec, copy=bool(job.get("reprint")), lang=device.lang,
-                              images=bon_design.load_images(store, bon_design.image_ids(blocks)))
 
-    if job["kind"] == "storno":
-        c = store.query_one("SELECT c.*, o.table_label, o.test, o.pickup_no, o.counter FROM cancellations c JOIN orders o ON o.id=c.order_id "
-                            "WHERE c.client_uuid=?", (job["note"],))
-        if c is None:
-            raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
-        items = store.query("SELECT ci.qty, i.name, i.options, i.note, i.printer_id FROM cancellation_items ci "
-                            "JOIN order_items i ON i.id=ci.item_id WHERE ci.cancellation_id=? ORDER BY i.line_no",
-                            (c["id"],))
-        mine = [i for i in items if i["printer_id"] == job["station_id"]] or items
-        by = c.get("by_device") or c.get("by_user")
-        from . import bon_design                     # Storno-Bon: vom Baukasten nur Logo und Tischnummer
-        design = bon_design.ticket(store)
-        pick = c.get("pickup_no")                    # Mitnehmen: «MITNEHMEN 17» statt «TISCH M17»
-        return render_storno_bon(device, station, event_name=store.setting("event_name"),
-                                 table=str(pick) if pick else c["table_label"],
-                                 order_id=c["order_id"], created_at=c["created_at"], by=by, reason=c["reason"],
-                                 items=mine, table_word=("counter" if c.get("counter") else "pickup") if pick
-                                 else store.setting("table_word", "Tisch"),
-                                 test=bool(c["test"]),
-                                 lang=device.lang, design=design,
-                                 images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])))
+def _job_closing(store: Store, job: dict, device: PrinterCfg) -> bytes:
+    r = store.query_one("SELECT * FROM closings WHERE id=?", (int(job["note"] or 0),))
+    if r is None:
+        raise ValueError(t("err.ledger.closing_unknown"))
+    return render_closing_bon(device, r, event_name=store.setting("event_name"),
+                              currency=store.setting("currency", "CHF"))
 
+
+def _job_receipt(store: Store, job: dict, device: PrinterCfg) -> bytes:
+    rec = store.query_one("SELECT * FROM receipts WHERE request_id=?", (job["note"],))
+    if rec is None:
+        raise ValueError(t("srv.job.receipt_missing"))
+    from . import bon_design                     # Bilder, die beim Ausstellen galten (bleiben in der Datenbank)
+    blocks = bon_design.receipt_blocks(json.loads(rec["data"] or "{}").get("design"))
+    return render_receipt(device, rec, copy=bool(job.get("reprint")), lang=device.lang,
+                          images=bon_design.load_images(store, bon_design.image_ids(blocks)))
+
+
+def _job_storno(store: Store, job: dict, device: PrinterCfg, station: PrinterCfg) -> bytes:
+    c = store.query_one("SELECT c.*, o.table_label, o.test, o.pickup_no, o.counter FROM cancellations c JOIN orders o ON o.id=c.order_id "
+                        "WHERE c.client_uuid=?", (job["note"],))
+    if c is None:
+        raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
+    items = store.query("SELECT ci.qty, i.name, i.options, i.note, i.printer_id FROM cancellation_items ci "
+                        "JOIN order_items i ON i.id=ci.item_id WHERE ci.cancellation_id=? ORDER BY i.line_no",
+                        (c["id"],))
+    mine = [i for i in items if i["printer_id"] == job["station_id"]] or items
+    by = c.get("by_device") or c.get("by_user")
+    from . import bon_design                     # Storno-Bon: vom Baukasten nur Logo und Tischnummer
+    design = bon_design.ticket(store)
+    pick = c.get("pickup_no")                    # Mitnehmen: «MITNEHMEN 17» statt «TISCH M17»
+    return render_storno_bon(device, station, event_name=store.setting("event_name"),
+                             table=str(pick) if pick else c["table_label"],
+                             order_id=c["order_id"], created_at=c["created_at"], by=by, reason=c["reason"],
+                             items=mine, table_word=("counter" if c.get("counter") else "pickup") if pick
+                             else store.setting("table_word", "Tisch"),
+                             test=bool(c["test"]),
+                             lang=device.lang, design=design,
+                             images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])))
+
+
+def _job_pickup(store: Store, job: dict, device: PrinterCfg, order: dict, common: dict, cancelled: dict[int, int]) -> bytes:
+    """Abholbon (T52): Menü als eine Zeile, ohne Bestandteile."""
+    items = store.query("SELECT * FROM order_items WHERE order_id=? AND menu_line IS NULL "      # Menü, ohne Bestandteile
+                        "ORDER BY COALESCE(line_no, 999999), cat_sort, sort, name", (order["id"],))
+    from . import bon_design
+    pd = bon_design.design_of(store, "pickup")
+    return render_pickup_bon(device, event_name=common["event_name"], number=int(order.get("pickup_no") or 0),
+                             created_at=order["created_at"], test=bool(order.get("test")),
+                             reprint=bool(job.get("reprint")), counter=bool(order.get("counter")),
+                             items=[{**i, "cancelled": cancelled.get(i["id"], 0)} for i in items],
+                             design=pd, images=bon_design.load_images(store, bon_design.image_ids(pd["blocks"])),
+                             device_name=common["device_name"])
+
+
+def _job_ticket(store: Store, job: dict, device: PrinterCfg, order: dict, common: dict, cancelled: dict[int, int]) -> bytes:
+    """Ein Ticket pro Platz (T69)."""
+    item = store.query_one("SELECT * FROM order_items WHERE id=?", (job["item_id"],))
+    if item is None:
+        raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
+    seat = store.query_one("SELECT ts.seat, ts.code, sh.day, sh.time, sh.title FROM ticket_seats ts JOIN ticket_shows sh "
+                           "ON sh.id=ts.show_id WHERE ts.id=?", (item["ticket_id"],)) if item.get("ticket_id") else None
+    from . import bon_design, tickets
+    if seat:
+        show, title, place = tickets.show_label(seat, year=True, lang=device.lang), seat["title"], seat["seat"]
+    else:                                        # Übung: nichts gebucht – Angaben aus der Position
+        show, title, place = item.get("options") or "", None, "–"
+    sd = bon_design.design_of(store, "seat")
+    return render_ticket_bon(device, event_name=common["event_name"], show=show, title=title, seat=place,
+                             kind=item["name"], price=f"{common['currency']} {money(item['price_cents'])}",
+                             code=seat["code"] if seat and tickets.qr_on(store) else None,
+                             test=bool(order.get("test")), reprint=bool(job.get("reprint")),
+                             void=cancelled.get(item["id"], 0) >= int(item.get("qty") or 1),
+                             design=sd, images=bon_design.load_images(store, bon_design.image_ids(sd["blocks"])),
+                             created_at=order["created_at"])
+
+
+def _job_order(store: Store, job: dict, device: PrinterCfg, station: PrinterCfg) -> bytes:
+    """Bons zu einer Bestellung: Sammelbon, Einzelbon, Abholbon, Ticket."""
     order = store.query_one("SELECT * FROM orders WHERE id=?", (job["order_id"],))
     if order is None:
         raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
@@ -1339,34 +1371,9 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
     if order.get("pickup_no"):                       # Mitnehmen (T52): «MITNEHMEN 17» statt «TISCH M17»
         common.update(table_word="counter" if order.get("counter") else "pickup", table=str(order["pickup_no"]))
     if job["kind"] == "pickup":
-        items = store.query("SELECT * FROM order_items WHERE order_id=? AND menu_line IS NULL "      # Menü, ohne Bestandteile
-                            "ORDER BY COALESCE(line_no, 999999), cat_sort, sort, name", (order["id"],))
-        pd = bon_design.design_of(store, "pickup")
-        return render_pickup_bon(device, event_name=common["event_name"], number=int(order.get("pickup_no") or 0),
-                                 created_at=order["created_at"], test=bool(order.get("test")),
-                                 reprint=bool(job.get("reprint")), counter=bool(order.get("counter")),
-                                 items=[{**i, "cancelled": cancelled.get(i["id"], 0)} for i in items],
-                                 design=pd, images=bon_design.load_images(store, bon_design.image_ids(pd["blocks"])),
-                                 device_name=common["device_name"])
-    if job["kind"] == "ticket":                      # T69: ein Ticket pro Platz
-        item = store.query_one("SELECT * FROM order_items WHERE id=?", (job["item_id"],))
-        if item is None:
-            raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
-        seat = store.query_one("SELECT ts.seat, ts.code, sh.day, sh.time, sh.title FROM ticket_seats ts JOIN ticket_shows sh "
-                               "ON sh.id=ts.show_id WHERE ts.id=?", (item["ticket_id"],)) if item.get("ticket_id") else None
-        from . import tickets
-        if seat:
-            show, title, place = tickets.show_label(seat, year=True, lang=device.lang), seat["title"], seat["seat"]
-        else:                                        # Übung: nichts gebucht – Angaben aus der Position
-            show, title, place = item.get("options") or "", None, "–"
-        sd = bon_design.design_of(store, "seat")
-        return render_ticket_bon(device, event_name=common["event_name"], show=show, title=title, seat=place,
-                                 kind=item["name"], price=f"{common['currency']} {money(item['price_cents'])}",
-                                 code=seat["code"] if seat and tickets.qr_on(store) else None,
-                                 test=bool(order.get("test")), reprint=bool(job.get("reprint")),
-                                 void=cancelled.get(item["id"], 0) >= int(item.get("qty") or 1),
-                                 design=sd, images=bon_design.load_images(store, bon_design.image_ids(sd["blocks"])),
-                                 created_at=order["created_at"])
+        return _job_pickup(store, job, device, order, common, cancelled)
+    if job["kind"] == "ticket":
+        return _job_ticket(store, job, device, order, common, cancelled)
     if job["kind"] == "table":
         items = store.query("SELECT * FROM order_items WHERE order_id=? AND printer_id=? AND single_ticket=0 "
                             "AND COALESCE(delivery,'')=COALESCE(?,'') "
@@ -1381,6 +1388,28 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
         return render_single_bon(device, station, item=item, n=job["n"], of=job["of_n"],
                                  delivery=job.get("delivery"), **common)
     raise ValueError(t("srv.job.unknown_kind", kind=job["kind"]))
+
+
+def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> bytes:
+    device = printers[job["printer_id"]]
+    station = printers.get(job["station_id"], device)
+    if job["kind"] == "test":
+        return render_test_bon(device)
+    if job["kind"] == "warn":
+        return render_warn_bon(device, event_name=store.setting("event_name"), text=job["note"] or "",
+                               created_at=job["created_at"])
+    if job["kind"] == "qr":
+        return render_qr_bon(device, event_name=store.setting("event_name"), label=job["note"] or "?",
+                             table_word=store.setting("table_word", "Tisch"))
+    if job["kind"] == "voucher":
+        return _job_voucher(store, job, device)
+    if job["kind"] == "closing":
+        return _job_closing(store, job, device)
+    if job["kind"] == "receipt":
+        return _job_receipt(store, job, device)
+    if job["kind"] == "storno":
+        return _job_storno(store, job, device, station)
+    return _job_order(store, job, device, station)
 
 
 def job_label(j: dict, table_word: str = "Tisch") -> str:
@@ -1435,6 +1464,26 @@ def list_jobs(store: Store, status: str | None = None, limit: int = 200) -> list
 
 
 _queue_cache: dict = {"at": 0.0, "store": None, "rows": None}
+
+
+PAPER_WINDOW_S = 30      # R30: so kurz vor «Papier leer» als gedruckt übergeben: kann halb auf der Rolle stehen
+
+
+def paper_out_check(store: Store, printer_id: int, now: datetime | None = None) -> int:
+    """R30: Der Drucker meldet «Papier leer». «Gedruckt» heisst nur: Daten übergeben – Bons, die er eben noch bekam,
+    können halb gedruckt sein oder im Speicher stecken (Stromausfall beim Rollenwechsel). Darum als «unklar»
+    markieren, die Verwaltung entscheidet (nachdrucken oder erledigt). Quittungen nicht: dort zählt, dass sie
+    gedruckt wurde (Nachdruck = KOPIE). -> Anzahl markiert"""
+    at = now or datetime.now()                            # Zeit der Meldung – auch bei einem späteren 2. Versuch
+    cutoff = (at - timedelta(seconds=PAPER_WINDOW_S)).strftime("%Y-%m-%dT%H:%M:%S")
+    until = (at + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%S")   # danach gedruckt: Papier war schon gewechselt
+    n = store.execute("UPDATE print_jobs SET status='uncertain', last_error=?, error_code='uncertain' "
+                      "WHERE printer_id=? AND status='done' AND kind<>'receipt' AND error_code IS NULL "
+                      "AND printed_at >= ? AND printed_at < ?",
+                      (t("srv.job.paper_after"), printer_id, cutoff, until)).rows_affected
+    if n:
+        log.warning("Drucker %s: Papier leer – %d Bon(s) kurz davor als unklar markiert", printer_id, n)
+    return n
 
 
 def mark_status_seen(store: Store, printer_id: int) -> None:
@@ -1508,6 +1557,7 @@ class PrintSpooler:
         self._warned: set[int] = set()
         self._reason: dict[int, str] = {}                # Drucker -> letzter Fehler ("Papier leer", ...)
         self._reason_code: dict[int, str] = {}           # Drucker -> Fehlercode (paper_out, …) – zum Entscheiden
+        self._paper_todo: dict[int, list[datetime]] = {}  # R30: Papierende noch nicht geprüft (Zeit jeder Meldung)
 
     async def _db(self, fn, *args):
         """DB-Aufrufe (HTTP zu rqlite) nicht im Event-Loop blockieren."""
@@ -1623,15 +1673,34 @@ class PrintSpooler:
                 log.exception("[%s] Unerwarteter Fehler im Druck-Worker %s", self.node_id, printer_id)
                 await self._wait(printer_id, 2.0)
 
+    async def _paper_retry(self, printer_id: int) -> None:
+        """R30: offene Prüfung nach Papierende – in jeder Runde, bis sie klappt (mit der Zeit der Meldung)."""
+        todo = self._paper_todo.get(printer_id) or []
+        for at in list(todo):                             # jede Meldung mit ihrem eigenen Zeitfenster
+            try:
+                await self._db(paper_out_check, self.store, printer_id, at)
+                todo.remove(at)
+            except StoreError as x:                       # nächste Runde nochmals, mit derselben Zeit
+                log.warning("Unklare Bons nach Papierende nicht markiert: %s", x)
+                break
+        if not todo:
+            self._paper_todo.pop(printer_id, None)
+
     async def _step(self, printer_id: int, fails: int) -> int:
+        if printer_id in self._paper_todo:
+            await self._paper_retry(printer_id)
         q = self.store.query_one
+        # Zuerst den Auftrag, dann den Drucker lesen: so gilt jede Einstellung, die vor dem Auftrag gespeichert wurde
+        # (z.B. Ersatzdrucker entfernt), auch für ihn – umgekehrt könnte ein eben erfasster Bon den alten Stand sehen.
+        job = await self._db(q, "SELECT * FROM print_jobs WHERE printer_id=? AND status='pending' "
+                                "ORDER BY id LIMIT 1", (printer_id,))
         prow = await self._db(q, "SELECT * FROM printers WHERE id=?", (printer_id,))
         if prow is None:                                  # Drucker gelöscht
             await self._wait(printer_id, self.idle_poll)
             return 0
         printer = PrinterCfg.from_row(prow)
-        job = await self._db(q, "SELECT * FROM print_jobs WHERE printer_id=? AND status='pending' "
-                                "ORDER BY id LIMIT 1", (printer_id,))
+        if job is not None and not printer.enabled:       # R28: ausgeschaltet -> an den Ersatzdrucker, sonst warten
+            await self._off_reroute(prow)
         if job is None or not printer.enabled:
             await self._wait(printer_id, self.idle_poll)
             return 0
@@ -1678,19 +1747,27 @@ class PrintSpooler:
             answered = await send_raw(PrinterAddr(printer.host, printer.port), payload,
                                       require_status=bool(prow.get("status_seen")))
         except PrinterError as e:
-            self._inflight.discard(job["id"])
+            was = self._reason_code.get(printer_id)
             self._reason[printer_id] = str(e)
             self._reason_code[printer_id] = e.code
             fails += 1
-            if e.sent:                                    # mitten im Senden abgebrochen: evtl. (halb) gedruckt –
-                await self._db(self.store.execute,        # nicht blind nochmals, die Verwaltung entscheidet
-                    "UPDATE print_jobs SET status='uncertain', last_error=?, error_code='uncertain', claimed_by=NULL "
-                    "WHERE id=? AND status='printing' AND claimed_by=?",
-                    (t("srv.job.send_aborted", error=str(e)), job["id"], self.node_id))
-            else:
-                await self._db(self.store.execute,
-                    "UPDATE print_jobs SET status='pending', last_error=?, error_code=?, claimed_by=NULL "
-                    "WHERE id=? AND status='printing' AND claimed_by=?", (str(e), e.code, job["id"], self.node_id))
+            if e.code == "paper_out" and was != "paper_out":
+                self._paper_todo.setdefault(printer_id, []).append(datetime.now())   # R30: Bons kurz davor evtl. halb
+            await self._paper_retry(printer_id)
+            # erst NACH dem Zurücksetzen aus _inflight: sonst hält _sweep_stuck den Job dazwischen für hängend und
+            # macht aus «nicht gesendet, wartet» ein «unklar»
+            try:
+                if e.sent:                                # mitten im Senden abgebrochen: evtl. (halb) gedruckt –
+                    await self._db(self.store.execute,    # nicht blind nochmals, die Verwaltung entscheidet
+                        "UPDATE print_jobs SET status='uncertain', last_error=?, error_code='uncertain', claimed_by=NULL "
+                        "WHERE id=? AND status='printing' AND claimed_by=?",
+                        (t("srv.job.send_aborted", error=str(e)), job["id"], self.node_id))
+                else:
+                    await self._db(self.store.execute,
+                        "UPDATE print_jobs SET status='pending', last_error=?, error_code=?, claimed_by=NULL "
+                        "WHERE id=? AND status='printing' AND claimed_by=?", (str(e), e.code, job["id"], self.node_id))
+            finally:
+                self._inflight.discard(job["id"])
             log.warning("[%s] %s: Job %d Versuch %d: %s", self.node_id, printer.name, job["id"],
                         job["attempts"] + 1, e)
             await self._failover(prow)
@@ -1702,12 +1779,16 @@ class PrintSpooler:
 
         # Gedruckt. Erfolg festhalten – bei DB-Problemen mehrfach versuchen; scheitert es endgültig,
         # bleibt der Job 'printing' und wird beim nächsten Leader 'uncertain' (nie doppelt gedruckt).
+        # Auch 'uncertain' mit unserem claimed_by: ein neuer Leader hat ihn während des Sendens als unklar markiert
+        # (_on_promote lässt claimed_by stehen) – er ist aber sicher gedruckt. Nachgedruckt oder als erledigt markiert
+        # (cancelled) bleibt er so.
         try:
             for attempt in range(5):
                 try:
                     await self._db(self.store.execute,
                         "UPDATE print_jobs SET status='done', last_error=NULL, error_code=NULL, printed_at=? "
-                        "WHERE id=? AND status='printing' AND claimed_by=?", (now_iso(), job["id"], self.node_id))
+                        "WHERE id=? AND status IN ('printing','uncertain') AND claimed_by=?",
+                        (now_iso(), job["id"], self.node_id))
                     break
                 except StoreError:
                     await asyncio.sleep(0.5 * (attempt + 1))
@@ -1751,6 +1832,23 @@ class PrintSpooler:
             await self._db(self.store.execute,
                 "UPDATE print_jobs SET status='failed', last_error=?, error_code='monitor_only' WHERE id=? AND status='pending' "
                 "AND printer_id=?", (t("srv.job.monitor_no_paper", printer=prow["name"]), job["id"], pid))
+
+    async def _off_reroute(self, prow: dict) -> None:
+        """R28: Wartende Bons eines ausgeschalteten Druckers gehen sofort an den Drucker unter «Wenn nicht erreichbar:
+        Bons umleiten auf …», wenn der eingeschaltet ist und Papier hat. Sonst warten sie (die Bestellung meldet das).
+        Die Station der Bons bleibt (Küchen-Monitor, Auswertung)."""
+        pid, target = prow["id"], prow.get("fail_target")
+        if prow.get("fail_mode") != "reroute" or not target or target == pid:
+            return
+        tgt = await self._db(self.store.query_one, "SELECT id, name, enabled, monitor_only FROM printers WHERE id=?", (target,))
+        if not tgt or not tgt["enabled"] or tgt["monitor_only"]:
+            return
+        r = await self._db(self.store.execute,
+            "UPDATE print_jobs SET printer_id=?, last_error=?, error_code='rerouted' WHERE printer_id=? AND status='pending'",
+            (tgt["id"], t("srv.job.rerouted", printer=prow["name"], what=t("bon.warn.what_off")), pid))
+        if r.rows_affected:
+            log.info("[%s] %s ausgeschaltet – %d Bon(s) an %s", self.node_id, prow["name"], r.rows_affected, tgt["name"])
+            self.notify(tgt["id"])
 
     def is_down(self, printer_id: int) -> bool:
         return printer_id in self._down
@@ -1856,20 +1954,53 @@ def _stuck_cutoff() -> tuple[str, str]:
     return utc_iso(t0), datetime.fromtimestamp(t0).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def reprint(store: Store, job_id: int) -> int | None:
+# Quittung schon einmal gedruckt (in einem SELECT über print_jobs): der Auftrag selbst oder ein anderer derselben Quittung
+_PRINTED = ("(status='done' OR EXISTS (SELECT 1 FROM print_jobs x WHERE x.kind='receipt' AND x.note=print_jobs.note "
+            "AND x.status='done'))")
+
+
+def reprint(store: Store, job_id: int, actor: str | None = None) -> int | None:
     """Nachdruck als NEUER Job (Original bleibt für die Nachvollziehbarkeit).
     Offene, unklare, fehlgeschlagene und hängende Originale werden dabei storniert – in EINER Transaktion,
-    damit ein Original, das der Druckdienst gerade reserviert, nicht zusätzlich gedruckt wird."""
-    res = store.batch([
+    damit ein Original, das der Druckdienst gerade reserviert, nicht zusätzlich gedruckt wird.
+    Quittung (R134, im selben Batch): Ist schon ein Druck dieser Quittung gelungen, ist der neue eine weitere KOPIE,
+    festgehalten in receipt_copies und im Protokoll. Sonst ersetzt er den alten als Original – aber nur einmal: wartet
+    schon ein Ersatz (Original) auf den Druck, gibt es keinen zweiten, sondern dessen Nummer zurück."""
+    src = store.query_one("SELECT kind, note FROM print_jobs WHERE id=?", (job_id,))
+    rec = store.query_one("SELECT id, no, order_id, test FROM receipts WHERE request_id=?", (src["note"],)) \
+        if src and src["kind"] == "receipt" and src["note"] else None
+    stmts: list[tuple[str, tuple]] = [
         (f"UPDATE print_jobs SET status='cancelled', last_error=?, error_code='reprinted' "
          f"WHERE id=? AND ({_OPEN} OR {_STUCK})", (t("srv.job.reprinted"), job_id, *_stuck_cutoff())),
         ("INSERT INTO print_jobs(order_id, station_id, printer_id, kind, item_id, n, of_n, note, delivery, created_at, reprint) "
-         "SELECT order_id, station_id, printer_id, kind, item_id, n, of_n, note, delivery, ?, 1 FROM print_jobs "
-         "WHERE id=? AND status IN ('done','cancelled')",
+         f"SELECT order_id, station_id, printer_id, kind, item_id, n, of_n, note, delivery, ?, "
+         f"CASE WHEN kind<>'receipt' OR {_PRINTED} THEN 1 ELSE 0 END FROM print_jobs "
+         f"WHERE id=? AND status IN ('done','cancelled') AND NOT (kind='receipt' AND NOT {_PRINTED} AND EXISTS "
+         f"(SELECT 1 FROM print_jobs y WHERE y.kind='receipt' AND y.note=print_jobs.note AND y.status IN ('pending','printing')))",
          (now_iso(), job_id)),
-    ])
+    ]
+    if rec:                                               # nur wenn der neue eine KOPIE ist (der neue ist die neuste Zeile)
+        new_id = "(SELECT MAX(id) FROM print_jobs)"
+        details = json.dumps({"no": rec["no"], "order": rec["order_id"], "test": bool(rec["test"])},
+                             ensure_ascii=False)[:-1] + ', "reprint": '
+        stmts += [
+            ("INSERT INTO receipt_copies(request_id, receipt_id, by_user, by_device, created_at) "
+             f"SELECT 'reprint-' || {new_id}, ?, ?, NULL, ? FROM print_jobs WHERE id={new_id} AND kind='receipt' "
+             "AND note=? AND reprint=1 AND changes() > 0",
+             (rec["id"], actor or "?", now_iso(), src["note"])),
+            ("INSERT INTO audit_log(at, actor, action, details) "
+             f"SELECT ?, ?, 'receipt_copy', ? || {new_id} || '}}' WHERE changes() > 0",
+             (now_iso(), actor or "?", details)),
+        ]
+    res = store.batch(stmts)
     if res[1].rows_affected:
         return res[1].last_id
+    if rec:                                               # Ersatz wartet schon: kein zweites Original
+        # auch wenn er zwischen Batch und dieser Abfrage schon fertig (oder unklar) wurde – nur jünger als der alte
+        waiting = store.scalar("SELECT id FROM print_jobs WHERE kind='receipt' AND note=? AND status<>'cancelled' "
+                               "AND reprint=0 AND id>? ORDER BY id DESC LIMIT 1", (src["note"], job_id))
+        if waiting:
+            return int(waiting)
     if store.scalar("SELECT status FROM print_jobs WHERE id=?", (job_id,)) == "printing":
         raise JobBusy(t("err.job.busy_reprint", minutes=STUCK_AFTER_S // 60))
     return None

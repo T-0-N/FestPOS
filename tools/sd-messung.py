@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """T9 – Schreibzugriffe auf die SD-Karte messen. Liest nur, ändert nichts.
-Auf dem Pi:  sudo python3 /opt/festpos/tools/sd-messung.py [MINUTEN]      (Standard 60, Zwischenstand alle 10 Minuten; T9)"""
+Auf dem Pi:  sudo python3 /opt/festpos/deploy/sd-messung.py [MINUTEN]      (Standard 60, Zwischenstand alle 10 Minuten; T9)"""
 import json
 import os
 import subprocess

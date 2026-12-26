@@ -400,7 +400,7 @@ function payPanel() {
       ${last >= 0 ? `<p class="muted small">${th("app.split.tap_person")}</p>` : ""}</div>`;
   }
   if (step === "pay") {
-    const tk = `p${person}`, amtT = amt + tipAt(tk);
+    const tk = partTk(), amtT = amt + tipAt(tk);
     const qchips = [amtT, ...quickAmounts(amtT)].map((v, k) => `<button class="chip" data-act="part-given" data-v="${v}" aria-pressed="${parseEntry(P.given) === v}">${k ? v / 100 : th("app.pay.exact")}</button>`).join("");
     return `${prog}<div class="panel" id="partpay">
       <div class="prow"><div><strong>${th("app.pay.person", { n: person })}</strong><small>${esc(names)}</small></div><b>${chf(amt)}</b></div>

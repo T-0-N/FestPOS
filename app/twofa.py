@@ -278,17 +278,28 @@ async def later(request: Request):
     return {"later": await db(run)}
 
 
+async def _check_pw_code(u: dict, p: PwCodeIn, request: Request) -> None:
+    """Passwort und Code prüfen – gebremst wie /me/confirm (Review 2026-12, R55): wer eine offene Sitzung übernimmt,
+    darf Passwort und Code nicht beliebig oft raten."""
+    from .core import login_throttle, recheck_name
+    ip = request.client.host if request.client else "?"
+    login_throttle.check(ip)
+    if not await db(_check_password, u, p.password):
+        login_throttle.fail(ip, recheck_name(u))
+        raise HTTPException(422, i18n.t("err.totp.password"))
+    state = await db(verify_code, u["id"], p.code, u["name"])
+    if state != "ok":
+        login_throttle.fail(ip, recheck_name(u))
+        raise code_error(state)
+
+
 @admin_router.post("/me/totp/off")
 async def off(p: PwCodeIn, request: Request):
     """Eigenen zweiten Faktor ausschalten (Passwort und Code). Ist er für die Rolle Pflicht: nicht möglich."""
     u = _me(request)
     if u.get("role") in required_roles():
         raise HTTPException(409, i18n.t("err.totp.required"))
-    if not await db(_check_password, u, p.password):
-        raise HTTPException(422, i18n.t("err.totp.password"))
-    state = await db(verify_code, u["id"], p.code, u["name"])
-    if state != "ok":
-        raise code_error(state)
+    await _check_pw_code(u, p, request)
     await db(lambda: _save(u["id"], {"later": LATER}, [lb.audit_stmt(u["name"], "totp_off"),
                                                       ("DELETE FROM passkeys WHERE user_id=?", (u["id"],))]))   # S5
     return {"ok": True}
@@ -298,11 +309,7 @@ async def off(p: PwCodeIn, request: Request):
 async def new_codes(p: PwCodeIn, request: Request):
     """Neue Wiederherstellungs-Codes (die alten gelten nicht mehr)."""
     u = _me(request)
-    if not await db(_check_password, u, p.password):
-        raise HTTPException(422, i18n.t("err.totp.password"))
-    state = await db(verify_code, u["id"], p.code, u["name"])
-    if state != "ok":
-        raise code_error(state)
+    await _check_pw_code(u, p, request)
 
     def run():
         d = data_of(u["id"])
@@ -317,12 +324,12 @@ async def new_codes(p: PwCodeIn, request: Request):
 @admin_router.post("/me/confirm")
 async def confirm(p: PwConfirmIn, request: Request):
     """Passwort (und Code oder Passkey) nochmals -> neues Token, «bestätigt» für CONFIRM_S."""
-    from .core import confirm_session, login_throttle
+    from .core import confirm_session, login_throttle, recheck_name
     u = current_user(request) or {}
     ip = request.client.host if request.client else "?"
     login_throttle.check(ip)
     if not await db(_check_password, u, p.password):
-        login_throttle.fail(ip, u.get("name") or "")
+        login_throttle.fail(ip, recheck_name(u))
         raise HTTPException(422, i18n.t("err.totp.password"))
     if has_totp(u) and p.passkey is not None:
         from . import passkey
@@ -333,12 +340,12 @@ async def confirm(p: PwConfirmIn, request: Request):
         try:
             await db(passkey.check_assertion, u["id"], request, "confirm", a)
         except HTTPException:
-            login_throttle.fail(ip, u.get("name") or "")
+            login_throttle.fail(ip, recheck_name(u))
             raise
     elif has_totp(u):
         state = await db(verify_code, u["id"], p.code, u["name"])
         if state != "ok":
-            login_throttle.fail(ip, u.get("name") or "")
+            login_throttle.fail(ip, recheck_name(u))
             raise code_error(state)
     scheme, _, tok = request.headers.get("authorization", "").partition(" ")
     s = await db(confirm_session, tok.strip(), u, CONFIRM_S) if scheme.lower() == "bearer" else None

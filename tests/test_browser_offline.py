@@ -16,6 +16,7 @@ import pytest
 sync_api = pytest.importorskip("playwright.sync_api")
 httpx = pytest.importorskip("httpx2")
 
+from tests import js_coverage
 from tests.conftest import free_port  # noqa: E402
 from tests.test_api import setup_shop  # noqa: E402
 from tests.test_browser_p4 import ROOT, _watch  # noqa: E402
@@ -50,8 +51,9 @@ def browser():
             b = p.chromium.launch(args=["--ignore-certificate-errors"])
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"Chromium nicht startbar: {e}")
-        yield b
-        b.close()
+        w = js_coverage.wrap(b)                    # R115: JS-Abdeckung nur mit FESTPOS_JS_COVERAGE
+        yield w
+        w.close()                                  # schreibt auch, was ein Test offen liess
 
 
 def _stop(proc) -> None:
@@ -102,6 +104,10 @@ def test_app_starts_from_service_worker_without_server(tmp_path, browser):
         page.click(f'[data-act="digit"][data-d="{d}"]')
     page.click('[data-act="table-ok"]')
     page.wait_for_selector(".grid .tile")                                # Preisliste aus dem Gerät
+    # R14: der QR-Scanner (jsQR) liegt im Cache; was offline fehlt, kommt als 503 statt als Netzfehler
+    assert page.evaluate("fetch('/vendor/jsQR.js').then((r) => r.status)") == 200
+    assert page.evaluate("fetch('/media/fehlt.png').then((r) => r.status)") == 503
+    assert page.evaluate("fetch('/fehlt.js').then((r) => r.status)") == 503
     real = [e for e in errs if "Failed to load resource" not in e and "net::ERR" not in e]
     assert real == [], real
     ctx.close()

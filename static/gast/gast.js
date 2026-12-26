@@ -3,7 +3,7 @@
    Bezahlt wird bei Payrexx; die Bestellung entsteht erst, wenn Payrexx die Zahlung bestätigt. Pro Bildschirm ein
    grüner Hauptknopf unten. Texte: app/i18n (app.gast.*), Farben: app.css (Variablen). */
 "use strict";
-const G = { menu: null, cart: [], cat: null, view: "menu", order: null, poll: null, sheet: null, tip: "none", agreed: false };
+const G = { menu: null, cart: [], cat: null, view: "menu", order: null, poll: null, fails: 0, sheet: null, tip: "none", agreed: false };
 const Q = new URLSearchParams(location.search);
 const LANGS = [["de", "DE"], ["fr", "FR"], ["it", "IT"], ["en", "EN"], ["rm-vallader", "RM"]];
 const $ = (s) => document.querySelector(s);
@@ -155,10 +155,11 @@ function viewOrder() {
     <div class="g-line g-strong"><span>${th("app.gast.total")}</span><span>${money(o.amount)}</span></div>
     ${o.refunded ? `<div class="g-line"><span>${th("app.gast.refunded")}</span><span>− ${chf(o.refunded)}</span></div>` : ""}</div>`;
   const again = `<button class="go" data-act="again">${th(o.status === "ordered" ? "app.gast.again" : "app.gast.new")}</button>`;
+  const off = G.fails ? `<p class="g-small">${th("app.gast.reconnecting")}</p>` : "";   // R89: letzter Stand bleibt stehen
   if (o.status === "waiting" || o.status === "new" || o.status === "paid") {
     const title = o.status === "paid" ? "app.gast.taking" : o.cancelling ? "app.gast.cancelling" : "app.gast.waiting";
     return render(`<div class="g-mark"><i class="g-spin"></i><h2>${th(title)}</h2></div>
-      <p class="g-small">${th(o.cancelling ? "app.gast.cancelling_hint" : "app.gast.waiting_hint")}</p>${lines}`,
+      <p class="g-small">${th(o.cancelling ? "app.gast.cancelling_hint" : "app.gast.waiting_hint")}</p>${off}${lines}`,
       o.link ? `<a class="go g-link" href="${esc(o.link)}" rel="noopener">${th("app.gast.back_pay")}</a>
         <button class="alt" data-act="cancel">${th("app.gast.cancel")}</button>` : "");
   }
@@ -168,7 +169,7 @@ function viewOrder() {
       <div class="g-steps"><span>${esc(t("app.gast.step_paid", { amount: money(o.amount) }))}${o.method ? ` (${esc(o.method)})` : ""}</span>
         <span class="${done ? "" : "wait"}">${th(done ? "app.gast.step_printed" : "app.gast.step_queued")}</span>
         <span class="wait">${esc(t("app.gast.step_bring", { word, table: o.table }))}</span></div>
-      ${lines}<p class="g-small">${th("app.gast.keep")}</p>`, again);
+      ${off}${lines}<p class="g-small">${th("app.gast.keep")}</p>`, again);
   }
   if (o.status === "rejected" || o.status === "refunded") {
     const title = t({ soldout: "app.gast.rejected_soldout", printer: "app.gast.rejected_printer", late: "app.gast.rejected_late",
@@ -251,10 +252,14 @@ async function loadOrder() {
   try {
     G.order = await api(`/api/gast/order/${encodeURIComponent(Q.get("b"))}`);
     if (G.order.status === "ordered" || G.order.status === "rejected") store.set("cart." + G.order.table, []);
-    G.view = "order"; draw();
-  } catch (e) { viewMessage(t("app.gast.offline"), e.message); }
+    G.fails = 0; G.view = "order"; draw();
+  } catch (e) {
+    // R89: Aussetzer beim Warten – letzten Stand stehen lassen und weiter fragen (Pause wächst bis 30 s)
+    if (G.view === "order" && G.order) { G.fails = (G.fails || 0) + 1; draw(); return; }
+    viewMessage(t("app.gast.offline"), e.message);
+  }
 }
-function startPoll() { G.poll = setTimeout(loadOrder, 3000); }
+function startPoll() { G.poll = setTimeout(loadOrder, G.fails ? Math.min(30000, 3000 * 2 ** G.fails) : 3000); }
 function stopPoll() { if (G.poll) clearTimeout(G.poll); G.poll = null; }
 
 async function loadMenu(keepView = false) {

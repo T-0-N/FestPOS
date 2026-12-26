@@ -37,7 +37,9 @@ def test_sections_collapse_and_pdf(server, browser, width):  # noqa: F811
         assert page.locator(".ana-sec").count() >= 5 and page.locator(".ana-sec:not([open])").count() == 0
         page.click('.ana-sec[data-sec="products"] > summary')
         page.click('.ana-sec[data-sec="day"] > summary')
-        _until(page, "!document.querySelector('.ana-sec[data-sec=\"products\"]').open")
+        # «toggle» kommt als eigene Aufgabe: erst neu laden, wenn beide Abschnitte gemerkt sind
+        _until(page, "['products', 'day'].every((s) => JSON.parse(localStorage.getItem('festpos-ana-closed') || '[]')"
+                     ".includes(s))")
         assert page.locator('.ana-sec[data-sec="products"] table').is_hidden()
         page.reload()                                                       # bleibt gemerkt
         page.wait_for_selector('.ana-sec[data-sec="top"][open]')

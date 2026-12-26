@@ -9,7 +9,7 @@ export function handoverCard() {
     <div id="ho-state" class="hint">${th("admin.common.loading")}</div>
     <form class="form" id="ho-form">
       <label>${th("admin.handover.new_event")}<input name="ev" maxlength="60" autocomplete="off" style="width:220px"></label>
-      <label>${th("admin.handover.confirm_label", { word: "ÜBERGEBEN" })}<input name="c" autocomplete="off" style="width:160px"></label>
+      <label><span id="ho-word">${th("admin.handover.confirm_label", { word: t("admin.handover.word") })}</span><input name="c" autocomplete="off" style="width:160px"></label>
       <button class="btn danger" id="ho-go" disabled>${th("admin.handover.button")}</button>
     </form></div>`;
 }
@@ -29,12 +29,13 @@ export async function handoverInit() {
       `<li>${th(CHECK[c.key])}${c.count ? ` (${esc(String(c.count))})` : ""}</li>`).join("")}</ul></div>`
       : `<p><span class="status ok">${th("admin.handover.ready")}</span></p>`}`;
   const form = $("#ho-form");
+  $("#ho-word").innerHTML = th("admin.handover.confirm_label", { word: s.word });    // R100: Wort vom Server
   $("#ho-go").disabled = bad.length > 0 || !!form.dataset.busy;
   form.onsubmit = async (e) => {                       // ersetzt einen früheren Handler (nach erneutem Laden)
     e.preventDefault();
     const f = e.target;
     if (f.dataset.busy) return;                        // läuft schon: nicht ein zweites Mal löschen
-    if (f.c.value.trim().toUpperCase() !== s.word) return toast(t("err.handover.word", { word: s.word }), true);
+    if (f.c.value.trim().toLocaleUpperCase() !== s.word.toLocaleUpperCase()) return toast(t("err.handover.word", { word: s.word }), true);
     f.dataset.busy = "1";
     $("#ho-go").disabled = true;
     const r = await guard(() => api("POST", "/handover", { confirm: f.c.value.trim(), new_event: f.ev.value.trim() }, { raw: true }));

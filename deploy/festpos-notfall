@@ -25,6 +25,18 @@ case "${1:-status}" in
     [ -e "$DATA/.festpos-einzelbetrieb" ] &&
       echo ">> EINZELBETRIEB seit $(cat "$DATA/.festpos-einzelbetrieb") – endet automatisch, sobald ein anderer Pi neu beigetreten ist"
     ls -1d "$DATA".verworfen-* 2>/dev/null | sed 's/^/   beiseite gelegte Datenbank: /' || true
+    if [ -e "$DATA.einzelbetrieb-kopie/.behalten" ]; then
+      echo "   Kopie von vor dem alten Stand (bleibt): $DATA.einzelbetrieb-kopie"
+    elif [ -d "$DATA.einzelbetrieb-kopie" ] && [ -e "$DATA/.festpos-kopie-behalten" ]; then
+      echo "   Kopie von vor dem alten Stand (gesperrt, bleibt): $DATA.einzelbetrieb-kopie"
+    elif [ -d "$DATA.einzelbetrieb-kopie" ] && [ -e /run/festpos/rqlite/kopie-behalten ]; then
+      echo "   Kopie von vor dem alten Stand (gesperrt bis zum Neustart des Pi – jetzt sichern): $DATA.einzelbetrieb-kopie"
+    elif [ -d "$DATA.einzelbetrieb-kopie" ]; then
+      echo "   Kopie vom Start im Einzelbetrieb: $DATA.einzelbetrieb-kopie"
+    fi
+    if [ -d "$DATA.einzelbetrieb-kopie.behalten" ]; then
+      echo "   Kopie von vor dem alten Stand (bleibt): $DATA.einzelbetrieb-kopie.behalten"
+    fi
     ;;
   einzelbetrieb)
     echo "ACHTUNG: Nur verwenden, wenn die beiden anderen Knoten wirklich AUS sind."

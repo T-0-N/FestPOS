@@ -86,6 +86,14 @@ def pi_address(net: str, node_ip: str) -> str | None:
         return None
 
 
+def pi_clash() -> bool:
+    """Zwei Pi mit gleicher letzter Stelle (FestPOS-Netz grösser als /24): im Drucker-Netz bekämen sie dieselbe Adresse."""
+    hosts = {urlsplit(p).hostname or "" for p in Config.peers} | {Config.node_ip}
+    last = [pi_address("0.0.0", h) for h in hosts]
+    known = [a for a in last if a]
+    return len(set(known)) < len(known)
+
+
 def pi_addresses(net: str) -> list[str]:
     hosts = {urlsplit(p).hostname for p in Config.peers} | {Config.node_ip}
     return sorted(a for a in (pi_address(net, h or "") for h in hosts) if a)
@@ -203,6 +211,8 @@ async def put_printer_net(p: PrinterNetIn, request: Request):
             raise HTTPException(422, t("err.printer_net.no_node"))
         if err := check_net(net):
             raise HTTPException(422, t(err))
+        if pi_clash():
+            raise HTTPException(422, t("err.printer_net.pi_clash"))
     actor = ledger.actor_of(request)
 
     def save():

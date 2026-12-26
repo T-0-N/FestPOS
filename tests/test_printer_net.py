@@ -257,3 +257,14 @@ def test_units_installed():
     assert "d /var/lib/festpos/druckernetz " in (DEPLOY / "festpos-tmpfiles.conf").read_text()
     node = (DEPLOY / "festpos-node.sh").read_text()
     assert 'festpos_env_line FESTPOS_IFACE "$IFACE"' in node and 'festpos_env_line FESTPOS_NET_CIDR "$NET_CIDR"' in node
+
+
+def test_pis_with_the_same_last_number_are_refused(client, pn, monkeypatch):
+    """FestPOS-Netz grösser als /24: zwei Pi mit gleicher letzter Stelle bekämen im Drucker-Netz dieselbe Adresse."""
+    from app import core
+    monkeypatch.setattr(core.Config, "node_ip", "10.0.1.11")
+    monkeypatch.setattr(core.Config, "peers", ["https://10.0.1.11:8443", "https://10.0.2.11:8443",
+                                               "https://10.0.1.13:8443"])
+    r = client.put("/api/admin/printer-net", json={"vlan": 56, "net": "192.168.56"}, auth=AUTH)
+    assert r.status_code == 422 and "gleiche letzte Zahl" in r.json()["detail"]
+    assert client.put("/api/admin/printer-net", json={"vlan": 0, "net": ""}, auth=AUTH).status_code == 200

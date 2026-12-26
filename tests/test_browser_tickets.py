@@ -4,6 +4,7 @@ im Ticketing; Verwaltungsseite «Tickets» mit Einstellung pro Gerät. 412 und 3
 Wird übersprungen, wenn Playwright oder Chromium fehlt."""
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import date, timedelta
 
@@ -15,6 +16,7 @@ from tests.asgi_testphone import serial_of  # noqa: E402
 from tests.test_browser_p4 import AUTH, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 from tests.test_browser_tabs import _headers  # noqa: E402
+from tests.test_tickets import festtag  # noqa: E402
 
 DAY = (date.today() + timedelta(days=2)).isoformat()
 BASE = {"enabled": True, "scope": "all", "devices": {}, "release_min": 15, "qr": True, "vat_code": "", "printer_id": 0}
@@ -40,6 +42,12 @@ def server(tmp_path_factory):
     yield base, c, show
     proc.terminate()
     proc.wait(10)
+
+
+def _shot(page, name):
+    """Bildschirmfoto zum Anschauen, nur mit FESTPOS_SHOTS=/ordner (Review 2026-12, R132)."""
+    if os.environ.get("FESTPOS_SHOTS"):
+        page.screenshot(path=os.path.join(os.environ["FESTPOS_SHOTS"], name))
 
 
 def _phone(browser, base, width=412, scheme="light"):  # noqa: F811
@@ -96,7 +104,7 @@ def test_handheld_choose_search_sell(server, browser, width, scheme):  # noqa: F
         page.fill("#tkq", "")
         _until(page, "document.querySelectorAll('#tkhits .tk-hit').length === 0")
         if scheme == "dark":
-            page.screenshot(path=f"scratch/tk-plan-{width}.png")
+            _shot(page, f"tk-plan-{width}.png")
         # Reservation öffnen
         page.click(f'.tk-s[data-t="{seats[0]}"]')
         page.wait_for_selector(".sheet .tk-rs")
@@ -118,7 +126,7 @@ def test_handheld_choose_search_sell(server, browser, width, scheme):  # noqa: F
         assert "35.00" in page.inner_text(".sheet .tk-tot")
         assert _overflow(page) <= 0 and _visible_go(page) == 1
         if scheme == "dark":
-            page.screenshot(path=f"scratch/tk-sell-{width}.png")
+            _shot(page, f"tk-sell-{width}.png")
         assert not errs, errs
         # Antwort geht verloren: das Blatt bleibt mit fester Anzahl, ein zweiter Tipp holt denselben Verkauf
 
@@ -165,7 +173,7 @@ def test_handheld_change_show_needs_pin(server, browser, width):  # noqa: F811
         _until(page, "document.getElementById('tkumsg').textContent.length > 0")
         assert page.locator(".sheet #tkuout").count() == 1                  # falsch: bleibt gesperrt
         if width == 360:
-            page.screenshot(path="scratch/tk-lock-360.png")
+            _shot(page, "tk-lock-360.png")
         for d in "4711":
             page.click(f'.sheet [data-act="tk-upin"][data-d="{d}"]')
         page.wait_for_selector(".sheet #tkuout", state="detached")
@@ -538,7 +546,7 @@ def test_gate_view_free_pass(server, browser, width):  # noqa: F811
     """T88: Einlass zeigt die laufende Vorstellung mit Zählern; ein Freibillett-Scan zeigt die Eintritte gross und
     landet unter «Zuletzt». Der Scanner wird im Test direkt aufgerufen (keine Kamera)."""
     base, c, show = server
-    shows = c.post("/api/admin/tickets/shows", auth=AUTH, json={"day": date.today().isoformat(), "time": "23:59",
+    shows = c.post("/api/admin/tickets/shows", auth=AUTH, json={"day": festtag(), "time": "23:59",
                                                                 "title": "Heute"}).json()["shows"]
     sid = next(s["id"] for s in shows if s["title"] == "Heute")
     c.post("/api/admin/tickets/free", auth=AUTH, json={"count": 1, "entries": 3})
@@ -711,3 +719,34 @@ def test_admin_free_passes(server, browser, width):  # noqa: F811
         assert not [e for e in errs if "Failed to load resource" not in e], errs
     finally:
         ctx.close()
+
+
+def test_gate_ticket_for_other_day_needs_confirmation(server, browser):  # noqa: F811
+    """R10: Ein Ticket für einen anderen Tag wird beim Einlass nicht entwertet; erst «Trotzdem einlassen» lässt ein."""
+    base, c, show = server
+    _fn(c, order="none", ticket_check=True, ticket_sell=True)
+    ctx, page, errs = _phone(browser, base)
+    try:
+        _until(page, "typeof tkCheckHit === 'function' && !!document.querySelector('#app *')")
+        sold = page.evaluate("""(sid) => fetch('/api/tickets/sell', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({client_uuid: 'r10-' + Date.now(), show_id: sid, seats: ['9']})}).then((r) => r.status)""", show["id"])
+        assert sold == 200, sold
+        with sqlite3.connect(_DB["path"]) as con:
+            code = con.execute("SELECT code FROM ticket_seats WHERE show_id=? AND seat='9'", (show["id"],)).fetchone()[0]
+        page.evaluate("""(code) => { const el = document.createElement('div'); el.className = 'scan';
+          el.innerHTML = '<div class="ean-res" id="ean-res" hidden></div><button class="go" id="ean-done"></button>';
+          document.body.appendChild(el); const me = { el, n: 0, last: '', lastAt: 0 }; scan = me; return tkCheckHit(me, 'festpos-ticket:' + code); }""", code)
+        page.wait_for_selector("#ean-res.bad [data-tk-other]")
+        assert "anderen Tag" in page.inner_text("#ean-res")
+        with sqlite3.connect(_DB["path"]) as con:
+            assert con.execute("SELECT used_at FROM ticket_seats WHERE code=?", (code,)).fetchone()[0] is None
+        page.click("#ean-res [data-tk-other]")
+        page.wait_for_selector("#ean-res.ok")
+        assert "Gültig" in page.inner_text("#ean-res") and _overflow(page) <= 0
+        with sqlite3.connect(_DB["path"]) as con:
+            assert con.execute("SELECT used_at FROM ticket_seats WHERE code=?", (code,)).fetchone()[0]
+        assert not errs, errs
+    finally:
+        page.evaluate("scan = null; document.querySelector('.scan')?.remove()")
+        ctx.close()
+        _fn_reset(c)

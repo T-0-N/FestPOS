@@ -37,6 +37,7 @@ import json
 import os
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import time
@@ -265,16 +266,21 @@ def tree(path: Path) -> dict[str, tuple]:
             if r == "lost+found":
                 continue
             st = os.lstat(p)
-            if os.path.islink(p):
+            if stat.S_ISLNK(st.st_mode):
                 out[r] = ("l", os.readlink(p))
-            elif os.path.isdir(p):
+            elif stat.S_ISDIR(st.st_mode):
                 out[r] = ("d",)
-            else:
+            elif stat.S_ISREG(st.st_mode):
                 h = hashlib.sha256()
-                with open(p, "rb") as f:
+                # O_NONBLOCK/O_NOFOLLOW: wird die Datei zwischen lstat und open ersetzt (FIFO, Link), hängt root nicht
+                with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+                    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                        raise Fehler("verify")
                     while chunk := f.read(1 << 20):
                         h.update(chunk)
                 out[r] = ("f", st.st_size, h.hexdigest())
+            else:                                            # FIFO, Socket, Gerät: nur die Art vergleichen (R39)
+                out[r] = ("s", stat.S_IFMT(st.st_mode))
         dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d)) and
                    os.path.normpath(os.path.join(rel, d)) != "lost+found"]
     return out

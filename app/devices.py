@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import secrets
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import auth, certs, device_ids, i18n, ledger_base as lb, netz, qr, timesync
 from .core import APP_VERSION, Config, Throttle, admin, current_user, db, log, rt
@@ -572,12 +573,51 @@ async def remove_device(did: int, request: Request):
 class PhoneIn(BaseModel):
     id: str | None = Field(default=None, pattern=r"^p[0-9a-f]{12}$")   # dieses Handy ändern (leer = neu eintragen)
     old: str | None = Field(default=None, max_length=40)       # alte Form: bisheriger Name statt id
-    name: str = Field(min_length=1, max_length=30, pattern=r"^[\w .\-äöüÄÖÜ]+$")
+    name: str = Field(min_length=1, max_length=30)
     ip: str = Field(default="", max_length=63)                 # leer = von der Statusanzeige nehmen
     active: bool = True
     cert: str | None = Field(default=None, pattern=ID_PATTERN)  # neu für ein Gerät mit Zertifikat («Nur Zugang» + IP)
     role: str | None = Field(default=None, pattern="^(" + "|".join(lb.DEVICE_ROLES) + ")$")   # neu: Rolle
     here: bool = False          # ip ist die Adresse, die das Handy GERADE hat («Fully auf vorhandenem Handy»): MAC von dort
+
+    @model_validator(mode="after")
+    def _name_ok(self) -> "PhoneIn":
+        """Erlaubte Zeichen nur beim Eintragen: Entfernen (IP leer) geht auch für einen Namen, den die Einstellungen
+        angenommen haben, z.B. «Bar (1)» (Review R75)."""
+        if self.ip.strip() and not re.fullmatch(r"[\w .\-äöüÄÖÜ]+", self.name):
+            raise ValueError("name")
+        return self
+
+
+def reserved_ip(ip: str) -> str | None:
+    """R74: Fehlermeldung, wenn die feste IP eines Handys ausserhalb des FestPOS-Netzes liegt oder schon dem Server
+    (VIP), einem Pi, einem Drucker oder dem Router gehört – sonst None. Ein Tippfehler darauf nähme allen Handys den
+    Server bzw. einem Drucker die Adresse."""
+    import ipaddress
+    import os
+    from . import dhcp, gateway, umzug
+    ip = (ip or "").strip()
+    try:
+        addr = ipaddress.IPv4Address(ip)
+    except ValueError:
+        addr = None
+    if not ip or (addr and addr.is_loopback):        # Loopback gibt es im FestPOS-Netz nicht (Entwicklung, Tests)
+        return None
+    net = netz.current()
+    if net and (addr is None or addr not in net or addr in (net.network_address, net.broadcast_address)):
+        return i18n.t("err.device.ip_outside", ip=ip, net=str(net))
+    if ip == (os.environ.get("FESTPOS_VIP") or netz.vip()):
+        return i18n.t("err.device.ip_vip", ip=ip)
+    for letter, pi in umzug.pis_now().items():
+        if ip == pi:
+            return i18n.t("err.device.ip_pi", ip=ip, pi=letter.upper())
+    row = rt.store.query_one("SELECT name FROM printers WHERE host=? LIMIT 1", (ip,))
+    if row:
+        return i18n.t("err.device.ip_taken", ip=ip, name=row["name"])
+    gw = gateway.current()
+    if gw.get("mode") == "fest" and ip in (gw.get("gateway"), *(gw.get("dns") or [])) or ip == dhcp.wanted_gateway():
+        return i18n.t("err.device.ip_router", ip=ip)       # auch das Gateway, das DHCP vergibt (Internet am LAN)
+    return None
 
 
 def save_phone(p: PhoneIn) -> dict:
@@ -598,6 +638,7 @@ def save_phone(p: PhoneIn) -> dict:
     if not p.ip.strip() and hit:                           # IP leer: von der Statusanzeige nehmen (mit Fully-Zugang und MAC)
         items.remove(hit)
         _save_items(items)
+        rt.monitor.fully_forget(str(hit.get("ip") or ""))
         return {"name": hit.get("name"), "ip": "", "active": False}
     if not monitor_mod.HOST_RE.match(p.ip):
         raise HTTPException(422, i18n.t("err.device.bad_ip", name=p.name))
@@ -607,6 +648,8 @@ def save_phone(p: PhoneIn) -> dict:
     for d in items:
         if d is not hit and d.get("ip") == p.ip:
             raise HTTPException(409, i18n.t("err.device.ip_taken", ip=p.ip, name=d.get("name") or ""))
+    if (not hit or hit.get("ip") != p.ip) and (msg := reserved_ip(p.ip)):    # nur neue IP: Umbenennen bleibt möglich
+        raise HTTPException(409, msg)
     if hit:
         if hit.get("ip") != p.ip:                              # neue IP: das Fully-Zertifikat gilt für die alte
             hit.pop("fully_pin", None)

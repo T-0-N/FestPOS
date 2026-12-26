@@ -56,7 +56,7 @@ function nowRows(c) {
     rows.push(["admin.gw.r_gw_phones", th("admin.gw.v_none")]);
   } else {
     const gw = G.phones_gw;
-    rows.push(["admin.gw.r_gw_phones", gw ? (gw === G.vip ? th("admin.gw.v_pi", { ip: esc(gw) }) : esc(gw)) : "–"]);
+    rows.push(["admin.gw.r_gw_phones", gw ? (gw === G.vip ? th("admin.gw.v_pi", { ip: gw }) : esc(gw)) : "–"]);
   }
   const ntp = pr.ntp ? ` ${chip(pr.ntp.ok ? "ok" : "bad", pr.ntp.offset != null && !pr.ntp.ok ? th("admin.gw.ntp_off", { s: pr.ntp.offset })
     : th(pr.ntp.ok ? "admin.gw.ntp_ok" : "admin.gw.ntp_bad"))}` : "";

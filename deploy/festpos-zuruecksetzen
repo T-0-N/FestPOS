@@ -2,8 +2,10 @@
 # FestPOS – Konfiguration und Zertifikate auf Werkszustand zurücksetzen.
 #
 #   * festpos.conf wird aus festpos.conf.example neu erstellt.
-#     Übernommen werden ADMIN_PASSWORD, CLUSTER_SECRET und die Netzwerkeinstellungen
-#     (NET, NET_PREFIX, NET_CIDR, DHCP_POOL, IFACE, VIP, NODE_*_IP, VRRP_ID, CLUSTER_SIZE, SSH_FROM, ADMIN_FROM) – Zeilen 1:1 aus der alten Datei.
+#     Übernommen werden ADMIN_PASSWORD, CLUSTER_SECRET, die Netzwerkeinstellungen
+#     (NET, NET_PREFIX, NET_CIDR, DHCP_POOL, IFACE, VIP, NODE_*_IP, VRRP_ID, CLUSTER_SIZE, SSH_FROM, ADMIN_FROM),
+#     Router, DNS, Zeitserver, Zeitzone, DHCP- und Internet-Einstellungen – Zeilen 1:1 aus der alten Datei.
+#     Bewusst nicht übernommen (Zugang neu): TUNNEL_TOKEN (Fernzugang) und PHONE_CERTS (wieder Standard: Pflicht).
 #   * Alle Zertifikate werden neu erzeugt (Server-CA, Geräte-CA, Server-Zertifikat, je 30 Jahre).
 #     -> Alle bisherigen Geräte (Handys, PC) sind damit draussen und brauchen ein neues Zertifikat.
 #   * Die Geräteliste in der Verwaltung wird geleert.
@@ -11,28 +13,42 @@
 #   * Vorher wird alles nach /root/festpos-backup-DATUM/ gesichert – bei verschlüsselten Daten (T-0-N/FestPOS#3) in den
 #     verschlüsselten Bereich (/var/lib/festpos/zuruecksetzen-DATUM/), nie unverschlüsselt auf die Karte.
 #
-# Aufruf auf dem Pi, im Ordner mit make-certs.sh:
-#   cd ~/festpos-neu/deploy && sudo bash festpos-zuruecksetzen
+# Aufruf auf dem Pi (liegt mit make-certs.sh auch in der installierten Version, R16):
+#   sudo bash /opt/festpos/deploy/festpos-zuruecksetzen
+# Tests: FESTPOS_TEST_ROOT (alle Systempfade darunter, ohne root – sudo gibt die Variable nicht weiter).
 set -euo pipefail
 
-BOOT=${BOOT:-/boot/firmware}
+R=${FESTPOS_TEST_ROOT:-}
+BOOT=${BOOT:-$R/boot/firmware}
 HERE=$(cd "$(dirname "$0")" && pwd)
 RQLITE=${RQLITE:-http://127.0.0.1:4001}
-KRYPT=/usr/local/sbin/festpos-krypt
-QUELLE=/run/festpos-geheim/quelle                     # geheime Werte und Schlüssel, wenn die Daten verschlüsselt sind
-if [ -e /run/festpos-krypt/eingehaengt ]; then
-  BACKUP=${BACKUP:-/var/lib/festpos/zuruecksetzen-$(date +%Y%m%d-%H%M%S)}
+KRYPT=$R/usr/local/sbin/festpos-krypt
+QUELLE=$R/run/festpos-geheim/quelle                   # geheime Werte und Schlüssel, wenn die Daten verschlüsselt sind
+if [ -e "$R/run/festpos-krypt/eingehaengt" ]; then
+  BACKUP=${BACKUP:-$R/var/lib/festpos/zuruecksetzen-$(date +%Y%m%d-%H%M%S)}
 else
-  BACKUP=${BACKUP:-/root/festpos-backup-$(date +%Y%m%d-%H%M%S)}
+  BACKUP=${BACKUP:-$R/root/festpos-backup-$(date +%Y%m%d-%H%M%S)}
 fi
 
-[ "$(id -u)" = 0 ] || { echo "Bitte mit sudo ausführen."; exit 1; }
+[ -n "$R" ] || [ "$(id -u)" = 0 ] || { echo "Bitte mit sudo ausführen."; exit 1; }
+if [ -n "$R" ]; then
+  SUDO_USER_HOME=$(awk -F: -v u="${SUDO_USER:-root}" '$1 == u { print $6 }' "$R/etc/passwd")
+else
+  SUDO_USER_HOME=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
+fi
+# Neue Zertifikate (festpos-tls/) entstehen im Projektordner – in der installierten Version (/opt/festpos, gehört root
+# und wird beim nächsten Update ersetzt) im Home-Ordner
+case "$HERE/" in
+  /opt/festpos/*) WORK=${WORK:-$SUDO_USER_HOME} ;;
+  *) WORK=${WORK:-$HERE} ;;
+esac
 [ -f "$HERE/festpos.conf.example" ] && [ -f "$HERE/make-certs.sh" ] \
   || { echo "festpos.conf.example / make-certs.sh nicht gefunden in $HERE"; exit 1; }
 [ -f "$BOOT/festpos.conf" ] || { echo "$BOOT/festpos.conf fehlt – nichts zu übernehmen."; exit 1; }
 
 OLD=$BOOT/festpos.conf
-KEEP='ADMIN_PASSWORD|ADMIN_PASSWORD_HASH|ADMIN_PASSWORD_LAENGE|CLUSTER_SECRET|NET|NET_PREFIX|NET_CIDR|DHCP_POOL|IFACE|VIP|NODE_A_IP|NODE_B_IP|NODE_C_IP|VRRP_ID|CLUSTER_SIZE|SSH_FROM|ADMIN_FROM|RAFT_TLS'
+# Nicht übernommen (bewusst, R42): TUNNEL_TOKEN, PHONE_CERTS, CA_DAYS/SERVER_DAYS – steht auch im Hinweis unten
+KEEP='ADMIN_PASSWORD|ADMIN_PASSWORD_HASH|ADMIN_PASSWORD_LAENGE|CLUSTER_SECRET|NET|NET_PREFIX|NET_CIDR|DHCP_POOL|IFACE|VIP|NODE_A_IP|NODE_B_IP|NODE_C_IP|VRRP_ID|CLUSTER_SIZE|SSH_FROM|ADMIN_FROM|RAFT_TLS|TZ|RTC_AKKU|GATEWAY|DNS|NTP|DHCP|DHCP_GATEWAY|DHCP_DNS|INTERNET_GATEWAY|INTERNET_DNS'
 KEPT=$(tr -d '\r' < "$OLD" | grep -E "^($KEEP)=" || true)
 grep -qE "^ADMIN_PASSWORD(_HASH)?=" <<<"$KEPT" || { echo "ADMIN_PASSWORD fehlt in $OLD – Abbruch."; exit 1; }
 grep -q "^CLUSTER_SECRET=" <<<"$KEPT" || { echo "CLUSTER_SECRET fehlt in $OLD – Abbruch."; exit 1; }
@@ -43,7 +59,9 @@ esac
 cat <<TXT
 
 FestPOS zurücksetzen:
-  - festpos.conf  -> Standard, Passwort, Geheimnis und Netzwerk/IPs werden übernommen
+  - festpos.conf  -> Standard, Passwort, Geheimnis, Netzwerk/IPs, Router, DNS, Zeit und DHCP werden
+                     übernommen. NICHT übernommen: Tunnel-Token (Fernzugang neu einrichten) und
+                     PHONE_CERTS (Gerätezertifikate wieder Pflicht)
   - Zertifikate   -> alle neu (alle Handys und der PC brauchen danach neue Zertifikate
                      und die neue ca.crt)
   - Geräteliste   -> geleert
@@ -58,7 +76,7 @@ echo "== Sicherung nach $BACKUP"
 install -d -m 0700 "$BACKUP"
 cp -a "$OLD" "$BACKUP/festpos.conf"
 [ -d "$BOOT/festpos-tls" ] && cp -a "$BOOT/festpos-tls" "$BACKUP/boot-festpos-tls"
-[ -d "$HERE/festpos-tls" ] && mv "$HERE/festpos-tls" "$BACKUP/deploy-festpos-tls"
+[ -d "$WORK/festpos-tls" ] && mv "$WORK/festpos-tls" "$BACKUP/deploy-festpos-tls"
 if curl -sf -o "$BACKUP/datenbank.sqlite" "$RQLITE/db/backup"; then
   echo "   Datenbank gesichert"
 else
@@ -92,11 +110,10 @@ if festpos_secret_fix "$OLD" "$OLDKEY"; then
 fi
 
 echo "== Neue Zertifikate"
-cd "$HERE"
-SUDO_USER_HOME=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
+cd "$WORK"
 CA_DIR="$SUDO_USER_HOME/festpos-ca"                  # ca.key ausserhalb des Projektordners (REV-026)
 echo "   make-certs.sh fragt nach einem Passwort für ca.key (mindestens 12 Zeichen)."
-FESTPOS_CA_DIR="$CA_DIR" bash make-certs.sh "$OLD" --neue-ca | sed 's/^/   /'
+FESTPOS_CA_DIR="$CA_DIR" bash "$HERE/make-certs.sh" "$OLD" --neue-ca | sed 's/^/   /'
 install -d "$BOOT/festpos-tls"
 for f in ca.crt server.crt server.key device-ca.crt device-ca.key; do
   install -m 0600 "festpos-tls/$f" "$BOOT/festpos-tls/"
@@ -124,7 +141,7 @@ Fertig. Jetzt:
      und auf jedem Handy/PC die alte "FestPOS Lokale CA" entfernen, die neue installieren.
   3. Alte Gerätezertifikate auf Handys/PC löschen, in der Verwaltung neue ausstellen.
 
-  4. Bei 3 Pi: den Ordner $HERE/festpos-tls auf die anderen Pi kopieren und dort
+  4. Bei 3 Pi: den Ordner $WORK/festpos-tls auf die anderen Pi kopieren und dort
      sudo festpos-zertifikate <Ordner>  ausführen (alle Pi brauchen dieselben Zertifikate).
 
   ca.key liegt in $CA_DIR (mit dem eben gewählten Passwort verschlüsselt) – auf einen USB-Stick

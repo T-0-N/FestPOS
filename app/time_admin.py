@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from . import devices, device_ids, i18n, ledger_base as lb, timesync
-from .core import Config, Throttle, admin, current_user, db, log, require_cluster_secret, rt
+from .core import Config, Throttle, admin, current_user, db, log, require_cluster_secret, rt, session_confirmed
 
 router = APIRouter()
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
@@ -23,6 +23,7 @@ USB_DIR = os.environ.get("FESTPOS_HANDY_USB_DIR", "/run/festpos/handy-usb")   # 
 USB_KEY = "phone_ntp"                    # Einstellung: Zeitserver per USB gesetzt, pro Handy (alle Pi sehen es)
 PHONE_CLOCK_TTL = 6 * 3600               # Abweichung einer Handy-Uhr so lange anzeigen
 TICK_EVERY = 60                          # Zeit-Aufgaben im Monitor-Takt höchstens so oft
+JUMP_CONFIRM_S = 86400                   # R72: Uhr um mehr als einen Tag verstellen nur mit Bestätigung
 
 settime_throttle = Throttle()
 peer_throttle = Throttle()
@@ -142,13 +143,14 @@ async def time_overview():
     return await db(overview)
 
 
-def _set_all(epoch_ms: int, received: float, how: str, actor: str) -> dict:
+def _set_all(epoch_ms: int, received: float, how: str, actor: str, below_floor: bool = False) -> dict:
     before = time.time()
     res = timesync.broadcast(Config.peers, epoch_ms, Config.cluster_secret, Config.cafile, Config.node_ip,
                              received, source=how)
     ok = res.get("lokal") == "ok"
+    extra = {"below_floor": True} if below_floor else {}
     stmts = [lb.audit_stmt(actor, "time_set", how=how, diff_s=round(epoch_ms / 1000 - before),
-                           nodes={k: v for k, v in res.items()})]
+                           nodes={k: v for k, v in res.items()}, **extra)]
     if ok or how == "ok":                 # «Zeit stimmt» bestätigt auch, wenn der Zeit-Dienst nicht antwortet
         stmts.append(timesync.confirm_stmt(how, actor, Config.node))
     rt.store.batch(stmts)
@@ -173,7 +175,17 @@ async def admin_set_time(t: AdminTimeIn, request: Request):
         raise HTTPException(400, i18n.t("err.time.invalid"))
     if not timesync.FLOOR_EPOCH - 86400 <= epoch_ms / 1000 <= 4102444800:
         raise HTTPException(400, i18n.t("err.time.invalid"))
-    return await db(_set_all, epoch_ms, received, how, _actor(request))
+    # R72: vor die letzte Bestellung bzw. das letzte Gerätezertifikat (Festtag und Reihenfolge) oder ein Sprung über
+    # mehr als einen Tag (meist ein Tippfehler bei Monat oder Jahr) nur mit Bestätigung. Bestätigt geht beides: Stand
+    # die Uhr zu weit vorne, liegen Bestellungen in der Zukunft – zurückstellen muss trotzdem möglich bleiben.
+    floor = await db(timesync.time_floor, rt.store)
+    below = epoch_ms / 1000 < floor - 60
+    if (below or abs(epoch_ms / 1000 - time.time()) > JUMP_CONFIRM_S) \
+            and not await db(session_confirmed, request, current_user(request) or {}):
+        text = (i18n.t("err.time.before_floor", date=time.strftime("%d.%m.%Y %H:%M", time.localtime(floor))) if below
+                else i18n.t("err.login.confirm_needed"))
+        raise HTTPException(428, {"code": "confirm_needed", "text": text})
+    return await db(_set_all, epoch_ms, received, how, _actor(request), below)
 
 
 @admin_router.post("/time/confirm")
@@ -186,18 +198,31 @@ async def admin_confirm_time(request: Request):
 # -- im Monitor-Takt (jeder Pi) -------------------------------------------------------------------------------
 _last_tick = 0.0
 _rtc_logged = False
+PEER_RETRY_MAX_S = 3600            # R77: nach Fehlschlägen höchstens so lange warten (1, 2, 4 … Minuten)
+_peer_fail = {"count": 0, "next": 0.0}
+_clock = time.monotonic             # Uhr für die Pause (Tests setzen eine eigene)
 
 
 def _sync_from_peer(me: dict) -> None:
     """Uhr dieses Pi unsicher (nicht aus dem RTC gestartet, nicht gestellt): von einem Pi mit sicherer Uhr holen.
-    So zieht ein Pi mit leerer Batterie die anderen nicht über chrony auf seine falsche Zeit."""
+    So zieht ein Pi mit leerer Batterie die anderen nicht über chrony auf seine falsche Zeit. Scheitert das Stellen,
+    mit wachsender Pause wiederholen und nur den ersten Fehlschlag protokollieren (R77) – sonst jede Minute ein
+    Eintrag über Raft, ohne dass sich etwas ändert."""
+    if _clock() < _peer_fail["next"]:
+        return
     for base, st in timesync.peer_states(Config.peers, Config.cluster_secret, Config.cafile, Config.node_ip).items():
         if not st or not st.get("sure"):
             continue
         epoch_ms = int((time.time() + st["offset"]) * 1000)
         ok, msg = timesync.set_local(epoch_ms, source="peer")
-        lb.audit(rt.store, "system", "time_set", how="peer", node=Config.node, source=st.get("node") or base,
-                 diff_s=round(st["offset"]), result="ok" if ok else msg)
+        if ok or not _peer_fail["count"]:
+            lb.audit(rt.store, "system", "time_set", how="peer", node=Config.node, source=st.get("node") or base,
+                     diff_s=round(st["offset"]), result="ok" if ok else msg)
+        if ok:
+            _peer_fail.update(count=0, next=0.0)
+        else:
+            _peer_fail["count"] += 1
+            _peer_fail["next"] = _clock() + min(PEER_RETRY_MAX_S, TICK_EVERY * 2 ** (_peer_fail["count"] - 1))
         log.warning("Uhr von Pi %s übernommen (%+.0f s): %s", st.get("node") or base, st["offset"], msg or "ok")
         return
 

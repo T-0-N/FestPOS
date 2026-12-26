@@ -1,5 +1,6 @@
 """Ersteinrichtung im Browser (T11): kleine Web-App, die nur läuft, solange es keine festpos.conf gibt
-(festpos-einrichtung.service, http Port 80; App, Datenbank und https laufen dann nicht).
+(festpos-einrichtung.service, https auf Port 443 über setup_serve, Port 80 leitet nur dorthin um; App und Datenbank
+laufen dann nicht).
 
 Schutz: Ohne den Einrichtungscode geht nichts. Den Code erzeugt festpos-node beim Start im Ersteinrichtungs-Modus;
 er steht auf dem Bildschirm am Pi und in festpos-einrichtung.txt auf der Boot-Partition (am PC lesbar), nicht im Netz.

@@ -110,7 +110,8 @@ const payLabel = (v) => (v === "other" ? t("ledger.pay.other") : v === "payrexx"
   : t(PAY_KINDS.find(([x]) => x === v)?.[1] || "ledger.pay.none"));
 // F1: Eigenverbrauch und Gutscheine (Verwaltung › Kasse › Zusatzfunktionen) – hinter «Mehr …» in der Zahlart
 const extras = () => S.boot?.extras || {};
-const moreOn = () => !!(extras().selfuse || extras().vouchers);
+// «Mehr» (Eigenverbrauch, Gutschein): nicht beim Abrechnen eines offenen Tisches – dort lehnt der Server beides ab (R85)
+const moreOn = () => !S.pay?.tab && !!(extras().selfuse || extras().vouchers);
 // Pflicht: «Nächste Bestellung» erst mit Zahlart (abgelehnte Bestellungen ausgenommen – da gibt es nichts zu kassieren)
 const payMissing = () => payModeCfg() === "required" && !!S.pay && !S.pay.payment && S.pay.status !== "rejected" && !S.tour
   && !(S.pay.tabMode && !S.pay.tab)                  // Tisch bleibt offen: bezahlt wird beim Abrechnen
@@ -187,7 +188,7 @@ function openPayMore() {
   if (h.status !== "sent") { toast(t("app.extra.wait_sent"), true); return; }
   const x = extras();
   openSheet(`<h2>${th("app.extra.title")}</h2><div class="actions">
-    ${x.vouchers ? `<button class="alt" data-act="voucher-open">${th("app.voucher.open")}<br><small class="muted">${th("app.voucher.open_sub")}</small></button>` : ""}
+    ${x.vouchers && !h.tab ? `<button class="alt" data-act="voucher-open">${th("app.voucher.open")}<br><small class="muted">${th("app.voucher.open_sub")}</small></button>` : ""}
     ${x.selfuse && !h.tab ? `<button class="alt" data-act="selfuse-open">${th("app.selfuse.open")}<br><small class="muted">${th("app.selfuse.open_sub")}</small></button>` : ""}
     <button class="alt" data-act="close-sheet">${th("app.common.cancel")}</button></div>`);
 }
@@ -239,7 +240,21 @@ async function selfuseGo() {
 }
 // Gutschein (F1): QR scannen oder Code tippen -> Vorschau -> einlösen. Eingelöst ist er eine Teilzahlung (wie bei
 // «Teilen/Einzeln»), die der Server angelegt hat: der Rest wird normal bezahlt.
-const VCH = { code: "", info: null };
+// key: Schlüssel der Einlösung (vom Handheld) – bleibt für dieselbe Bestellung und denselben Code gleich: kam die
+// Antwort nicht an, meldet «nochmals» dieselbe Einlösung (auch nach Schliessen und Öffnen des Blatts), statt den
+// Gutschein als eingelöst abzulehnen
+// keys: Schlüssel einer Einlösung ohne Antwort, pro Bestellung und Gutschein («nochmals» bucht nicht doppelt, auch
+// wenn dazwischen bei einer anderen Bestellung eingelöst wurde)
+const VCH = { code: "", info: null, keys: {} };
+// Code wie der Server ihn liest (app/vouchers.py norm): «gs abcd-efgh», «GSABCDEFGH» … -> GS-ABCD-EFGH
+function vchNorm(code) {
+  let c = code.trim().toUpperCase();
+  if (c.includes(":")) c = c.slice(c.lastIndexOf(":") + 1);
+  c = c.replace(/[^\p{L}\p{N}]/gu, "").replace(/0/g, "O").replace(/1/g, "I");
+  if (c.length === 10 && c.startsWith("GS")) c = c.slice(2);
+  return c.length === 8 ? `GS-${c.slice(0, 4)}-${c.slice(4)}` : code.trim().toUpperCase();
+}
+const vchFor = (id, code) => `${id}|${vchNorm(code)}`;   // dieselbe Einlösung in jeder Schreibweise
 function openVoucher() {
   VCH.code = ""; VCH.info = null;
   openSheet(voucherHTML(), { outside: "warn" });
@@ -259,12 +274,17 @@ function voucherHTML() {
     <div class="actions"><button class="go" data-act="${v ? "voucher-go" : "voucher-check"}">${v ? th("app.voucher.go", { amount: chf(i.cents) })
       : th("app.voucher.check")}</button><button class="alt" data-act="close-sheet">${th("app.common.cancel")}</button></div>`;
 }
-async function voucherCall(path) {
+async function voucherCall(path, redeem = false) {
   const h = S.pay;
   VCH.code = ($("#vchcode")?.value || VCH.code).trim();
   if (!h || !VCH.code) return null;
+  const body = { code: VCH.code, client_uuid: h.id };
+  if (redeem) {
+    const want = vchFor(h.id, VCH.code);
+    body.key = VCH.keys[want] ||= `gs-${uuid()}`;
+  }
   let r;
-  try { r = await api(path, { method: "POST", body: JSON.stringify({ code: VCH.code, client_uuid: h.id }) }); }
+  try { r = await api(path, { method: "POST", body: JSON.stringify(body) }); }
   catch { toast(t("app.selfuse.offline"), true); return null; }
   let j = null; try { j = await r.json(); } catch { /* egal */ }
   if (!r.ok) { toast(typeof j?.detail === "string" ? j.detail : t("app.net.error_status", { status: r.status }), true); return null; }
@@ -278,8 +298,9 @@ async function voucherCheck() {
 }
 async function voucherGo() {
   const sent = S.pay?.id;                          // die Bestellung, für die der Server einlöst
-  const j = await voucherCall("/api/orders/voucher");
-  if (!j) return;
+  const j = await voucherCall("/api/orders/voucher", true);
+  if (!j) return;                                  // offline: der Schlüssel bleibt – «nochmals» bucht nicht doppelt
+  for (const [k, v] of Object.entries(VCH.keys)) if (v === j.key) delete VCH.keys[k];   // nur diese Einlösung
   // nur die eingelöste Bestellung, nie eine andere (die gerade offene, wenn sie aus dem Verlauf gefallen ist)
   const h = history_.find((x) => x.id === sent) || (S.pay?.id === sent ? S.pay : null), items = {};
   if (j.kind === "product") {                       // Produktgutschein: ein Stück dieser Position gilt als bezahlt
@@ -287,6 +308,9 @@ async function voucherGo() {
     if (it) items[it.id] = 1;
   }
   const part = { amount: j.cents, items, payment: "voucher", key: j.key, voucher: j.code };
+  if ((h?.paid || []).some((x) => x.key === j.key) || (S.pay?.id === sent && S.part?.paid?.some((x) => x.key === j.key))) {
+    closeSheet(); toast(t("app.voucher.done", { amount: chf(j.cents) })); return;     // schon eingetragen
+  }
   if (S.pay?.id !== sent) {                        // inzwischen eine andere Bestellung offen: bei der eingelösten buchen
     // nicht mehr im Verlauf: nichts senden (eine leere Liste nähme ihre Teilzahlungen zurück); der Gutschein
     // ist auf dem Server gebucht und bleibt
@@ -376,7 +400,8 @@ async function flushPay() {
 
 // ---------- Trinkgeld (Verwaltung › Einstellungen › Kasse, app/tips.py)
 // Unter dem Ziffernblock «+ Trinkgeld» (Rückgeld, Teilen, Einzeln). Es gehört zur Bestellung: h.tips = [{k, a, x}],
-// k = c (Rückgeld) | s<n> (Teilen, n-tes Trinkgeld) | p<n> (Einzeln, Person n), a = Rappen, x = mit Payrexx bezahlt
+// k = c (Rückgeld) | s<n> (Teilen, n-tes Trinkgeld) | p<n> (Einzeln, fester Schlüssel der Zahlung, siehe partTk),
+// a = Rappen, x = mit Payrexx bezahlt
 // (steht dort im Betrag). Der Pi bekommt die Summe ohne Payrexx – nachgereicht wie die Zahlart (Warteschlange «tipq»).
 const TIP_MAX = 100000;
 const tipOn = () => !!S.boot?.tips && !!S.pay && S.pay.status !== "rejected" && !S.tour;
@@ -393,6 +418,16 @@ function setTip(k, a, payrexx = false) {
   if (!h.tab) queueTip(h.id, tipSum(h, false));      // offener Tisch: Trinkgeld geht mit der Zahlung
   const bon = $("#bon"); if (bon && S.view === "pay") bon.outerHTML = bonHTML();   // «Trinkgeld …» unter dem Total
 }
+// Einzeln: fester Trinkgeld-Schlüssel für die Person, die gerade zahlt – eine Nummer nach der höchsten schon vergebenen.
+// Die Zahlung behält ihn (p.tk); nach «rückgängig» einer früheren Person bekommt die nächste so nie einen Schlüssel, der
+// schon zu einer Zahlung gehört (deren Trinkgeld erschiene sonst nochmals). Ohne tk (ältere Einträge): die Position.
+function partTk(paid = S.part?.paid || []) {
+  const n = paid.reduce((m, p, i) => {
+    const k = p.tk || (p.person ? "" : `p${i + 1}`);
+    return /^p\d+$/.test(k) ? Math.max(m, +k.slice(1)) : m;
+  }, 0);
+  return `p${n + 1}`;
+}
 // Teilen: Trinkgeld pro Person «s<Person>» (fest an der Person, auch nach «rückgängig» einer anderen)
 // Wofür gilt «+ Trinkgeld» gerade: Platz, Betrag ohne Trinkgeld, eingetippter Betrag
 function tipCtx() {
@@ -400,7 +435,7 @@ function tipCtx() {
     const n = S.splitStep || splitPlan().next || 1;
     return { k: `s${n}`, due: splitPlan().persons.find((p) => p.n === n)?.amount || 0, given: S.splitGiven };
   }
-  if (S.payMode === "part" && partStep() === "pay") return { k: `p${S.part.paid.length + 1}`, due: partSel().amount, given: S.part.given };
+  if (S.payMode === "part" && partStep() === "pay") return { k: partTk(), due: partSel().amount, given: S.part.given };
   return { k: "c", due: partState().rest, given: S.given };
 }
 // Zeile «inkl. Trinkgeld 1.00 ✓» unter Gegeben/Rückgeld und der Knopf unter dem Ziffernblock

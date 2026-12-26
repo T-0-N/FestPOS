@@ -122,13 +122,14 @@ def test_lead_on_handheld(on):
     assert on.post("/api/phone/staff/add", headers={H: tok},
                    json={"name": "X", "short": "XX", "role": "lead", "pin": "3691"}).status_code == 422
     assert on.post(f"/api/phone/staff/{other_lead}/manage", headers={H: tok}, json={"action": "block"}).status_code == 403
-    assert on.post(f"/api/phone/staff/{svc}/manage", headers={H: tok}, json={"action": "reset"}).status_code == 200
+    r = on.post(f"/api/phone/staff/{svc}/manage", headers={H: tok}, json={"action": "reset"})
+    assert r.status_code == 200 and len(code := r.json()["start_code"]) == 6          # Start-Code (R56)
     r = on.post("/api/phone/staff/login", json={"id": svc, "pin": "2580"})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "need_pin"
-    assert on.post("/api/phone/staff/set-pin", json={"id": svc, "pin": "1111"}).status_code == 422
-    j = on.post("/api/phone/staff/set-pin", json={"id": svc, "pin": "7410"}).json()
+    assert on.post("/api/phone/staff/set-pin", json={"id": svc, "pin": "1111", "code": code}).status_code == 422
+    j = on.post("/api/phone/staff/set-pin", json={"id": svc, "pin": "7410", "code": code}).json()
     assert j["staff"]["short"] == "SA" and j["token"]
-    assert on.post("/api/phone/staff/set-pin", json={"id": svc, "pin": "7531"}).status_code == 409   # nur einmal
+    assert on.post("/api/phone/staff/set-pin", json={"id": svc, "pin": "7531", "code": code}).status_code == 409  # einmal
     stok = j["token"]
     assert on.post(f"/api/phone/staff/{svc}/manage", headers={H: tok}, json={"action": "block"}).status_code == 200
     # gesperrt: der Ausweis gilt nicht mehr (keine Rechte), anmelden geht nicht

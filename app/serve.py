@@ -31,6 +31,10 @@ CERT = os.environ.get("FESTPOS_TLS_CERT", "/etc/festpos/tls/server.crt")
 KEY = os.environ.get("FESTPOS_TLS_KEY", "/etc/festpos/tls/server.key")
 DEVICE_CA = os.environ.get("FESTPOS_DEVICE_CA", "/etc/festpos/tls/device-ca.crt")
 PHONE_CERTS = os.environ.get("FESTPOS_PHONE_CERTS", "1") == "1"
+# Gerätezertifikate an, aber device-ca.crt fehlt: Bestellen gesperrt statt offen (R52). Der Handy-Port läuft ohne
+# Prüfung des Zertifikats weiter, damit die Bestell-App die Meldung zeigen kann; die App weist dort jede API ab
+# (main.phone_certs_missing_gate). Bewusst ohne Gerätezertifikate: PHONE_CERTS=0 in festpos.conf.
+CA_MISSING = PHONE_CERTS and not os.path.exists(DEVICE_CA)
 LISTEN = [x.strip() for x in os.environ.get("FESTPOS_LISTEN", "").split(",") if x.strip()]
 LISTEN_ALT = [x.strip() for x in os.environ.get("FESTPOS_LISTEN_ALT", "").split(",") if x.strip()]
 ALT_CERT = os.environ.get("FESTPOS_TLS_ALT_CERT", "")
@@ -39,6 +43,7 @@ IP_FREEBIND = getattr(socket, "IP_FREEBIND", 15)
 # Der App mitteilen, welcher Port der Handy-Port ist (nur dort ist Bestellen erlaubt)
 os.environ["FESTPOS_PHONE_PORT"] = str(PHONE_PORT) if PHONE_CERTS else "0"
 os.environ["FESTPOS_ADMIN_PORT"] = str(ADMIN_PORT)
+os.environ["FESTPOS_PHONE_CERTS_MISSING"] = "1" if CA_MISSING else "0"
 
 from app.main import app  # noqa: E402  (nach dem Setzen der Umgebung importieren)
 
@@ -92,7 +97,7 @@ async def main_split() -> None:
         admin_cfg, phone_cfg = dict(common), dict(common)
         if PHONE_CERTS and os.path.exists(DEVICE_CA):
             admin_cfg.update(ssl_ca_certs=DEVICE_CA, ssl_cert_reqs=ssl.CERT_OPTIONAL, http=CertAwareH11)
-        if PHONE_CERTS:
+        if PHONE_CERTS and not CA_MISSING:
             phone_cfg.update(ssl_ca_certs=DEVICE_CA, ssl_cert_reqs=ssl.CERT_REQUIRED, http=CertAwareH11)
         first = not servers
         admin = (uvicorn.Server if first else QuietServer)(uvicorn.Config(app, lifespan="on" if first else "off",
@@ -127,7 +132,7 @@ async def main() -> None:
         admin_cfg.update(ssl_ca_certs=DEVICE_CA, ssl_cert_reqs=ssl.CERT_OPTIONAL, http=CertAwareH11)
     admin = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=ADMIN_PORT, lifespan="on", **admin_cfg))
     phone_cfg = dict(common)
-    if PHONE_CERTS:
+    if PHONE_CERTS and not CA_MISSING:
         phone_cfg.update(ssl_ca_certs=DEVICE_CA, ssl_cert_reqs=ssl.CERT_REQUIRED, http=CertAwareH11)
     phone = QuietServer(uvicorn.Config(app, host="0.0.0.0", port=PHONE_PORT, lifespan="off", **phone_cfg))
 

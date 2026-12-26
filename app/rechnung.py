@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from . import pdf_font  # Zahlteil mit der eingebauten Helvetica, Zeichen umgeschrieben (R67)
 from . import devices, ledger_base as lb
 from .core import admin, current_user, db, rt
 from .i18n import t
@@ -134,6 +135,25 @@ def _clean(s: str) -> str:
     return " ".join((s or "").split())
 
 
+def _sps_ok(ch: str) -> bool:
+    """Zeichensatz der Swiss Payment Standards für den QR-Code: Basic Latin, Latin-1, Latin Extended-A, Ș ș Ț ț, €."""
+    c = ord(ch)
+    return 0x20 <= c <= 0x7E or 0xA0 <= c <= 0x17F or 0x218 <= c <= 0x21B or c == 0x20AC
+
+
+def check_chars(*texts: str) -> None:
+    """Name, Adresse und Mitteilung kommen in den QR-Code: andere Zeichen (Emojis, andere Schriften) lehnen manche
+    Bank-Apps ab – lieber gleich beim Erfassen sagen, welches Zeichen nicht geht."""
+    for s in texts:
+        bad = next((ch for ch in _clean(s) if not _sps_ok(ch)), None)
+        if bad is not None:
+            raise HTTPException(422, t("err.invoice.charset", char=bad))
+
+
+def _check_party(to: Party, message: str = "") -> None:
+    check_chars(to.name, to.street, to.house_no, to.zip, to.town, message)
+
+
 # -- Rechnung erstellen ------------------------------------------------------------------------------------
 def order_lines(store: Store, order_id: int) -> tuple[dict, list[dict]]:
     """Bestellung und offene Positionen (nach Storno) -> (Bestellung, [{name, qty, price, amount, vat_code, vat_bp}])."""
@@ -159,7 +179,7 @@ def order_lines(store: Store, order_id: int) -> tuple[dict, list[dict]]:
 # Zählt nur ausgeführte Rückerstattungen (refunded_cents) – nicht offene, unklare oder fehlgeschlagene Aufträge wie
 # REFUNDED_SQL. Voll zurückerstattet: Die Verwaltung ändert die Zahlart und kann dann eine Rechnung erstellen.
 PAYREXX_PAID = ("SELECT 1 FROM payrexx_payments p WHERE p.order_id=? AND p.status='confirmed' "
-                "AND p.amount_cents > p.refunded_cents")
+                "AND p.amount_cents > p.refunded_cents AND p.test=(SELECT test FROM orders WHERE id=p.order_id)")
 
 
 def _check_order(store: Store, o: dict) -> None:
@@ -206,6 +226,8 @@ def create(store: Store, order_id: int, to: Party, message: str, actor: str | No
     cfg = config(store)
     if not cfg:
         raise HTTPException(409, t("err.invoice.no_config"))
+    _check_party(to, message)
+    n_cancel = int(store.scalar("SELECT COUNT(*) FROM cancellations WHERE order_id=?", (order_id,)) or 0)  # vor den Positionen
     o, lines = order_lines(store, order_id)
     _check_order(store, o)
     amount = sum(x["amount"] for x in lines)
@@ -215,13 +237,16 @@ def create(store: Store, order_id: int, to: Party, message: str, actor: str | No
     rec = _record(store, no, ref, ref_type, due, to, message, actor, amount, lines,
                   order_id=o["id"], order_no=o["id"], order_at=o["created_at"])
     cols = list(rec)
-    # created_at nur, solange die Bestellung offen ist (oder schon auf Rechnung) und nicht über Payrexx bezahlt:
-    # ändert sich das inzwischen, wird es NULL und die ganze Transaktion scheitert (NOT NULL)
+    # created_at nur, solange die Bestellung offen ist (oder schon auf Rechnung), nicht über Payrexx bezahlt und noch
+    # im gelesenen Stand (kein neues Storno, keine Teilzahlung, keinem Tisch zugeordnet): ändert sich das inzwischen,
+    # wird es NULL und die ganze Transaktion scheitert (NOT NULL)
     marks = ",".join("(SELECT ? WHERE EXISTS(SELECT 1 FROM orders WHERE id=? AND (closing_id IS NULL OR "
-                     "payment='invoice') AND COALESCE(payment, '')<>'payrexx') AND NOT EXISTS("
-                     + PAYREXX_PAID + "))" if c == "created_at" else "?"
+                     "payment='invoice') AND COALESCE(payment, '')<>'payrexx' AND tab_id IS NULL) AND NOT EXISTS("
+                     + PAYREXX_PAID + ") AND NOT EXISTS(SELECT 1 FROM order_payments WHERE order_id=? AND undone_at "
+                     "IS NULL) AND (SELECT COUNT(*) FROM cancellations WHERE order_id=?)=?)" if c == "created_at" else "?"
                      for c in cols)
-    vals = [x for c, v in rec.items() for x in ((v, o["id"], o["id"]) if c == "created_at" else (v,))]
+    vals = [x for c, v in rec.items()
+            for x in ((v, o["id"], o["id"], o["id"], o["id"], n_cancel) if c == "created_at" else (v,))]
     stmts = [(f"INSERT INTO invoices({', '.join(cols)}) VALUES ({marks})", tuple(vals))]
     if o["payment"] != "invoice":
         stmts.append(("UPDATE orders SET payment='invoice' WHERE id=? AND closing_id IS NULL", (o["id"],)))
@@ -235,7 +260,11 @@ def create(store: Store, order_id: int, to: Party, message: str, actor: str | No
         if "NOT NULL" in str(e) and "created_at" in str(e):  # inzwischen abgeschlossen oder mit Karte bezahlt
             paid = store.scalar("SELECT 1 FROM orders WHERE id=? AND payment='payrexx'", (o["id"],)) or store.scalar(
                 PAYREXX_PAID, (o["id"],))
-            raise HTTPException(409, t("err.invoice.paid" if paid else "err.invoice.closed")) from None
+            if paid:
+                raise HTTPException(409, t("err.invoice.paid")) from None
+            if store.scalar("SELECT 1 FROM orders WHERE id=? AND closing_id IS NOT NULL AND payment<>'invoice'", (o["id"],)):
+                raise HTTPException(409, t("err.invoice.closed")) from None
+            raise HTTPException(409, t("err.invoice.changed")) from None
         raise
     return public(store.query_one("SELECT * FROM invoices WHERE id=?", (no,)) or {})
 
@@ -259,6 +288,7 @@ def create_for_tab(store: Store, tab_id: int, to: Party, message: str, actor: st
     cfg = config(store)
     if not cfg:
         raise HTTPException(409, t("err.invoice.no_config"))
+    _check_party(to, message)
     tab = store.query_one("SELECT * FROM tabs WHERE id=?", (tab_id,))
     if not tab:
         raise HTTPException(404, t("err.tab.unknown"))
@@ -408,7 +438,6 @@ def pdf(store: Store, inv: dict, reminder: bool = False) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.lib.utils import simpleSplit
-    from reportlab.pdfgen import canvas
 
     from .qr import qr_matrix
 
@@ -417,7 +446,7 @@ def pdf(store: Store, inv: dict, reminder: bool = False) -> bytes:
         raise HTTPException(409, t("err.invoice.no_config"))
     W, H = A4
     buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
+    c = pdf_font.standard_canvas(buf, pagesize=A4)            # Zahlteil: echte Helvetica (Style Guide)
     c.setTitle(t("ledger.invoice.title", no=inv["id"]))
     left, right = 20 * mm, W - 20 * mm
     to = {k[3:]: v for k, v in inv.items() if k.startswith("to_")}
@@ -479,7 +508,7 @@ def pdf(store: Store, inv: dict, reminder: bool = False) -> bytes:
             c.showPage()
             y = H - 25 * mm
             c.setFont("Helvetica", 9.5)
-        name = simpleSplit(x["name"], "Helvetica", 9.5, cols[2] - cols[1] - 25 * mm)
+        name = simpleSplit(pdf_font.latin(x["name"]), pdf_font.STANDARD["Helvetica"], 9.5, cols[2] - cols[1] - 25 * mm)
         c.drawString(cols[0], y, str(x["qty"]))
         c.drawString(cols[1], y, name[0] if name else "")
         c.drawRightString(cols[2], y, _money(x["price"]))
@@ -517,7 +546,7 @@ def pdf(store: Store, inv: dict, reminder: bool = False) -> bytes:
             y -= 4 * mm
     y -= 2 * mm
     for text in (t("ledger.invoice.reminder_text") if reminder else None, inv.get("message"), cfg.get("text")):
-        for s in simpleSplit(text or "", "Helvetica", 9, right - left)[:4]:
+        for s in simpleSplit(pdf_font.latin(text or ""), pdf_font.STANDARD["Helvetica"], 9, right - left)[:4]:
             y = room(4.2 * mm, y)
             c.setFont("Helvetica", 9)
             c.drawString(left, y, s)
@@ -554,7 +583,7 @@ def pdf(store: Store, inv: dict, reminder: bool = False) -> bytes:
             y -= head * 1.35
             c.setFont("Helvetica", val)
             for s in values:
-                for part_ in simpleSplit(s, "Helvetica", val, width) if s else []:
+                for part_ in simpleSplit(pdf_font.latin(s), pdf_font.STANDARD["Helvetica"], val, width) if s else []:
                     c.drawString(x, y, part_)
                     y -= val * 1.25
             y -= val * 0.6
@@ -668,15 +697,44 @@ def parse_camt(data: bytes) -> list[dict]:
                 cents = round(float(amt.text) * 100)
             except ValueError:
                 continue
+            bank = _find(tx, "Refs", "AcctSvcrRef")              # Referenz der Bank zur Buchung, falls vorhanden
             out.append({"ref": ref, "cents": cents, "date": (day.text or "")[:10] if day is not None else None,
-                        "currency": (amt.get("Ccy") or "").strip().upper() or None})
+                        "currency": (amt.get("Ccy") or "").strip().upper() or None,
+                        "bank_ref": (bank.text or "").strip() or None if bank is not None else None})
     return out
+
+
+def _combine(entries: list[dict]) -> list[dict]:
+    """Gleiche Buchung mehrfach in der Datei (z.B. Tages- und Sammelauszug) nur einmal; mehrere Zahlungen auf dieselbe
+    Referenz (in Teilen bezahlt) zusammenzählen – sonst landet jede Teilzahlung unter «Betrag zu klein»."""
+    # Gleiche Referenz, gleicher Betrag, gleicher Tag gilt als dieselbe Buchung – ausser sie haben verschiedene
+    # Referenzen der Bank: jede verschiedene zählt einmal. Fehlt sie überall, zählt die Gruppe einmal; einer ohne
+    # Referenz neben solchen mit zählt nicht dazu (zu wenig lässt die Rechnung offen, zu viel markierte sie still als
+    # bezahlt). Unabhängig von der Reihenfolge in der Datei.
+    groups: dict[tuple, tuple[dict, set]] = {}
+    for e in entries:
+        k = (e["ref"], e["cents"], e.get("date"), e.get("currency"))
+        first, banks = groups.setdefault(k, (e, set()))
+        if e.get("bank_ref") is not None:
+            banks.add(e["bank_ref"])
+    out: dict[tuple, dict] = {}
+    for e, banks in groups.values():
+        n = len(banks) or 1
+        g = out.get((e["ref"], e.get("currency")))
+        if g is None:
+            out[(e["ref"], e.get("currency"))] = {**{k: v for k, v in e.items() if k != "bank_ref"},
+                                                  "cents": e["cents"] * n, "parts": n}
+        else:
+            g["cents"] += e["cents"] * n
+            g["parts"] += n
+            g["date"] = max(filter(None, (g.get("date"), e.get("date"))), default=None)
+    return list(out.values())
 
 
 def match_camt(store: Store, entries: list[dict], actor: str | None) -> dict:
     res: dict[str, list] = {"paid": [], "already": [], "amount": [], "currency": [], "unknown": []}
     stmts = []
-    for e in entries:
+    for e in _combine(entries):
         inv = store.query_one("SELECT id, amount_cents, status, currency FROM invoices WHERE reference=?", (e["ref"],))
         if not inv:
             res["unknown"].append(e)
@@ -718,6 +776,7 @@ async def put_config(cfg: Config, request: Request):
     pre = cfg.ref_prefix.strip().upper()
     if (is_qr_iban(iban) and not pre.isdigit() and pre) or not _ALNUM.fullmatch(pre):
         raise HTTPException(422, t("err.invoice.prefix"))
+    _check_party(cfg)
     data = {**{k: _clean(v) if isinstance(v, str) else v for k, v in cfg.model_dump().items()}, "iban": iban,
             "ref_prefix": pre}
     await db(rt.store.batch, [
@@ -820,17 +879,62 @@ async def invoice_reopen(iid: int, request: Request):
     return {"ok": True}
 
 
+def cancel(store: Store, iid: int, reason: str, actor: str | None) -> dict:
+    """Rechnung stornieren: die Nummer bleibt (Lücken gibt es nicht). Rechnung zu einer Bestellung: die Bestellung behält
+    die Zahlart «Rechnung» – zum Ändern im Journal die Zahlart wechseln (solange nicht abgeschlossen) oder eine neue
+    Rechnung erstellen. Sammelrechnung eines Tisches, der noch in keinem Abschluss ist: die Zahlung «Rechnung» wird
+    zurückgenommen und der Tisch wieder geöffnet – im selben Batch (sonst bliebe eine Forderung ohne Rechnung stehen,
+    und der Tisch liesse sich weder neu verrechnen noch anders abrechnen)."""
+    inv = store.query_one("SELECT id, tab_id, status FROM invoices WHERE id=?", (iid,))
+    if not inv:
+        raise HTTPException(404)
+    ts, note = now_iso(), _clean(reason) or None
+    tab = store.query_one("SELECT * FROM tabs WHERE id=?", (inv["tab_id"],)) if inv["tab_id"] else None
+    # Tisch schon in einem Abschluss: dort ist die Zahlung «Rechnung» gezählt – nur die Rechnung stornieren (wie bei
+    # einer Bestellung); den Rest regelt eine Korrektur
+    reopen = bool(tab) and not store.scalar("SELECT 1 FROM orders WHERE tab_id=? AND closing_id IS NOT NULL LIMIT 1",
+                                           (tab["id"],))
+    # alles nur, solange die Rechnung offen ist und (Tisch) keine Bestellung in einem Abschluss – geprüft im Schreibbefehl;
+    # die Rechnung selbst zuletzt, damit die Bedingung für die Schritte am Tisch noch gilt
+    cond_sql = "EXISTS (SELECT 1 FROM invoices WHERE id=? AND status='open')"
+    cond_args: tuple = (iid,)
+    if reopen:
+        cond_sql += " AND NOT EXISTS (SELECT 1 FROM orders WHERE tab_id=? AND closing_id IS NOT NULL)"
+        cond_args += (inv["tab_id"],)
+    stmts: list[Stmt] = []
+    if reopen and tab:
+        from . import tabs as tabs_mod
+        stmts += [(f"UPDATE tab_payments SET undone_at=? WHERE key=? AND tab_id=? AND undone_at IS NULL AND {cond_sql}",
+                   (ts, f"invoice-{iid}", tab["id"], *cond_args)),
+                  # offen wie vorher; ist am Tisch inzwischen ein neuer Tisch offen, scheitert der Batch (open_key)
+                  (f"UPDATE tabs SET closed_at=NULL, closed_by=NULL, close_reason=NULL, open_key=? WHERE id=? AND "
+                   f"closed_at IS NOT NULL AND {cond_sql}",
+                   (tabs_mod.open_key(tab["table_label"], bool(tab["test"])), tab["id"], *cond_args)),
+                  (f"UPDATE orders SET payment=NULL WHERE tab_id=? AND payment='invoice' AND closing_id IS NULL AND "
+                   f"{cond_sql}", (tab["id"], *cond_args))]
+    first = len(stmts)
+    stmts += [(f"UPDATE invoices SET status='cancelled', cancelled_at=?, paid_note=? WHERE id=? AND {cond_sql}",
+               (ts, note, iid, *cond_args)),
+              lb.audit_if_changed_stmt(actor, "invoice_cancel", invoice=iid, reason=_clean(reason),
+                                       **({"tab_reopened": True} if reopen else {}))]
+    try:
+        res = store.batch(stmts, transaction=True)
+    except StoreError as e:
+        if e.is_unique_violation and tab:
+            word = t("app.word.seat.one" if store.setting("table_word", "Tisch") == "Platz" else "app.word.table.one")
+            raise HTTPException(409, t("err.invoice.tab_reopen", word=word, table=tab["table_label"])) from None
+        raise
+    if not res[first].rows_affected:
+        if reopen and store.scalar("SELECT 1 FROM orders WHERE tab_id=? AND closing_id IS NOT NULL LIMIT 1",
+                                   (inv["tab_id"],)):
+            return cancel(store, iid, reason, actor)          # eben abgeschlossen: wie eine Bestellung stornieren
+        raise HTTPException(409, t("err.invoice.not_open"))
+    return {"ok": True, "tab_reopened": reopen}
+
+
 @admin_router.put("/invoices/{iid}/cancel")
 async def invoice_cancel(iid: int, b: ReasonIn, request: Request):
-    """Stornieren: die Nummer bleibt (Lücken gibt es nicht), die Bestellung behält die Zahlart «Rechnung» – zum Ändern
-    im Journal die Zahlart wechseln (solange nicht abgeschlossen) oder eine neue Rechnung erstellen."""
-    res = await db(rt.store.batch, [
-        ("UPDATE invoices SET status='cancelled', cancelled_at=?, paid_note=? WHERE id=? AND status='open'",
-         (now_iso(), _clean(b.reason) or None, iid)),
-        lb.audit_stmt(_who(request), "invoice_cancel", invoice=iid, reason=_clean(b.reason))])
-    if not res[0].rows_affected:
-        raise HTTPException(409, t("err.invoice.not_open"))
-    return {"ok": True}
+    return await db(cancel, rt.store, iid, b.reason, _who(request))
 
 
 @admin_router.post("/invoices/camt")
@@ -841,5 +945,5 @@ async def invoice_camt(request: Request):
         data = await f.read(MAX_CAMT + 1) if f is not None and hasattr(f, "read") else b""
     else:
         data = await request.body()
-    entries = parse_camt(data)
+    entries = await db(parse_camt, data)                  # bis 5 MB XML: nicht im Event-Loop
     return await db(match_camt, rt.store, entries, _who(request))

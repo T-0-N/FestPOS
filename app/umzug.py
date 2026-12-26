@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from . import cards, gateway, ledger, netz, secretbox, zertifikate
 from . import ledger_base as lb
-from .core import Config, admin, current_user, db, log, rt
+from .core import Config, admin, current_user, db, log, rt, spawn
 from .i18n import t
 
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
@@ -50,6 +50,9 @@ LEAD_S = 90                 # bis zum Umstellen: CA auf die Handhelds, Dateien a
 SWITCH_BEFORE_S = 25        # so lange vor «at» rechnet der druckende Pi die Datenbank um
 BOOT_S = 240                # Neustart aller Pi
 CONFIRM_S = 600             # danach so lange Zeit zum Bestätigen über die neue Adresse
+CONFIRM_MARGIN_S = 180      # Bestätigen nur bis so lange vor «deadline»: jeder Pi braucht danach noch Zeit, seinen
+                            # Rückfall zu löschen (App-Takt netz_bestaetigt), bevor seine Wache ihn allein zurückstellt
+CA_KEY_KEEP_S = 30 * 86400  # R49: neuer ca.key nach dem Umzug höchstens so lange auf dem Pi (dann gelöscht)
 TRANSITION_S = 24 * 3600    # alte Adressen zusätzlich
 FRESH_S = 90                # Stand eines Pi gilt so lange
 PHONES_EVERY_S = 60
@@ -116,9 +119,39 @@ def _set_phones(mid: str, phones: dict) -> None:
             _save({**cur, "phones": phones})
 
 
+def _drop_ca_key(m: dict, now: float) -> None:
+    """R49: Den neuen ca.key nicht unbegrenzt in der Datenbank lassen: nach einem Abbruch durch die Pi selbst (nicht
+    vorbereitet, Frist verpasst) beim nächsten Takt, nach dem Umzug spätestens 30 Tage nach Ende des Übergangs. Die
+    neue CA auf den Handhelds kann danach nichts mehr unterschreiben. Sicherungen nehmen ihn nie mit
+    (backup.members); heruntergeladene ältere Sicherungen liegen ausserhalb von FestPOS."""
+    if not m.get("ca_key"):
+        return
+    phase = m.get("phase")
+    if phase not in ("aborted", "back") and not (phase == "done" and now >= (m.get("until") or 0) + CA_KEY_KEEP_S):
+        return
+    with _lock:
+        cur = load()
+        if cur.get("id") != m.get("id") or cur.get("phase") != phase or not cur.get("ca_key"):
+            return
+        cur.pop("ca_key", None)
+        _save(cur, lb.audit_stmt(m.get("by"), "net_move_ca_key_dropped", phase=phase))
+    log.info("Netz umziehen: neuer ca.key gelöscht (%s)", phase)
+
+
 def public(d: dict) -> dict:
     """Für die Verwaltung: ohne Schlüssel und ohne die alten Werte der Datenbank."""
-    return {k: v for k, v in d.items() if k not in ("ca_key", "undo")}
+    out = {k: v for k, v in d.items() if k not in ("ca_key", "undo")}
+    out["has_ca_key"] = bool(d.get("ca_key"))
+    if d.get("ca_key") and d.get("phase") == "done":
+        out["ca_key_until"] = int((d.get("until") or 0) + CA_KEY_KEEP_S)
+    if d.get("deadline"):
+        out["confirm_by"] = confirm_by(d)
+    return out
+
+
+def confirm_by(m: dict) -> int:
+    """Bis wann «Umzug bestätigen» geht (danach 409, die Pi stellen zur Frist selbst zurück)."""
+    return int(m["deadline"]) - CONFIRM_MARGIN_S
 
 
 def pis_now() -> dict[str, str]:
@@ -401,6 +434,7 @@ def tick() -> None:
             if _change(m, {"phase": "aborted", "reason": "not_prepared", "missing": missing},
                        lb.audit_stmt(m.get("by"), "net_move_aborted", missing=",".join(missing))):
                 log.warning("Netz umziehen abgebrochen: nicht vorbereitet: %s", ",".join(missing))
+    _drop_ca_key(m, now)
     cur = str(netz.current() or "")
     if phase in ("switching", "back_requested") and cur == m["old"]["net"] and \
             (now > m["deadline"] or phase == "back_requested") and now > m["at"] + 30:
@@ -548,7 +582,7 @@ async def start(p: PlanIn, request: Request):
             await db(_set_phones, m["id"], phones)
         except Exception:  # noqa: BLE001 – nach dem Umstellen nochmals
             log.exception("Netz umziehen: CA auf die Handhelds gescheitert")
-    asyncio.create_task(ca_to_phones())
+    spawn(ca_to_phones(), "ca-to-phones")
     return public(m)
 
 
@@ -566,6 +600,8 @@ def _confirm_locked(request_host: str, who: str) -> dict:
     if not _all_new(m):
         raise HTTPException(409, t("err.umzug.pis_missing"))
     now = int(time.time())
+    if now > confirm_by(m):
+        raise HTTPException(409, t("err.umzug.too_late"))
     m = {**m, "phase": "done", "confirmed_at": now, "until": now + TRANSITION_S, "by_confirm": who}
     _save(m, lb.audit_stmt(who, "net_move_done", old=m["old"]["net"], new=m["new"]["net"]))
     return public(m)
@@ -592,7 +628,9 @@ async def back(request: Request):
         if m.get("phase") not in ("prepared", "switching"):
             raise HTTPException(409, t("err.umzug.not_running"))
         phase = "aborted" if m["phase"] == "prepared" else "back_requested"
-        _save({**m, "phase": phase, "reason": "manual"}, lb.audit_stmt(who, "net_move_back_requested"))
+        dropped = [lb.audit_stmt(who, "net_move_ca_key_dropped", phase=phase)] if m.get("ca_key") else []
+        m.pop("ca_key", None)                                # R49: der neue ca.key wird nicht mehr gebraucht
+        _save({**m, "phase": phase, "reason": "manual"}, lb.audit_stmt(who, "net_move_back_requested"), *dropped)
         return public(load())
     return await db(run)
 

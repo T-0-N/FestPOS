@@ -14,6 +14,7 @@ pytest.importorskip("playwright.sync_api")
 from app import release  # noqa: E402
 from tests.release_util import build_bundle, keypair  # noqa: E402
 from tests.test_browser_p4 import browser, _preconfirm, _start, _watch  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_receipt import _until  # noqa: E402
 
 NEW = "99.0.0"
 CUR = (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()   # läuft gerade
@@ -91,7 +92,7 @@ def test_upload_roll_out_and_follow_progress(env, browser):  # noqa: F811
     page.click("#upd-start")
     req = _answer(env)                                                                     # die Schleife auf dem Pi
     assert req["action"] == "install" and req["version"] == NEW
-    page.wait_for_function("() => document.querySelector('#upd-plan')?.textContent.includes('Fertig')", timeout=15000)
+    _until(page, "document.querySelector('#upd-plan')?.textContent.includes('Fertig')", 15000)
     plan = page.inner_text("#upd-plan")
     assert f"Update auf Version {NEW}" in plan and "Gestartet von admin" in plan
     assert "fertig" in row.inner_text()
@@ -120,10 +121,10 @@ def test_failure_stops_and_status_page_tells(env, browser):  # noqa: F811
     sp = ctx.new_page()
     serrs = _watch(sp)
     sp.goto(env["base"] + "/status.html")
-    sp.wait_for_function("() => document.getElementById('detail').textContent.includes('Update auf 99.0.1')", timeout=15000)
+    _until(sp, "document.getElementById('detail').textContent.includes('Update auf 99.0.1')", 15000)
     assert "Pi A ist dran (0 von 1 fertig)" in sp.inner_text("#detail")
     _answer(env, ok=False, after=CUR, code="update_failed", msg="FEHLER: Server meldet nach 90 s nicht die Version")
-    sp.wait_for_function("() => document.getElementById('detail').textContent.includes('fehlgeschlagen')", timeout=15000)
+    _until(sp, "document.getElementById('detail').textContent.includes('fehlgeschlagen')", 15000)
     assert "bad" in sp.get_attribute("#pill", "class")
     assert f"Update auf 99.0.1: Pi A fehlgeschlagen (läuft wieder mit {CUR})" in sp.inner_text("#detail")
     assert not serrs, serrs
@@ -135,7 +136,7 @@ def test_failure_stops_and_status_page_tells(env, browser):  # noqa: F811
     _shot(page, "update-failed.png", full_page=True)
     page.on("dialog", lambda d: d.accept())
     page.click("#upd-cancel")
-    page.wait_for_function("() => document.querySelector('#upd-plan').textContent.includes('Abgebrochen')", timeout=10000)
+    _until(page, "document.querySelector('#upd-plan').textContent.includes('Abgebrochen')", 10000)
     assert page.locator("#upd-retry").count() == 0
     assert not errs, errs
     ctx.close()

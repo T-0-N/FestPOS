@@ -135,6 +135,7 @@ def test_legacy_amounts_are_kept_on_upgrade(client, gast):  # noqa: F811
     _o, gid, _nr, beer = _paid_order(client, gast)
     st = core.rt.store
     st.execute("UPDATE gast_orders SET refunded_cents=150, refund_open=50 WHERE id=?", (gid,))   # Stand vor T37
+    st.execute("DELETE FROM settings WHERE key='schema_version'")    # Datenbank einer älteren Version (R60)
     st.init_schema()
     st.init_schema()                                                                          # wiederholbar
     jobs = st.query("SELECT key, amount_cents, status FROM gast_refunds WHERE gast_id=? ORDER BY key", (gid,))
@@ -143,10 +144,11 @@ def test_legacy_amounts_are_kept_on_upgrade(client, gast):  # noqa: F811
     st.batch(g.sync_stmts(gid))
     row = st.query_one("SELECT refunded_cents, refund_open FROM gast_orders WHERE id=?", (gid,))
     assert row == {"refunded_cents": 150, "refund_open": 50}
-    # während des Updates bucht ein Pi mit der alten Version noch 100 dazu: nur die Differenz kommt dazu
+    # während des Updates bucht ein Pi mit der alten Version noch 100 dazu: nur die Differenz kommt dazu – solange
+    # ein Pi eine ältere Version meldet, läuft die Migration trotz schema_version jedes Mal (R60)
     st.execute("UPDATE gast_orders SET refunded_cents=250 WHERE id=?", (gid,))
-    st.init_schema()
-    st.init_schema()
+    st.init_schema(lambda: False)
+    st.init_schema(lambda: False)
     assert st.scalar("SELECT SUM(amount_cents) FROM gast_refunds WHERE gast_id=? AND status='done'", (gid,)) == 250
 
 

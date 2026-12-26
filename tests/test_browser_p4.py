@@ -16,11 +16,18 @@ import pytest
 sync_api = pytest.importorskip("playwright.sync_api")
 httpx = pytest.importorskip("httpx2")
 
+from tests import js_coverage
 from tests.conftest import free_port  # noqa: E402
 from tests.i18n_pseudo import leftover_words, write_pseudo  # noqa: E402
 from tests.test_api import AUTH, setup_shop  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _until(page, js: str, timeout_ms: int = 6000) -> None:
+    """_until aus test_browser_receipt (dort wird diese Datei importiert, darum erst hier geladen)."""
+    from tests.test_browser_receipt import _until as until
+    until(page, js, timeout_ms)
 
 
 def _start(tmp: Path, extra_env: dict | None = None, before_shop=None, target: str = "app.main:app",
@@ -64,8 +71,9 @@ def browser():
             b = p.chromium.launch()
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"Chromium nicht startbar: {e}")
-        yield b
-        b.close()
+        w = js_coverage.wrap(b)                    # R115: JS-Abdeckung nur mit FESTPOS_JS_COVERAGE
+        yield w
+        w.close()                                  # schreibt auch, was ein Test offen liess
 
 
 def _favicon(m) -> bool:
@@ -156,7 +164,6 @@ def _drag(page, x0, x1, y):
 
 def _cat_is(page, name: str) -> None:
     """Gewählte Kategorie abwarten (nach dem Wischen zeichnet die App die Kacheln neu)."""
-    from tests.test_browser_receipt import _until
     _until(page, f"document.querySelector('.cat[aria-pressed=\"true\"]')?.textContent.trim() === {name!r}")
 
 
@@ -185,7 +192,7 @@ def test_swipe_between_categories(server, browser):
     # ausgeschaltet in der Verwaltung
     c.put("/api/admin/settings", auth=AUTH, json={"swipe_categories": False})
     page.evaluate("loadBoot()")
-    page.wait_for_function("() => !document.querySelector('.grid.swipe')")
+    _until(page, "!document.querySelector('.grid.swipe')", 30000)
     _drag(page, 380, 40, y + 140)
     assert _cat(page) == "Getränke"
     c.put("/api/admin/settings", auth=AUTH, json={"swipe_categories": True})
@@ -257,7 +264,7 @@ def test_product_image_sizes(server, browser):
     assert tile.locator("img").is_visible()                              # gewählt: Bild bleibt (abgedunkelt)
     c.put("/api/admin/settings", auth=AUTH, json={"product_images": "none"})
     page.evaluate("loadBoot()")
-    page.wait_for_function("() => !document.querySelector('.tile img')")
+    _until(page, "!document.querySelector('.tile img')", 30000)
     c.put("/api/admin/settings", auth=AUTH, json={"product_images": "small"})
     page.evaluate("loadBoot()")
     page.wait_for_selector(".tile img", state="attached")
@@ -277,7 +284,6 @@ def test_test_mode_marked_everywhere(server, browser):
     c.put("/api/admin/settings", auth=AUTH, json={"test_enabled": True, "test_pin": "2468", "test_print": False})
     before = c.get("/api/admin/stats", auth=AUTH).json()
     ctx, page, errs = _phone(browser, base, "Übungshandy")
-    from tests.test_browser_receipt import _until                    # (dort wird diese Datei importiert)
     _until(page, "S.boot?.test?.enabled === true")                  # Testmodus bekannt (die Tischwahl steht vorher)
     page.click('[data-act="settings"]')
     page.click('[data-act="test-start"]')
@@ -298,7 +304,7 @@ def test_test_mode_marked_everywhere(server, browser):
     page.wait_for_timeout(700)
     page.click('[data-act="done"]')
     page.click('.testbar [data-act="test-exit"]')
-    page.wait_for_function("() => !document.body.classList.contains('testmode')")
+    _until(page, "!document.body.classList.contains('testmode')", 30000)
     assert page.locator(".testbar").count() == 0
     c.put("/api/admin/settings", auth=AUTH, json={"test_enabled": False})
     assert not errs, errs
@@ -330,7 +336,7 @@ def test_tutorial_starts_after_naming_and_changes_nothing(server, browser):
             page.click('.tour-nav [data-act="tour-end"]')
             break
         page.click('[data-act="tour-next"]')
-    page.wait_for_function("() => !document.getElementById('tour')")
+    _until(page, "!document.getElementById('tour')", 30000)
     assert seen == {"table", "order", "pay"}
     assert page.evaluate("S.view") == "table" and page.evaluate("cartCount()") == 0
     assert page.evaluate("localStorage.getItem('festpos.outbox')") in (None, "[]")
@@ -340,7 +346,7 @@ def test_tutorial_starts_after_naming_and_changes_nothing(server, browser):
     page.click('[data-act="tour-start"]')
     page.wait_for_selector("#tour")
     page.go_back()
-    page.wait_for_function("() => !document.getElementById('tour')")
+    _until(page, "!document.getElementById('tour')", 30000)
     # automatisch nur, wenn eingestellt
     c.put("/api/admin/settings", auth=AUTH, json={"tutorial_auto": False})
     page.evaluate("loadBoot()")
@@ -367,7 +373,6 @@ def test_settings_short_with_advanced(server, browser):
         errs = _watch(page)
         page.goto(base + "/index.html")
         page.wait_for_selector('[data-act="digit"]')
-        from tests.test_browser_receipt import _until                # (dort wird diese Datei importiert)
         _until(page, "S.boot?.test?.enabled === true")              # Testmodus bekannt (die Tischwahl steht vorher)
         # Erstes Fenster: nur Name, Einführung, Testmodus und «Erweiterte Einstellungen» – kein Speichern
         page.click('[data-act="settings"]')
@@ -458,7 +463,7 @@ def test_every_visible_text_comes_from_language_file(pseudo_server, browser):
     problems: list[str] = []
     # ---- Bestell-App
     ctx, page, errs = _phone(browser, base, "Pseudohandy")
-    page.wait_for_function("() => document.querySelector('header h1').textContent.includes('⟦')")
+    _until(page, "document.querySelector('header h1').textContent.includes('⟦')", 30000)
     _check(page, "Tischwahl", problems)
     page.click('[data-act="settings"]')
     _check(page, "Einstellungen", problems)
@@ -600,8 +605,7 @@ def test_every_visible_text_comes_from_language_file(pseudo_server, browser):
     with page.expect_popup() as pop:
         page.click('a[href="/status.html"]')
     st = pop.value
-    st.wait_for_function("() => document.getElementById('state').textContent.includes('⟦') && document.querySelector('#printers .printer')",
-                         timeout=10000)
+    _until(st, "document.getElementById('state').textContent.includes('⟦') && document.querySelector('#printers .printer')", 10000)
     _check(st, "Statusanzeige", problems)
     st.click("[data-pi] >> nth=0")                                       # Pi antippen: Details, Knöpfe, Rückfrage
     st.wait_for_selector("#detail-sheet .panel")

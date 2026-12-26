@@ -51,6 +51,8 @@ document.addEventListener("click", async (e) => {
     showLogin(t("admin.login.logged_out_all")); return;
   }
   if (e.target.closest("[data-logout]")) {
+    const tok = TOKEN;                       // Token auch auf dem Server sperren (R62); scheitert das, gilt es bis zum Ablauf
+    if (tok) fetch("/api/admin/me/logout", { method: "POST", headers: { Authorization: "Bearer " + tok, "X-Festpos-UI": "1" } }).catch(() => {});
     forgetLogin(); clearInterval(refreshTimer); clearInterval(pairTimer);
     showLogin(t("admin.login.logged_out")); return;
   }

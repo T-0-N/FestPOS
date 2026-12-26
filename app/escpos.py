@@ -211,7 +211,8 @@ async def send_raw(addr: PrinterAddr, data: bytes, *,
     Antwortet der Drucker nicht (Modell ohne Echtzeit-Status, oder noch mit einem grossen Auftrag
     beschäftigt), wird über eine NEUE Verbindung gesendet: eine verspätete Antwort auf der ersten
     Verbindung könnte sonst beim Schliessen den Rest des Bons abschneiden (TCP-Reset).
-    Papierende während des Drucks lässt sich so nicht erkennen.
+    Papierende während des Drucks lässt sich so nicht erkennen – meldet der Drucker danach «Papier leer», markiert
+    print_service.paper_out_check die Bons kurz davor als «unklar» (R30).
     require_status (T15): Der Drucker hat früher schon geantwortet – schweigt er jetzt, wird NICHT gesendet
     (PrinterError «no_status»): ein Epson mit Werkseinstellung «Zustand BUSY = Offline oder Empfangspuffer voll»
     schweigt bei leerem Papier und nähme den Bon sonst in den Speicher.

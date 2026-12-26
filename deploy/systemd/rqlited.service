@@ -20,6 +20,13 @@ RestartSec=2
 LimitNOFILE=65536
 # Wird der Arbeitsspeicher knapp, beendet der Kernel zuerst anderes (Statusanzeige, Gästedienst) – die Datenbank zuletzt
 OOMScoreAdjust=-900
+# Härtung wie festpos.service (R111): keine neuen Rechte, kein /home und /root, /usr /boot /etc nur lesen, eigenes /tmp.
+# ProtectSystem=full statt strict: festpos-rqlited legt alte Daten und die Kopie im Einzelbetrieb neben
+# /var/lib/festpos/rqlite ab (/var bleibt schreibbar wie bisher, nur für den Benutzer festpos).
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

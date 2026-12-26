@@ -13,16 +13,18 @@ const staffOn = () => !!staffCfg().on;
 const staffPeople = () => staffCfg().people || [];
 const staffLen = () => staffCfg().pin_len || 4;          // Länge für neue PINs (Einstellung)
 // Länge der Tastatur: beim Anmelden die der eigenen PIN (bleibt, auch wenn die Einstellung inzwischen anders ist)
-const padLen = () => (SL.step === "pin" ? personOf(SL.id)?.pin_len : SL.step === "approvepin" ? personOf(SL.lead)?.pin_len
-  : null) || staffLen();
+const START_LEN = 6;                                     // Start-Code für die erste PIN (app/staff.py, R56)
+const padLen = () => (SL.step === "code" ? START_LEN : SL.step === "pin" ? personOf(SL.id)?.pin_len
+  : SL.step === "approvepin" ? personOf(SL.lead)?.pin_len : null) || staffLen();
 const staffValid = () => !!S.staff?.token && S.staff.exp > Date.now();
 const staffLead = () => staffOn() && staffValid() && S.staff.role === "lead";
 const ROLE_KEY = { service: "app.staff.role_service", storno: "app.staff.role_storno", lead: "app.staff.role_lead", gate: "app.staff.role_gate" };
 const LEAD_GRANTS = ["service", "storno", "gate"];        // was die Festleitung am Handheld vergeben darf
 const roleText = (r) => th(ROLE_KEY[r] || ROLE_KEY.service);
 const personOf = (id) => staffPeople().find((p) => p.id === id);
-// Anmelde-Bildschirm: Schritt (pick, pin, newpin, newpin2, enrol, wait, approve, approvepin), gewählte Person, Eingabe
-const SL = { step: "pick", id: null, pin: "", first: "", filter: "", msg: "", enrol: null, lead: null, busy: false };
+// Anmelde-Bildschirm: Schritt (pick, pin, code, newpin, newpin2, enrol, wait, approve, approvepin), gewählte Person,
+// Eingabe; code: geprüfter Start-Code (Person ohne PIN, geht mit der neuen PIN an den Pi)
+const SL = { step: "pick", id: null, pin: "", first: "", filter: "", msg: "", enrol: null, lead: null, busy: false, code: "" };
 let slFails = 0, slBlockedUntil = 0;
 
 // Gekannte Personen dieses Geräts (Wiederanmelden ohne Verbindung) – abgelaufene fallen weg
@@ -35,7 +37,7 @@ const staffRecent = () => store.get("staffRecent", []).filter((id) => personOf(i
 
 // ---------- Anmelde-Bildschirm (liegt über allem, wie die PIN-Sperre)
 function staffLockStart() {
-  SL.pin = ""; SL.first = ""; SL.msg = ""; SL.enrol = null; SL.lead = null; SL.filter = "";
+  SL.pin = ""; SL.first = ""; SL.msg = ""; SL.enrol = null; SL.lead = null; SL.filter = ""; SL.code = "";
   if (S.staff && personOf(S.staff.id)) { SL.step = "pin"; SL.id = S.staff.id; }
   else { SL.step = "pick"; SL.id = null; }
 }
@@ -43,7 +45,7 @@ function showStaffLock() {
   let el = $("#lock");
   if (!el) { el = document.createElement("div"); el.id = "lock"; el.className = "lock"; document.body.appendChild(el); }
   const title = { enrol: "app.staff.new_title", wait: "app.staff.wait_title", approve: "app.staff.approve_title",
-    approvepin: "app.staff.approve_title", newpin: "app.staff.newpin_title", newpin2: "app.staff.newpin_title" }[SL.step] || "app.staff.title";
+    approvepin: "app.staff.approve_title", code: "app.staff.newpin_title", newpin: "app.staff.newpin_title", newpin2: "app.staff.newpin_title" }[SL.step] || "app.staff.title";
   el.innerHTML = `<section class="view table-view">
     <header class="top lock-top">${logoImg()}<h1><i class="lock-ico">${ICON.lock}</i>${th(title)}</h1><span class="net" data-s="${S.net}"><i></i><span>${esc(S.boot?.cert?.name || "")}</span></span></header>
     ${slBody()}
@@ -52,7 +54,7 @@ function showStaffLock() {
 }
 function slBody() {
   switch (SL.step) {
-    case "pin": case "newpin": case "newpin2": case "approvepin": return slPadView();
+    case "pin": case "code": case "newpin": case "newpin2": case "approvepin": return slPadView();
     case "enrol": return slEnrolView();
     case "wait": return slWaitView();
     default: return slPickView();
@@ -95,10 +97,12 @@ function slPickView() {
 }
 function slPadView() {
   const who = SL.step === "approvepin" ? personOf(SL.lead) : SL.enrol ? { label: SL.enrol.name } : personOf(SL.id);
-  const label = SL.step === "newpin" ? t("app.staff.newpin") : SL.step === "newpin2" ? t("app.staff.newpin2")
-    : t("app.staff.pin_of", { name: who?.label || "?" });
+  const label = SL.step === "code" ? t("app.staff.code") : SL.step === "newpin" ? t("app.staff.newpin")
+    : SL.step === "newpin2" ? t("app.staff.newpin2") : t("app.staff.pin_of", { name: who?.label || "?" });
+  const hint = SL.step === "code" ? th("app.staff.code_hint")
+    : SL.step.startsWith("newpin") ? `${SL.code ? `${th("app.staff.code_ok")}<br>` : ""}${th("app.staff.newpin_hint", { count: staffLen() })}` : "";
   return `<div class="table-display"><span>${esc(label)}</span><output id="pinout" class="num pindots">${pinDots(SL.pin.length, padLen())}</output></div>
-    ${SL.step.startsWith("newpin") ? `<p class="sl-hint">${th("app.staff.newpin_hint", { count: staffLen() })}</p>` : ""}
+    ${hint ? `<p class="sl-hint">${hint}</p>` : ""}
     <div class="pad">
       ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-act="sl-d" data-d="${n}">${n}</button>`).join("")}
       <span></span><button data-act="sl-d" data-d="0">0</button>
@@ -141,7 +145,7 @@ function staffAct(act, b) {
       const p = personOf(+b.dataset.id);
       if (!p) return;
       buzz(8);
-      slGo(p.has_pin === false ? "newpin" : "pin", { id: p.id, enrol: null });
+      slGo(p.has_pin === false ? "code" : "pin", { id: p.id, enrol: null, code: "" });
       break;
     }
     case "sl-lead": buzz(8); slGo("approvepin", { lead: +b.dataset.id }); break;
@@ -176,7 +180,7 @@ document.addEventListener("keydown", (e) => {          // Kürzel eingetippt + E
   const m = slMatches();
   if (m.length === 1 || (m[0] && m[0].short.toLowerCase() === SL.filter.trim().toLowerCase())) {
     if (SL.step === "approve") slGo("approvepin", { lead: m[0].id });           // Freigabe: Festleitung gewählt
-    else slGo(m[0].has_pin === false ? "newpin" : "pin", { id: m[0].id });
+    else slGo(m[0].has_pin === false ? "code" : "pin", { id: m[0].id, code: "" });
   }
 });
 
@@ -190,6 +194,7 @@ async function slComplete() {
   const pin = SL.pin;
   if (SL.step === "pin") return staffLogin(SL.id, pin);
   if (SL.step === "approvepin") return slApprove(pin);
+  if (SL.step === "code") return slCheckCode(SL.id, pin);
   if (SL.step === "newpin") {
     if (weakPin(pin)) { SL.pin = ""; showStaffLock(); slMsg(t("app.staff.pin_weak")); buzz([80, 60, 80]); return; }
     slGo("newpin2", { first: pin });
@@ -222,8 +227,10 @@ async function staffLogin(id, pin) {
   if (Date.now() < slBlockedUntil) return slWrong(t("app.lock.wait"));
   const { r, j } = await slPost("/api/phone/staff/login", { id, pin });
   if (r?.ok) return staffLoggedIn(j, pin);
-  if (r?.status === 409 && j.detail?.code === "need_pin") { slGo("newpin", { id }); slMsg(slDetail(j, "")); return; }
-  if (r) return slWrong(slDetail(j, t("app.lock.wrong")));
+  if (r?.status === 409 && j.detail?.code === "need_pin") { slGo("code", { id, code: "" }); slMsg(slDetail(j, "")); return; }
+  // R82: Pi antwortet, kann aber nicht prüfen (Neustart, Leaderwechsel, kein Quorum: 5xx, 408) – wie ohne Verbindung.
+  // Entscheid: nicht bei 429 – das ist die Sperre nach falschen PINs, die der lokale Prüfwert nicht umgehen darf.
+  if (r && !(r.status >= 500 || r.status === 408)) return slWrong(slDetail(j, t("app.lock.wrong")));
   // ohne Verbindung: nur, wer innerhalb der Dauer schon an diesem Gerät angemeldet war
   const k = staffKnown()[id];
   if (k && await pbkdf2Hex(pin, k.salt, k.iter) === k.hash) {
@@ -234,10 +241,18 @@ async function staffLogin(id, pin) {
   if (slFails >= 5) { slBlockedUntil = Date.now() + 30000; slFails = 0; }
   slWrong(t(k ? "app.lock.wrong" : "app.staff.offline_first"));
 }
+// Start-Code prüfen (Person ohne PIN): erst danach die neue PIN, damit niemand eine fremde Person übernimmt (R56)
+async function slCheckCode(id, code) {
+  const { r, j } = await slPost("/api/phone/staff/check-code", { id, code });
+  if (SL.step !== "code" || SL.id !== id) return;          // inzwischen zurück oder andere Person: Antwort veraltet
+  if (r?.ok) return slGo("newpin", { id, code });
+  slWrong(r ? slDetail(j, t("app.staff.failed")) : t("app.staff.offline_first"));
+}
 async function slSetPin(id, pin) {
-  const { r, j } = await slPost("/api/phone/staff/set-pin", { id, pin });
+  const { r, j } = await slPost("/api/phone/staff/set-pin", { id, pin, code: SL.code });
   if (r?.ok) return staffLoggedIn(j, pin);
-  slGo("newpin", { id });
+  const again = j.detail?.code === "start_code";        // Code inzwischen ungültig (neuer erstellt, abgelaufen)
+  slGo(again ? "code" : "newpin", { id, ...(again ? { code: "" } : {}) });
   slMsg(r ? slDetail(j, t("app.staff.failed")) : t("app.staff.offline_first"));
 }
 // «Neu hier?»: Name und Kürzel prüfen, dann PIN zweimal
@@ -280,6 +295,16 @@ async function staffLoggedIn(j, pin) {
   if (first && S.boot?.tutorial_auto) setTimeout(() => { if (!S.tour && !S.locked) startTour(); }, 400);
 }
 // Person übernehmen: anderer Warenkorb (pro Person), Name im Kopf und auf dem Bon, Rechte neu vom Server
+// Der Pi nimmt den Ausweis nicht mehr (abgelaufen, gesperrt, Rolle geändert; Review 2026-12, R7): Anmeldung zeigen.
+// Die Person bleibt gewählt; was im Ausgang wartet, geht weiter. sent: der Ausweis dieser Anfrage – eine späte Antwort
+// zu einem älteren Ausweis sperrt eine inzwischen neue Anmeldung nicht.
+async function staffRejected(r, sent) {
+  let j = {};
+  try { j = await r.json(); } catch { /* egal */ }
+  if (j.detail?.code !== "staff_login" || (S.staff?.token || undefined) !== sent) return;
+  if (S.staff) { S.staff = { ...S.staff, exp: 0 }; store.set("staff", S.staff); }
+  lock();
+}
 function staffUse(person, offline) {
   const changed = S.staff?.id !== person.id;
   S.staff = person;
@@ -376,9 +401,17 @@ function openStaffPerson(p) {
     ${lead && !self ? `<p class="muted">${th("app.staff.lead_admin")}</p>` : `<div class="actions">
       ${!self ? `<div class="seg">${LEAD_GRANTS.map((r) => `<button data-act="st-role" data-id="${p.id}" data-v="${r}" aria-pressed="${p.role === r}">${roleText(r)}</button>`).join("")}</div>` : ""}
       <button class="alt" data-act="st-reset" data-id="${p.id}">${th("app.staff.reset")}</button>
+      ${!p.has_pin && p.state !== "pending" ? `<button class="alt" data-act="st-code" data-id="${p.id}">${th("app.staff.code_new")}</button>` : ""}
       ${!self ? `<button class="alt${p.state === "blocked" ? "" : " danger"}" data-act="${p.state === "blocked" ? "st-unblock" : "st-block"}" data-id="${p.id}">${th(p.state === "blocked" ? "app.staff.unblock" : "app.staff.block")}</button>` : ""}
     </div>`}
     <div class="actions"><button class="alt" data-act="st-admin">${th("app.common.back")}</button></div>`);
+}
+// Start-Code nach «PIN zurücksetzen» bzw. «Neuer Start-Code»: nur hier sichtbar, der Pi speichert ihn nicht lesbar
+function openStaffCode(p, code) {
+  openSheet(`<h2>${th("app.staff.code_for", { name: `${p.name} · ${p.short}` })}</h2>
+    <div class="table-display"><span>${th("app.staff.code")}</span><output class="num">${esc(String(code).replace(/^(\d{3})/, "$1 "))}</output></div>
+    <p class="muted">${th("app.staff.code_show")}</p>
+    <div class="actions"><button class="go" data-act="st-admin">${th("app.status.close")}</button></div>`);
 }
 const fmtWhen = (iso) => { try { return I18n.fmtTime(Date.parse(iso)); } catch { return iso; } };
 // Person hinzufügen (Festleitung): Name, Kürzel, Rolle – dann tippt die neue Person ihre PIN zweimal
@@ -420,7 +453,13 @@ async function stManage(id, action, role) {
   if (!r?.ok) { toast(r ? slDetail(j, t("app.staff.failed")) : t("app.staff.offline_first"), true); return false; }
   toast(t("app.common.saved"));
   loadBoot();
-  return true;
+  return j || {};
+}
+async function stCode(id, action) {                       // zurücksetzen bzw. neuer Code -> Code zeigen
+  const p = ST.list.find((x) => x.id === id), j = await stManage(id, action);
+  if (!j) return;
+  if (j.start_code && p) openStaffCode(p, j.start_code);
+  else openStaffAdmin();
 }
 async function staffMenuAct(act, b) {
   const id = b.dataset.id ? +b.dataset.id : null;
@@ -433,7 +472,8 @@ async function staffMenuAct(act, b) {
     case "st-person": { const p = ST.list.find((x) => x.id === id); if (p) openStaffPerson(p); break; }
     case "st-ok": if (await stManage(id, "approve")) openStaffAdmin(); break;
     case "st-reject": if (confirm(t("app.staff.reject_q"))) { if (await stManage(id, "reject")) openStaffAdmin(); } break;
-    case "st-reset": if (confirm(t("app.staff.reset_q"))) { if (await stManage(id, "reset")) openStaffAdmin(); } break;
+    case "st-reset": if (confirm(t("app.staff.reset_q"))) await stCode(id, "reset"); break;
+    case "st-code": await stCode(id, "code"); break;
     case "st-block": if (confirm(t("app.staff.block_q"))) { if (await stManage(id, "block")) openStaffAdmin(); } break;
     case "st-unblock": if (await stManage(id, "unblock")) openStaffAdmin(); break;
     case "st-role": if (await stManage(id, "role", b.dataset.v)) openStaffAdmin(); break;

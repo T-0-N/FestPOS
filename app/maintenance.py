@@ -534,6 +534,11 @@ async def delete_test_orders(request: Request, confirm: str = Query(..., descrip
         (f"DELETE FROM receipts WHERE test=1 AND order_uuid NOT IN (SELECT client_uuid FROM orders WHERE id IN ({busy}))", ()),
         (f"DELETE FROM order_items WHERE order_id IN ({test_ids}) AND order_id NOT IN ({busy})", ()),
         (f"DELETE FROM tips WHERE order_id IN ({test_ids}) AND order_id NOT IN ({busy})", ()),
+        # R58: die Nummer wird wieder vergeben (orders.id ohne AUTOINCREMENT) – was an ihr hängt, muss mit, sonst landen
+        # Kartenzahlung, Online-Bestellung oder Rechnung der Übung an der nächsten echten Bestellung
+        (f"DELETE FROM payrexx_payments WHERE order_id IN {gone}", ()),
+        (f"UPDATE gast_orders SET order_id=NULL WHERE order_id IN {gone}", ()),
+        (f"UPDATE invoices SET order_id=NULL WHERE order_id IN {gone}", ()),
         (f"DELETE FROM orders WHERE test=1 AND id NOT IN ({busy})", ()),
         ("DELETE FROM tab_payments WHERE tab_id IN (SELECT id FROM tabs WHERE test=1 AND id NOT IN "
          "(SELECT tab_id FROM orders WHERE tab_id IS NOT NULL))", ()),
@@ -544,7 +549,7 @@ async def delete_test_orders(request: Request, confirm: str = Query(..., descrip
         ("DELETE FROM selfuse_uses WHERE order_id NOT IN (SELECT id FROM orders)", ()),
         ("DELETE FROM voucher_uses WHERE order_id NOT IN (SELECT id FROM orders)", ()),
     ], transaction=True)
-    n = res[5 + len(_voucher_back(""))].rows_affected   # DELETE FROM orders (nach den Gutschein-Anweisungen)
+    n = res[8 + len(_voucher_back(""))].rows_affected   # DELETE FROM orders (nach den Gutschein-Anweisungen)
     if n:
         await db(lb.audit, rt.store, ledger.actor_of(request), "test_orders_delete", count=n)
     return {"deleted_orders": n}

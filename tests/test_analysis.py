@@ -87,3 +87,22 @@ def test_report_pdf_only_open_sections(client, shop):  # noqa: F811
 
 def test_report_pdf_without_closing(client):
     assert client.get("/api/admin/analysis/report.pdf", auth=AUTH).status_code == 404
+
+
+def test_closing_after_midnight_counts_for_the_evening_and_csv_is_safe(client, shop):  # noqa: F811
+    """R66: Festtag ab 06:00 – zwei Abschlüsse eines Abends (23:00 und 01:00) sind ein Festtag; Produktnamen im
+    Einkaufs-CSV mit Formel-Schutz."""
+    from app import core
+    st = core.rt.store
+    bier = shop["Bier 5dl"]
+    _order(client, [{"product_id": bier, "qty": 2}])
+    _close_on(client, "2026-06-12")
+    _order(client, [{"product_id": bier, "qty": 2}])
+    cid = client.post("/api/admin/closings", auth=AUTH, json={}).json()["id"]
+    st.execute("UPDATE closings SET period_to=?, created_at=? WHERE id=?", ("2026-06-13T01:00:00", "2026-06-13T01:05:00", cid))
+    d = client.get("/api/admin/analysis?year=2026", auth=AUTH).json()
+    assert [x["day"] for x in d["days"]] == ["2026-06-12"] and d["totals"]["days"] == 1
+    from app import analysis                                              # Namen kommen aus den Abschlüssen
+    d["products"][0]["name"] = "=HYPERLINK(1)"
+    lines = analysis.suggest_csv(d).decode("utf-8-sig").splitlines()
+    assert lines[1].startswith("'=HYPERLINK(1);"), lines

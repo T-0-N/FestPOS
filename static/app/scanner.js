@@ -80,7 +80,11 @@ async function startScan(mode = "qr") {
   }
   if (!detect && ean) { stopScan(); history.back(); toast(t("app.ean.unsupported"), true); return; }
   if (!detect) {                                              // Fallback: jsQR (lokal, kein Internet nötig)
-    await loadScript("/vendor/jsQR.js");
+    try { await loadScript("/vendor/jsQR.js"); } catch { /* unten gemeldet */ }
+    if (scan !== me || me.stop) return;                      // inzwischen geschlossen (oder ein neuer Scanner offen)
+    if (typeof window.jsQR !== "function") {                 // R14: offline nicht im Cache – nicht stumm offen bleiben
+      stopScan(); history.back(); toast(t("app.scan.no_reader"), true); return;
+    }
     const c = document.createElement("canvas"), ctx = c.getContext("2d", { willReadFrequently: true });
     detect = async () => {
       const w = video.videoWidth, h = video.videoHeight;
@@ -188,10 +192,16 @@ async function toggleTorch(btn) {
     btn.setAttribute("aria-pressed", scan.torch);
   } catch { toast(t("app.scan.no_light")); }
 }
+// Ein Laden pro Datei: ein zweiter Aufruf wartet auf dasselbe Laden (R14: vorher «fertig», bevor das Skript da war);
+// scheitert es, wird das Skript entfernt, damit ein späterer Versuch es nochmals holt
+const SCRIPTS = {};
 function loadScript(src) {
-  return new Promise((ok, fail) => {
-    if (document.querySelector(`script[src="${src}"]`)) return ok();
-    const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = fail;
-    document.head.appendChild(s);
-  });
+  if (!SCRIPTS[src]) {
+    SCRIPTS[src] = new Promise((ok, fail) => {
+      const s = document.createElement("script"); s.src = src; s.onload = ok;
+      s.onerror = () => { s.remove(); delete SCRIPTS[src]; fail(new Error(src)); };
+      document.head.appendChild(s);
+    });
+  }
+  return SCRIPTS[src];
 }

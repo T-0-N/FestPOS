@@ -245,6 +245,11 @@ def test_checklist_and_overview(client):
     ids = {i["id"] for i in rc["items"]}
     assert {"device_ca_key", "time", "secrets", "ledger_key"} <= ids
     assert {m["id"] for m in rc["manual"]} >= {"m_test", "m_orders", "m_try", "m_new"}
+    assert "m_payrexx" not in {m["id"] for m in rc["manual"]}                    # ohne Payrexx kein Punkt
+    _set("payrexx_enabled", "1")                                                # R79: mit Payrexx abgleichen
+    m = next(x for x in client.get("/api/admin/restore-check", auth=AUTH).json()["manual"] if x["id"] == "m_payrexx")
+    assert m["backup_at"] == rc["backup_at"]
+    _set("payrexx_enabled", "0")
     stats = client.get("/api/admin/stats", auth=AUTH).json()
     assert stats["restore"] is not None
     done = client.post("/api/admin/restore-check/done", auth=AUTH).json()
@@ -376,22 +381,30 @@ def test_helper_fetches_apk_from_stick(tmp_path):
     from app import fully
     stick = tmp_path / "stick"
     stick.mkdir()
-    (stick / "fully.apk").write_bytes(b"APK-VOM-STICK")
+    from tests.test_fully_apk import OTHER_CERT, apk_bytes
+    (stick / "fully.apk").write_bytes(apk_bytes(None, 100, {0x7109871A: [OTHER_CERT]}))
     env = _helper_env(tmp_path, tmp_path / "egal.db")
     (stick / "fully.json").write_text(json.dumps({"checksum": "falsch"}))
     assert _run_helper(env, "--apk-holen", str(stick)).returncode == 3          # Prüfsumme passt nicht
     (stick / "fully.json").write_text(json.dumps({"checksum": fully.apk_checksum(stick / "fully.apk"), "name": "x"}))
+    assert _run_helper(env, "--apk-holen", str(stick)).returncode == 3          # R34: fremd signiert
+    assert not (tmp_path / "fully" / "fully.apk").exists()
+    good = apk_bytes(None, 100)
+    (stick / "fully.apk").write_bytes(good)
+    (stick / "fully.json").write_text(json.dumps({"checksum": fully.apk_checksum(stick / "fully.apk"), "name": "x"}))
     assert _run_helper(env, "--apk-holen", str(stick)).returncode == 0
-    assert (tmp_path / "fully" / "fully.apk").read_bytes() == b"APK-VOM-STICK"
+    assert (tmp_path / "fully" / "fully.apk").read_bytes() == good
 
 
 def test_helper_never_follows_links_in_the_apk_folder(tmp_path):
     """Review 2026-11, S3: der APK-Ordner gehört dem Dienstbenutzer. Der root-Helfer schreibt dort nie über eine
     Verknüpfung und liest über keine (sonst käme der Inhalt einer fremden Datei auf den Stick)."""
     from app import fully
+    from tests.test_fully_apk import apk_bytes
     stick = tmp_path / "stick"
     stick.mkdir()
-    (stick / "fully.apk").write_bytes(b"APK-VOM-STICK")
+    good = apk_bytes(None, 100)
+    (stick / "fully.apk").write_bytes(good)
     (stick / "fully.json").write_text(json.dumps({"checksum": fully.apk_checksum(stick / "fully.apk"), "name": "x"}))
     env = _helper_env(tmp_path, tmp_path / "egal.db")
     apk_dir = tmp_path / "fully"
@@ -403,7 +416,7 @@ def test_helper_never_follows_links_in_the_apk_folder(tmp_path):
     (apk_dir / ".fully.apk.neu").symlink_to(fremd)
     assert _run_helper(env, "--apk-holen", str(stick)).returncode == 0
     assert fremd.read_bytes() == b"GEHEIM"
-    assert not (apk_dir / "fully.apk").is_symlink() and (apk_dir / "fully.apk").read_bytes() == b"APK-VOM-STICK"
+    assert not (apk_dir / "fully.apk").is_symlink() and (apk_dir / "fully.apk").read_bytes() == good
     # Quelle ist eine Verknüpfung: nichts davon kommt auf den Stick
     from app.store import SQLiteStore
     db = tmp_path / "quelle.db"

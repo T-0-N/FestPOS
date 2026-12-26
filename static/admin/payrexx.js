@@ -17,6 +17,21 @@ export function confirmUntested(box, v) {
 
 let P = null;
 export const payrexxState = () => P;                // für den Zustand im Titel der Karte (kassepage.js)
+// Stand der App «FestPOS Tap» mit dem Anfang des Zertifikats, mit dem sie signiert ist (R34)
+const fpShort = (fp) => (String(fp || "").slice(0, 16).toUpperCase().match(/.{1,4}/g) || []).join(" ");
+const apkHave = (apk) => th("admin.payrexx.apk_have", { version: apk.version || "?", node: String(apk.node || "").toUpperCase() })
+  + (apk.signer ? ` ${th("admin.payrexx.apk_signer", { fp: fpShort(apk.signer) })}` : "");
+// Hochladen; ist die APK mit einem anderen Zertifikat signiert als bisher (409 «apk_signer»), nur nach Rückfrage genau
+// dieses übernehmen – ein Wechsel heisst: anderer Herausgeber oder neu erstellter Schlüssel.
+async function uploadTap(fd) {
+  try { return await api("POST", "/payrexx/apk", fd); }
+  catch (e) {
+    const d = e.detail;
+    if (d?.code !== "apk_signer") { toast(e.message, true); return undefined; }
+    if (!confirm(t("admin.payrexx.signer_q", { old: fpShort(d.old), new: fpShort(d.new) }))) return undefined;
+    return guard(() => api("POST", `/payrexx/apk?signer=${encodeURIComponent(d.new)}`, fd));
+  }
+}
 export async function payrexxCard() {
   P = await api("GET", "/payrexx").catch(() => null);
   if (!P) return "";
@@ -31,7 +46,7 @@ export async function payrexxCard() {
     <label class="sw"><input type="checkbox" name="show_result" data-k="show_result" data-api="payrexx" data-type="bool" data-label="admin.payrexx.show_result" ${P.show_result ? "checked" : ""}><i aria-hidden="true"></i> ${th("admin.payrexx.show_result")}</label>
     <h3 style="margin-top:16px">${th("admin.payrexx.app_h")}</h3>
     <p class="hint">${th("admin.payrexx.app_hint")}</p>
-    <p id="prx-apk">${apk ? th("admin.payrexx.apk_have", { version: esc(apk.version || "?"), node: esc(String(apk.node || "").toUpperCase()) })
+    <p id="prx-apk">${apk ? apkHave(apk)
       : th("admin.payrexx.apk_none")}</p>
     <div class="form">
       <label>${th("admin.payrexx.apk_file")}<input type="file" id="prx-file" accept=".apk"></label>
@@ -49,10 +64,10 @@ export function bindPayrexx() {
     if (!file) return;
     const fd = new FormData();
     fd.append("file", file);
-    const r = await guard(() => api("POST", "/payrexx/apk", fd));
+    const r = await uploadTap(fd);
     e.target.value = "";
     if (!r) return;
-    $("#prx-apk").innerHTML = th("admin.payrexx.apk_have", { version: esc(r.version || "?"), node: esc(String(r.node || "").toUpperCase()) });
+    $("#prx-apk").innerHTML = apkHave(r);
     $("#prx-install").disabled = false;
     toast(t("admin.payrexx.apk_ok"));
   });
@@ -78,7 +93,7 @@ export async function tapCard() {
       <span class="status ${cls}">${esc(txt)}</span></summary>
     ${untestedBox(p)}
     <p class="hint">${th("admin.payrexx.app_hint")}</p>
-    <p id="ftap-apk">${apk ? th("admin.payrexx.apk_have", { version: esc(apk.version || "?"), node: esc(String(apk.node || "").toUpperCase()) })
+    <p id="ftap-apk">${apk ? apkHave(apk)
       : th("admin.payrexx.apk_none")}</p>
     ${p.enabled ? "" : `<p class="hint">${th("admin.tap.off_hint")}</p>`}
     <div class="form"><button type="button" class="btn" id="ftap-pick">${th("admin.tap.upload")}</button>
@@ -94,10 +109,10 @@ export function bindTap() {
     if (!file) return;
     const fd = new FormData();
     fd.append("file", file);
-    const r = await guard(() => api("POST", "/payrexx/apk", fd));
+    const r = await uploadTap(fd);
     e.target.value = "";
     if (!r) return;
-    $("#ftap-apk").innerHTML = th("admin.payrexx.apk_have", { version: esc(r.version || "?"), node: esc(String(r.node || "").toUpperCase()) });
+    $("#ftap-apk").innerHTML = apkHave(r);
     $("#ftap-install").disabled = false;
     $("#ftap .status").className = "status ok";
     $("#ftap .status").textContent = t("admin.tap.st_have", { version: r.version || "?" });

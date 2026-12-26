@@ -69,13 +69,13 @@ from . import ledger_base as lb
 from .core import (APP_VERSION, LOGIN_MAX_FAILS, LOGIN_WINDOW_S, PW_WARN_LEN, Config, RequestGate, Throttle,  # noqa: F401
                    admin, admin_allowed_from, cluster_info, db, current_user, emergency_problem,
                    security_warnings as core_warnings, idle_seconds, issue_session, log, login_name,
-                   login_throttle, login_user, logo_info, rt, admin_cert_needed)
+                   login_throttle, login_user, logo_info, rt, admin_cert_needed, spawn, via_cloudflare)
 from .devices import revoked_serials  # noqa: F401 – für Tests und Werkzeuge
 from .display import _display_cfg, _display_sync, _display_update  # noqa: F401
 from .i18n import t
-from .orders import OrderError, create_order, delivery_times, may_nachbuchen, pickup_printer_for, takeaway_enabled
+from .orders import OrderError, create_order, delivery_times, may_nachbuchen, pickup_printer_for, price_time, takeaway_enabled
 from .status import _status_data  # noqa: F401
-from .store import Store, StoreError, StoreUnavailable, open_store
+from .store import Store, StoreError, StoreUnavailable, StoreUnclear, open_store
 
 store: Store
 spooler: ps.PrintSpooler
@@ -84,30 +84,30 @@ monitor = rt.monitor
 
 def _tick() -> None:
     """Zusatz pro Durchlauf des Monitors: Bildschirm/Pi-Infos (system), MAC der Handys lernen, bei einem MAC-Wechsel
-    nachführen, DHCP-Zuteilungen und Drucker-Netz schreiben (devices, mac_change, dhcp, printer_net)."""
-    system_mod.tick()
-    devices.learn_macs()                         # feste IP ohne MAC: MAC vom Handy lernen, dann reservieren
-    mac_change.tick()                            # neue MAC bei bekanntem Zertifikat: Reservierung umschreiben (T4)
-    dhcp_mod.sync()
-    dhcp_mod.gateway_sync()                              # Gateway der Handhelds folgt dem Weg ins Internet
-    try:                                         # Drucker im eigenen VLAN: festpos-druckernetz richtet es ein
-        printer_net.sync()
-    except Exception:  # noqa: BLE001 – z.B. Datenbank kurz weg: die Aufgaben danach sollen trotzdem laufen
-        log.exception("Drucker-Netz nicht abgeglichen")
-    time_admin.tick()                            # Uhrzeit: von einem anderen Pi holen, Internet, USB (T2)
-    fully_apk.sync_tick()                        # Fully-APK von einem anderen Pi holen, wenn sie hier fehlt (T6)
-    _payrexx_tick()                              # offene Payrexx-Zahlungen nach 24 h abschliessen (T13)
-    _keep_tick()                                 # Internet dauerhaft (Seite «Internet», Schalter c) – jeder Pi
-    _tunnel_tick()                               # Tunnel zur QR-Bestellung nach der Verwaltung einrichten – jeder Pi
-    _secrets_tick()                              # Geheimnisse verschlüsseln, sobald alle Pi diese Version haben (#8)
-    try:                                         # Netz umziehen (#2): vorbereiten, umstellen, bestätigen – jeder Pi
-        umzug_mod.tick()
-    except Exception:  # noqa: BLE001 – Monitor darf nie stehen bleiben
-        log.exception("Netz umziehen: Takt gescheitert")
-    try:                                         # Gateway, DNS, Zeitserver: neuen Stand übernehmen – jeder Pi
-        gateway_mod.tick()
-    except Exception:  # noqa: BLE001 – Monitor darf nie stehen bleiben
-        log.exception("Gateway: Takt gescheitert")
+    nachführen, DHCP-Zuteilungen und Drucker-Netz schreiben (devices, mac_change, dhcp, printer_net).
+    Jeder Schritt läuft für sich: scheitert einer (z.B. Datenbank kurz weg), laufen die übrigen trotzdem (R63)."""
+    for name, step in (
+        ("Bildschirm/Pi-Infos", system_mod.tick),
+        ("MAC lernen", devices.learn_macs),              # feste IP ohne MAC: MAC vom Handy lernen, dann reservieren
+        ("MAC-Wechsel", mac_change.tick),                # neue MAC bei bekanntem Zertifikat: Reservierung umschreiben
+        ("DHCP", dhcp_mod.sync),
+        ("Gateway der Handhelds", dhcp_mod.gateway_sync),  # folgt dem Weg ins Internet
+        ("Drucker-Netz", printer_net.sync),              # Drucker im eigenen VLAN: festpos-druckernetz richtet es ein
+        ("Uhrzeit", time_admin.tick),                    # von einem anderen Pi holen, Internet, USB
+        ("Fully-APK", fully_apk.sync_tick),              # von einem anderen Pi holen, wenn sie hier fehlt
+        ("Payrexx", _payrexx_tick),                      # offene Payrexx-Zahlungen nach 24 h abschliessen
+        ("Internet dauerhaft", _keep_tick),              # Seite «Internet», Schalter c – jeder Pi
+        ("Tunnel", _tunnel_tick),                        # Tunnel zur QR-Bestellung nach der Verwaltung einrichten
+        ("Geheimnisse", _secrets_tick),                  # verschlüsseln, sobald alle Pi diese Version haben
+        ("Internet fürs Ausrollen", fully.share_expire),  # nach Ablauf der Frist aus (R102)
+        ("Netz umziehen", umzug_mod.tick),               # vorbereiten, umstellen, bestätigen – jeder Pi
+        ("Gateway", gateway_mod.tick),                   # Gateway, DNS, Zeitserver: neuen Stand übernehmen
+        ("Saison-Archiv", saison.tick),                  # altes Archiv löschen, wenn ein anderer Pi ein neueres hat
+    ):
+        try:
+            step()
+        except Exception:  # noqa: BLE001 – Monitor darf nie stehen bleiben
+            log.exception("Monitor: Schritt «%s» gescheitert", name)
 
 
 _payrexx_last = [0.0]
@@ -229,6 +229,7 @@ async def _start_services() -> None:
     monitor.start(status_mod._monitor_targets, status_mod._monitor_printers, cluster=len(Config.peers) > 1,
                   extra=_tick, printer_ok=spooler.mark_ok,
                   printer_seen=lambda pid: ps.mark_status_seen(rt.store, pid),
+                  printer_paper_out=lambda pid, at: ps.paper_out_check(rt.store, pid, at),
                   fully_cfg=fully.config, fully_here=lambda: spooler.is_leader,    # Fully: nur der Pi, der druckt
                   uplink_cfg=uplink_admin.config,                                   # Mobilfunk-Router: jeder Pi
                   cluster_info=lambda: rt.store.cluster_info(),                     # Zustand der Pi (Zwischenstand)
@@ -241,7 +242,7 @@ async def _start_services() -> None:
     firewall.start()                                         # Modus der Firewall an festpos-firewall (#10)
     rt.ready = True
     log.info("Datenbank bereit – FestPOS läuft")
-    asyncio.create_task(maintenance.after_setup())           # T11: Sprache, Sicherung aus der Ersteinrichtung
+    spawn(maintenance.after_setup(), "after-setup")          # T11: Sprache, Sicherung aus der Ersteinrichtung
 
 
 async def _wait_for_db_then_start() -> None:
@@ -250,7 +251,7 @@ async def _wait_for_db_then_start() -> None:
     n = 0
     while True:
         try:
-            await asyncio.to_thread(store.init_schema)
+            await asyncio.to_thread(store.init_schema, all_pis_current)
             break
         except Exception as e:  # noqa: BLE001 – weiter warten, nie still aufgeben
             if n % 10 == 0:
@@ -280,7 +281,7 @@ async def lifespan(_app: FastAPI):
                     "eintragen (gesperrt, sobald es einen eigenen Admin-Benutzer gibt)", PW_WARN_LEN)
     waiter = None
     try:
-        await asyncio.to_thread(store.init_schema)          # Datenbank schon da (Neustart der App, Tests)
+        await asyncio.to_thread(store.init_schema, all_pis_current)          # Datenbank schon da (Neustart der App, Tests)
     except StoreError:
         waiter = asyncio.create_task(_wait_for_db_then_start(), name="wait-db")
     else:
@@ -348,10 +349,22 @@ async def staff_gate(request: Request) -> Response | None:
     diese Anfrage merken – Rechte, offene Tische und Zahlungen fragen danach staff.current()."""
     staff_mod.set_current(None)
     token = request.headers.get(staff_mod.HEADER)
-    if token and rt.ready and request.url.path.startswith("/api/") and devices.via_phone(request):
+    path = request.url.path
+    if not token and rt.ready and staff_mod.login_needed(request.method, path) and devices.via_phone(request) and \
+            await db(staff_mod.mode_on, store):
+        # R7: ohne Ausweis keine Aktion, die es nur mit Verbindung gibt (die App zeigt dann die Anmeldung)
+        return JSONResponse({"detail": {"code": "staff_login", "text": t("err.staff.login_first")}}, status_code=401)
+    if token and rt.ready and path.startswith("/api/") and devices.via_phone(request):
         staff_mod.set_current(await db(staff_mod.resolve, store, token, devices.client_cert(request)))
-        if staff_mod.is_gate() and staff_mod.gate_forbidden(request.url.path):   # Rolle «Einlass»: nur prüfen
+        # Rolle «Einlass»: nur prüfen. Neue Bestellung (auch aus dem Ausgang): entscheidet die Route nach der Person,
+        # die sie aufgenommen hat – sonst lehnte eine eben angemeldete Person «Einlass» wartende Bestellungen ab
+        if staff_mod.is_gate() and staff_mod.gate_forbidden(request.url.path) and not (
+                request.method == "POST" and request.url.path == "/api/orders"):
             return JSONResponse({"detail": t("err.staff.gate_only")}, status_code=403)
+        if staff_mod.current() is None and staff_mod.login_needed(request.method, path) and \
+                await db(staff_mod.mode_on, store):              # Ausweis ungültig (abgelaufen, gesperrt, Rolle neu)
+            return JSONResponse({"detail": {"code": "staff_login", "text": t("err.staff.login_first")}},
+                                status_code=401)
     return None
 
 
@@ -366,11 +379,9 @@ async def revoked_gate(request: Request) -> Response | None:
 
 
 async def no_cloudflare(request: Request) -> Response | None:
-    """T22: Über den Cloudflare Tunnel darf nur der Gästedienst erreichbar sein; er reicht keine Cloudflare-Header weiter.
-    Kommt trotzdem eine solche Anfrage hier an, zeigt der Tunnel falsch (z.B. auf Port 8443) – dann alles sperren."""
-    if "cf-ray" in request.headers or "cf-connecting-ip" in request.headers:
-        log.warning("Anfrage über Cloudflare direkt an FestPOS (%s) – Tunnel muss auf localhost:8090 zeigen",
-                    request.url.path[:60])
+    """Zweite Schicht zu core.RequestGate (das Anfragen über Cloudflare schon vor der Anmeldung abweist): alles sperren,
+    falls die Reihenfolge der Middleware sich einmal ändert."""
+    if via_cloudflare(request):
         return JSONResponse({"detail": t("err.gast.forbidden")}, status_code=403)
     return None
 
@@ -409,6 +420,19 @@ async def admin_cert_gate(request: Request) -> Response | None:
     return None
 
 
+async def phone_certs_missing_gate(request: Request) -> Response | None:
+    """Gerätezertifikate an, device-ca.crt fehlt (app/serve.py): auf dem Handy-Port keine API ausser /api/health…
+    – sonst könnte jedes Gerät im WLAN bestellen (R52). Die Bestell-App selbst lädt und zeigt die Meldung."""
+    if not (Config.phone_certs_missing and Config.phone_port) or \
+            request.scope.get("server", (None, 0))[1] != Config.phone_port:
+        return None
+    path = request.scope.get("path") or request.url.path
+    if path.startswith("/api/") and not path.startswith("/api/health"):
+        return JSONResponse({"detail": t("err.phone.certs_missing"), "error_code": "phone_certs_missing"},
+                            status_code=503, headers={"X-Festpos-Blocked": "phone_certs_missing"})
+    return None
+
+
 async def not_ready_yet(request: Request) -> Response | None:
     """Bis die Datenbank bereit ist, beantworten nur /api/health… Anfragen (ehrliche 503 statt Fehlern)."""
     path = request.url.path
@@ -440,7 +464,7 @@ def security_headers(path: str, headers: MutableHeaders) -> None:
 
 
 # Reihenfolge wie früher die einzelnen Middleware-Schichten (aussen -> innen); die erste Antwort gilt
-GATES = (not_ready_yet, admin_cert_gate, admin_port_guard, no_cloudflare, revoked_gate, staff_gate, device_heartbeat)
+GATES = (phone_certs_missing_gate, not_ready_yet, admin_cert_gate, admin_port_guard, no_cloudflare, revoked_gate, staff_gate, device_heartbeat)
 
 
 class AppGates:
@@ -485,8 +509,13 @@ def _details_ok(request: Request) -> bool:
 
 @app.exception_handler(StoreUnavailable)
 async def _unavailable(request: Request, exc: StoreUnavailable):
-    log.warning("Datenbank nicht erreichbar: %s", exc)
-    body = {"detail": t("err.server.db_unavailable")}
+    """503 – das Handy sendet mit demselben Schlüssel nochmals. Unklar (Schreibbefehl gesendet, Antwort fehlt): eigener
+    Text, damit in der Verwaltung niemand blind wiederholt, was vielleicht schon gebucht ist."""
+    unclear = isinstance(exc, StoreUnclear)
+    log.warning("Datenbank %s: %s", "Antwort fehlt (unklar, ob geschrieben)" if unclear else "nicht erreichbar", exc)
+    body = {"detail": t("err.server.db_unclear" if unclear else "err.server.db_unavailable")}
+    if unclear:
+        body["unclear"] = True
     if _details_ok(request):
         body["error"] = str(exc)
     return JSONResponse(body, status_code=503)
@@ -505,12 +534,14 @@ def store_error_text(exc: StoreError, details: bool = True) -> str:
         return t(UNIQUE_TEXT.get(m.group(1), "err.common.exists"))
     if "FOREIGN KEY constraint failed" in msg:
         return t("err.common.reference")
+    if exc.is_setting_changed:
+        return t("err.common.changed_meanwhile")
     return t("err.common.store_failed", error=msg[:200]) if details else t("err.common.store_failed_short")
 
 
 @app.exception_handler(StoreError)
 async def _store_error(request: Request, exc: StoreError):
-    status = 409 if exc.is_unique_violation else 400
+    status = 409 if exc.is_unique_violation or exc.is_setting_changed else 400
     log.warning("Datenbank lehnt ab: %s", exc)
     return JSONResponse({"detail": store_error_text(exc, _details_ok(request))}, status_code=status)
 
@@ -532,6 +563,22 @@ async def health_leader():
     if spooler.is_leader and await db(store.is_leader):
         return {"leader": Config.node}
     raise HTTPException(503, t("err.server.not_leader"))
+
+
+@app.get("/api/health/quorum")
+async def health_quorum():
+    """keepalived track_script (chk_quorum): 200, solange dieser Knoten einen Raft-Leader sieht.
+    Ein abgeschnittener Pi hört die anderen nicht mehr und würde die VIP sonst selbst übernehmen (doppelte VIP)."""
+    if store.kind != "rqlite":
+        return {"leader": Config.node}
+    try:
+        status = await db(store.status)
+    except StoreError:
+        status = None
+    leader = cluster_mod.summarize(status, Config.node)["leader"]
+    if not leader:
+        raise HTTPException(503, t("err.server.no_quorum"))
+    return {"leader": leader}
 
 
 @app.get("/api/health/cluster")
@@ -761,6 +808,7 @@ class OrderIn(BaseModel):
     no_print: bool = False                                # «Nachbuchen ohne Bon»: war schon geliefert, keine Bons
     client_total: int | None = Field(default=None, ge=0, le=100_000_000)    # Total, das das Handy beim Kassieren zeigte
     client_at: int | None = None                          # Zeit am Handy (ms seit 1970), nur Info – unplausibel: None
+    client_sent: int | None = None                        # R25: Uhr des Handys beim Senden (Verzögerung = sent - at)
     depot_back: dict[int, int] | None = Field(default=None, max_length=20)   # F2: Depot zurück, verrechnet
     staff: str | None = Field(default=None, max_length=1200)   # Ausweis der Person, die bestellt hat (app/staff.py)
     takeaway: bool = False                                # T52: zum Mitnehmen (MWST-Satz beim Mitnehmen), nur wenn eingeschaltet
@@ -781,9 +829,26 @@ def client_time(ms: int | None) -> str | None:
 async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.phone_only)):
     name = o.device
     cert = devices.client_cert(request)                  # ausgerolltes Gerät (z.B. XCover101), neben dem App-Namen
-    if await db(staff_mod.gate_token, store, o.staff):    # Rolle «Einlass»: nur prüfen
-        raise HTTPException(403, t("err.staff.gate_only"))
+    async def rejected(msg: str) -> None:
+        """T42: jede Ablehnung auch im Protokoll – die Festleitung sieht sie, selbst wenn das Handy ausfällt."""
+        try:
+            await db(lb.audit, store, f"device:{lb.device_label(cert['name'] if cert else None, name) or '?'}",
+                     "order_rejected", uuid=o.client_uuid, table=o.table, reason=msg[:200], test=o.test,
+                     lines=sum(x.qty for x in o.lines))
+        except Exception:  # noqa: BLE001 – das Protokoll darf die Antwort (422) nicht ändern
+            log.warning("Ablehnung nicht protokolliert (%s)", o.client_uuid, exc_info=True)
+
+    # Review 2026-12, R3: Regelverstösse mit 422 («abgelehnt», blockiert den Ausgang nicht); 403 bleibt für Zertifikat
+    # und Sperre. Schon angenommen (Antwort verloren, nochmals gesendet): keine Regel mehr prüfen, sondern dieselbe
+    # Bestellung melden – sonst gälte sie am Handy als abgelehnt; anderer Inhalt bleibt abgelehnt (request_hash)
+    known = bool(await db(store.scalar, "SELECT 1 FROM orders WHERE client_uuid=?", ((o.client_uuid or "").strip(),)))
     who = await db(staff_mod.for_order, store, o.staff, cert)   # persönliche Anmeldung: wer hat sie aufgenommen
+    # Rolle «Einlass»: der Ausweis in der Bestellung oder die Person, unter der sie gebucht würde (ohne gültigen
+    # Ausweis die hier angemeldete)
+    if not known and (await db(staff_mod.gate_token, store, o.staff)
+                      or (who and await db(staff_mod.gate_id, store, who["id"]))):
+        await rejected(t("err.staff.gate_only"))
+        raise HTTPException(422, t("err.staff.gate_only"))
     # persönliche Anmeldung: wem ein neuer offener Tisch gehört – die Person der Bestellung, sonst die hier angemeldete,
     # sonst das Gerät; welche Person es beim Schreiben noch gibt, entscheidet der Schreibbefehl (tabs.order_stmts)
     here = staff_mod.current()
@@ -794,21 +859,14 @@ async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.pho
     print_test = True
     if o.test:
         cfg = await db(test_config)
-        if not cfg["enabled"]:
+        if not cfg["enabled"] and not known:
             raise HTTPException(422, t("err.order.test_off"))
         print_test = cfg["print"]
-    if cert and await db(lb.device_role, store, cert) == "status":           # «Nur Statusanzeige»: nie bestellen
-        raise HTTPException(403, t("err.order.status_only"))
-    async def rejected(msg: str) -> None:
-        """T42: jede Ablehnung auch im Protokoll – die Festleitung sieht sie, selbst wenn das Handy ausfällt."""
-        try:
-            await db(lb.audit, store, f"device:{lb.device_label(cert['name'] if cert else None, name) or '?'}",
-                     "order_rejected", uuid=o.client_uuid, table=o.table, reason=msg[:200], test=o.test,
-                     lines=sum(x.qty for x in o.lines))
-        except Exception:  # noqa: BLE001 – das Protokoll darf die Antwort (422) nicht ändern
-            log.warning("Ablehnung nicht protokolliert (%s)", o.client_uuid, exc_info=True)
+    if not known and cert and await db(lb.device_role, store, cert) == "status":   # «Nur Statusanzeige»: nie bestellen
+        await rejected(t("err.order.status_only"))
+        raise HTTPException(422, t("err.order.status_only"))                  # R3: abgelehnt, nicht festgehalten
 
-    if o.no_print and not await db(may_nachbuchen, store, cert):
+    if o.no_print and not known and not await db(may_nachbuchen, store, cert):
         await rejected(t("err.order.nachbuchen_forbidden"))
         raise HTTPException(422, t("err.order.nachbuchen_forbidden"))   # 422: landet bei «abgelehnt», blockiert nichts
     try:
@@ -820,6 +878,7 @@ async def post_order(o: OrderIn, request: Request, _: None = Depends(devices.pho
                        staff_id=who["id"] if who else None, tab_chain=chain or None,
                        no_print=o.no_print,
                        client_total=o.client_total, client_at=client_time(o.client_at),
+                       price_at=price_time(o.client_at, o.client_sent),
                        depot=True, depot_back=o.depot_back, takeaway=o.takeaway, counter=o.counter,
                        pickup_printer=await db(pickup_printer_for, store, cert["serial"] if cert else None)
                        if o.takeaway or o.counter else None)

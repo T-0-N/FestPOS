@@ -17,13 +17,16 @@ from __future__ import annotations
 
 import io
 import json
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from . import pdf_font  # noqa: F401  (Schrift für alle Zeichen in den PDFs, R67)
+from . import backup, maintenance, saison, secretbox
 from . import ledger_base as lb
-from .core import APP_VERSION, Config, admin, current_user, db, rt
+from .core import APP_VERSION, Config, admin, current_user, db, log, rt
 from .i18n import t
 from .store import Store, StoreError, now_iso
 
@@ -36,18 +39,26 @@ TABLES = ("print_jobs", "cancellation_items", "cancellations", "corrections", "o
           "payrexx_payments", "gast_refunds", "gast_orders", "kds_item_done", "kds_done", "invoices",
           "ticket_free", "ticket_seats", "ticket_reservations", "ticket_types", "ticket_shows", "order_items",
           "orders", "tabs", "closings", "audit_log", "staff", "passkey_used", "passkeys", "users", "message_seen",
-          "messages")
+          "messages", "customer_display", "ticket_void_codes", "kds_seen")      # R65: auch Kundenanzeige, Storno-Codes
 # Einstellungen des bisherigen Betreibers (genau oder als Anfang)
 SETTINGS = ("event_name", "vat_number", "receipt_header", "receipt_footer", "acct_accounts", "vat_report",
             "invoice_cfg", "invoice_no_floor", "receipt_no_floor", "operator_notice_ack", "season_last",
             "season_checked", "web_site", "web_image", "logo_image", "logo_plate", "gast_domain", "gast_instance",
             "gast_key_enc", "gast_tunnel_enc", "gast_open", "bon_logo_image", "first_steps_hidden",
-            "sign_from")
+            "sign_from", "backup_password_old", "backup_password_printed")
 PREFIXES = ("payrexx",)
-WORD = "ÜBERGEBEN"
+WORD_KEY = "admin.handover.word"                     # Bestätigungswort, je Sprache (R100)
 CHECK_TEXT = {"orders": "admin.handover.c_orders", "tabs": "admin.handover.c_tabs", "payrexx": "admin.handover.c_payrexx",
               "invoices": "admin.handover.c_invoices", "season": "admin.handover.c_season",
               "export": "admin.handover.c_export"}
+
+
+def confirm_ok(text: str) -> bool:
+    """Das Bestätigungswort in irgendeiner Sprache, Gross-/Kleinschreibung egal (Anzeige und Eingabe können in
+    verschiedenen Sprachen sein, z.B. Verwaltung auf Französisch, Server-Vorgabe Deutsch)."""
+    from . import i18n
+    words = {str(i18n.lookup(WORD_KEY, x["code"]) or "").strip().casefold() for x in i18n.available()} - {""}
+    return text.strip().casefold() in words
 
 
 def checks(store: Store) -> list[dict]:
@@ -118,6 +129,11 @@ def run_handover(store: Store, who: str | None, new_event: str) -> tuple[dict, b
     # Übergabeprotokoll und im Prüfungs-Paket des bisherigen Betreibers
     stmts.append(("INSERT INTO settings(key, value) VALUES ('sign_epoch', '1') ON CONFLICT(key) DO UPDATE SET "
                   "value=CAST(CAST(value AS INTEGER) + 1 AS TEXT)", ()))
+    # R65: neues Sicherungs-Passwort – das bisherige öffnet die Sicherungen des bisherigen Betreibers (auf dem Stick),
+    # mit ihm verschlüsselt der neue nichts; den neuen Wert druckt der neue Veranstalter aus (Wartung › Sicherung)
+    stmts += [secretbox.put_stmt(maintenance.PASSWORD, backup.new_password()),
+              ("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (maintenance.PASSWORD_AT, str(int(time.time()))))]
     if new_event:
         stmts.append(("INSERT INTO settings(key,value) VALUES ('event_name', ?)", (new_event,)))
     # erster Eintrag des neuen Protokolls: was übergeben wurde (ohne Personendaten)
@@ -130,6 +146,11 @@ def run_handover(store: Store, who: str | None, new_event: str) -> tuple[dict, b
         if "NOT NULL" in str(e):                            # seit der Prüfung gebucht: nichts gelöscht
             raise HTTPException(409, t("err.handover.changed")) from None
         raise
+    try:                                                # R65: ein nicht bestätigtes Saison-Archiv auf diesem Pi
+        saison._drop_archive()
+    except Exception:  # noqa: BLE001 – die Übergabe ist durch, das Protokoll muss trotzdem zurück
+        # bleibt das Archiv liegen, zeigt die Seite Saison es weiter an und es lässt sich dort verwerfen
+        log.exception("Übergabe: offenes Saison-Archiv nicht gelöscht")
     return res, pdf
 
 
@@ -191,7 +212,7 @@ def protocol_pdf(f: dict) -> bytes:
 async def handover_state():
     def run():
         f = facts(rt.store)
-        return {"checks": checks(rt.store), "event": f["event"], "count": f["count"], "word": WORD}
+        return {"checks": checks(rt.store), "event": f["event"], "count": f["count"], "word": t(WORD_KEY)}
     return await db(run)
 
 
@@ -203,8 +224,8 @@ class HandoverIn(BaseModel):
 @admin_router.post("/handover")
 async def handover(h: HandoverIn, request: Request):
     """Nur Admin, mit Bestätigung (kritische Aktion): löscht die Daten des bisherigen Betreibers -> Protokoll als PDF."""
-    if h.confirm.strip().upper() != WORD:
-        raise HTTPException(400, t("err.handover.word", word=WORD))
+    if not confirm_ok(h.confirm):
+        raise HTTPException(400, t("err.handover.word", word=t(WORD_KEY)))
     who = (current_user(request) or {}).get("name")
     f, data = await db(run_handover, rt.store, who, " ".join(h.new_event.split()))
     return Response(data, media_type="application/pdf",

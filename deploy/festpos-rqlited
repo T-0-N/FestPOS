@@ -30,6 +30,7 @@ JOIN_ATTEMPTS=${FESTPOS_RQ_JOIN_ATTEMPTS:-40}          # 40 x 3 s = 2 min, dann 
 JOIN_INTERVAL=${FESTPOS_RQ_JOIN_INTERVAL:-3s}
 PEER_WAIT=${FESTPOS_RQ_PEER_WAIT:-30}                   # so lange auf Antworten der anderen Pi warten
 CHECK=${FESTPOS_RQ_CHECK:-$(dirname "$0")/festpos-rqcheck.py}
+export FESTPOS_RQ_SPERRE=${FESTPOS_RQ_SPERRE:-/run/festpos/rqlite/kopie-behalten}   # Arbeitsspeicher (tmpfiles)
 
 # shellcheck source=festpos-conf.sh
 source "$(dirname "$0")/festpos-conf.sh"
@@ -75,6 +76,20 @@ if [ "$CLUSTER_SIZE" = 3 ] && festpos_rq_member "$DATA"; then
   esac
 fi
 
+# Notfall-Einzelbetrieb: vor dem Start eine Kopie der Daten (R107). Scheitert sie (Platz), trotzdem starten.
+KOPIE_INFO="keine Kopie vom Start (siehe Warnung beim Start)"
+if [ -e "$DATA/.festpos-einzelbetrieb" ]; then
+  rc=0; KOPIE=$(festpos_rq_kopie "$DATA") || rc=$?
+  case $rc in
+    0) echo "festpos-rqlited: Einzelbetrieb – Kopie der Daten in $KOPIE"
+       KOPIE_INFO="Kopie vom Start: $KOPIE" ;;
+    2) echo "festpos-rqlited: Einzelbetrieb – Kopie von vor dem alten Stand bleibt unverändert: $KOPIE"
+       KOPIE_INFO="Kopie von vor dem alten Stand: $KOPIE" ;;
+    *) echo "festpos-rqlited: WARNUNG – Einzelbetrieb ohne Kopie der Daten (kein Platz?)"
+       if [ -d "$DATA.einzelbetrieb-kopie" ]; then KOPIE_INFO="$KOPIE_INFO; ältere Kopie: $DATA.einzelbetrieb-kopie"; fi ;;
+  esac
+fi
+
 if festpos_rq_member "$DATA"; then
   echo "festpos-rqlited: Mitglied eines Clusters – Start ohne Join"
 elif [ -e "$FLAG" ]; then
@@ -113,11 +128,45 @@ print(s["raft"]["state"], leader, len(voters), ",".join(voters) or "-")' 2>/dev/
         if [ "$zustand" = Leader ] && [ "${stimmen:-0}" -ge 2 ]; then
           rm -f "$DATA/.festpos-einzelbetrieb"
           echo "festpos-rqlited: Einzelbetrieb beendet – ein anderer Pi ist wieder im Cluster"
+          if [ -d "$DATA.einzelbetrieb-kopie" ] && { [ -e "$DATA.einzelbetrieb-kopie/.behalten" ] ||
+               [ -e "$DATA/.festpos-kopie-behalten" ] || [ -e "$FESTPOS_RQ_SPERRE" ]; }; then
+            # Kopie von vor einem alten Stand: nie still löschen. Sperre wenn möglich an die Kopie binden (.behalten).
+            touch "$DATA.einzelbetrieb-kopie/.behalten" 2>/dev/null && rm -f "$DATA/.festpos-kopie-behalten" "$FESTPOS_RQ_SPERRE"
+            echo "festpos-rqlited: Kopie von vor dem alten Stand bleibt: $DATA.einzelbetrieb-kopie" \
+                 "(prüfen, dann von Hand löschen)"
+          else
+            # Regulär beendet: Kopie und eine übrige Sperre weg, damit ein späterer Einzelbetrieb frisch kopiert
+            rm -rf "$DATA.einzelbetrieb-kopie"
+            rm -f "$DATA/.festpos-kopie-behalten" "$FESTPOS_RQ_SPERRE"
+          fi
         elif [ "$zustand" = Follower ] && [ "$leader" != - ] && [[ ",$mitglieder," != *",$leader,"* ]]; then
           # Leader, der nicht einmal in der eigenen Mitgliederliste steht (also diesem Pi nie beigetreten ist):
           # ein alter Stand hat die Mehrheit übernommen
+          # Kopie nie mehr ersetzen. Scheitert das (Platte voll), umbenennen (braucht keinen Platz) – der Stopp
+          # unten läuft in jedem Fall (kein set -e-Abbruch in einer if-Bedingung).
+          if [ -d "$DATA.einzelbetrieb-kopie" ] && ! touch "$DATA.einzelbetrieb-kopie/.behalten" 2>/dev/null; then
+            # -T: gibt es .behalten schon (frühere Kopie), scheitert mv, statt die neue hineinzuschieben -> Sperre unten
+            if mv -T "$DATA.einzelbetrieb-kopie" "$DATA.einzelbetrieb-kopie.behalten" 2>/dev/null; then
+              KOPIE_INFO="${KOPIE_INFO/einzelbetrieb-kopie/einzelbetrieb-kopie.behalten}"
+              echo "festpos-rqlited: WARNUNG – Kopie nicht markierbar, umbenannt nach $DATA.einzelbetrieb-kopie.behalten"
+            elif touch "$DATA/.festpos-kopie-behalten" 2>/dev/null; then
+              # Sperre im Datenverzeichnis (dort schreibt rqlited ohnehin): dauerhaft, auch über einen Neustart des Pi
+              echo "festpos-rqlited: WARNUNG – Kopie weder markier- noch umbenennbar – gesperrt über" \
+                   "$DATA/.festpos-kopie-behalten (kein weiterer Start ersetzt sie)"
+            else
+              # Dateisystem nicht beschreibbar: Sperre im Arbeitsspeicher – kein weiterer Start ersetzt die Kopie.
+              # Sie hält nur bis zum Neustart des Pi (dauerhaft ginge nur auf der Platte, die gerade versagt).
+              if touch "$FESTPOS_RQ_SPERRE" 2>/dev/null; then
+                echo "festpos-rqlited: WARNUNG – Kopie weder markier- noch umbenennbar (Dateisystem?) – bleibt bis" \
+                     "zum Neustart des Pi gesperrt ($FESTPOS_RQ_SPERRE): vorher von Hand sichern"
+              else
+                echo "festpos-rqlited: WARNUNG – Kopie weder markier- noch umbenennbar, auch keine Sperre möglich" \
+                     "($FESTPOS_RQ_SPERRE): Kopie SOFORT von Hand sichern, solange sie nicht beschreibbar ist, ersetzt sie kein Start"
+              fi
+            fi
+          fi
           echo "festpos-rqlited: ACHTUNG – Pi $leader führt mit einem ÄLTEREN Stand. Datenbank wird gestoppt," \
-               "damit die Daten aus dem Einzelbetrieb nicht überschrieben werden."
+               "damit die Daten aus dem Einzelbetrieb nicht überschrieben werden ($KOPIE_INFO)."
           kill "$main" 2>/dev/null
           exit 0
         fi

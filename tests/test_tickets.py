@@ -13,6 +13,12 @@ from tests.test_ledger import _storno, shop  # noqa: F401 – Fixture
 DAY = (date.today() + timedelta(days=3)).isoformat()
 
 
+def festtag() -> str:
+    """Heutiger Festtag wie im Server (beginnt um 06:00): «heute» für Vorstellungen in den Tests."""
+    from app.tickets import festtag as f
+    return f()
+
+
 def _setup(client, **settings):
     s = {"enabled": True, "scope": "all", "devices": {}, "release_min": 15, "qr": True, "vat_code": "",
          "printer_id": 0, **settings}
@@ -187,7 +193,13 @@ def test_sell_counts_bon_check_storno(client, shop):  # noqa: F811
     assert ps.job_label({**jobs[0], "item_name": "Erwachsene"}).startswith("Ticket Erwachsene")
     # Einlass: einmal gültig, dann schon benutzt
     code = st.scalar("SELECT code FROM ticket_seats WHERE show_id=? AND seat='4'", (show["id"],))
-    assert client.post("/api/tickets/check", json={"code": f"festpos-ticket:{code}"}).json()["state"] == "valid"
+    # R10: Vorstellung in drei Tagen – nicht entwertet, bis die Kontrolle «Trotzdem einlassen» wählt
+    first = client.post("/api/tickets/check", json={"code": f"festpos-ticket:{code}"}).json()
+    assert first["state"] == "other_day" and first["today"] is False and first["day"] == DAY
+    assert client.post("/api/tickets/check", json={"code": code}).json()["state"] == "other_day"   # noch offen
+    assert client.post("/api/tickets/check", json={"code": f"festpos-ticket:{code}", "other_day": True}).json()["state"] == "valid"
+    assert any(e["action"] == "ticket_check" and e["details"].get("other_day")
+               for e in client.get("/api/admin/audit", auth=AUTH).json()["entries"])
     used = client.post("/api/tickets/check", json={"code": code}).json()
     assert used["state"] == "used" and used["seat"] == "4" and used["used_at"]
     assert client.post("/api/tickets/check", json={"code": "nix"}).json()["state"] == "unknown"
@@ -354,6 +366,7 @@ def test_review_124_server(client, shop):  # noqa: F811
     assert d["seats"] == ["a1"] and d["taken"]["a1"]["s"] == "sold"
     # «Ä1» und «ä1»: wie SQLite NOCASE zwei Plätze – Anzeige, Verkauf, Reservation und UNIQUE sind sich einig
     seats = [{"label": "Ä1", "x": 60, "y": 100, "w": 50, "h": 50}, {"label": "ä1", "x": 120, "y": 100, "w": 50, "h": 50}]
+    seats.append({"label": "a1", "x": 180, "y": 100, "w": 50, "h": 50})             # verkauft: bleibt im Plan (R68)
     assert client.put(f"/api/admin/plan/areas/{area['id']}", auth=AUTH, json={"seats": seats}).status_code == 200
     assert _sell(client, show, ["Ä1"]).status_code == 200
     rid = client.post("/api/tickets/reservations", json={"show_id": show["id"], "name": "U", "seats": ["ä1"]})
@@ -432,3 +445,73 @@ def test_xlsx_sparse_sheet_is_bounded():
         assert e.value.status_code == 413
     finally:
         tickets.MAX_XLSX_CELLS = old
+
+
+def test_show_still_today_after_midnight(client, shop, monkeypatch):  # noqa: F811
+    """Vorstellung vom Samstagabend: um 00:30 am Sonntag gilt sie noch als heute (Festtag ab 06:00) – Abendkasse und
+    Einlass gehen weiter; erst um 06:00 ist sie vorbei."""
+    from datetime import datetime as real_dt
+
+    from app import main, selfuse, tickets
+    show = _setup(client)
+    sat = date.fromisoformat(DAY)
+    main.store.execute("UPDATE ticket_shows SET day=?, time='21:30' WHERE id=?", (sat.isoformat(), show["id"]))
+
+    def at(hh: int, mm: int):
+        class _Now(real_dt):
+            @classmethod
+            def now(cls, tz=None):
+                return real_dt(sat.year, sat.month, sat.day, hh, mm) + timedelta(days=1)
+        monkeypatch.setattr(selfuse, "datetime", _Now)
+
+    at(0, 30)
+    assert tickets.festtag() == sat.isoformat()
+    r = _sell(client, show, ["1"])
+    assert r.status_code == 200, r.text
+    code = main.store.scalar("SELECT code FROM ticket_seats WHERE show_id=? AND seat='1'", (show["id"],))
+    res = client.post("/api/tickets/check", json={"code": code}).json()
+    assert res["state"] == "valid" and res["today"] is True
+    at(6, 0)
+    assert tickets.festtag() == (sat + timedelta(days=1)).isoformat()
+    assert _sell(client, show, ["2"]).status_code == 409                          # jetzt vorbei
+
+
+def test_plan_with_taken_seats_is_not_cut_or_deleted(client, shop):  # noqa: F811
+    """R68: Ein eigener Plan verliert keine reservierten oder verkauften Plätze einer kommenden Vorstellung."""
+    show = _setup(client)
+    plan = client.post("/api/admin/plan/areas", auth=AUTH, json={"name": "Saal R68", "kind": "ticket"}).json()
+    area = next(a for a in plan["areas"] if a["name"] == "Saal R68")
+    url = f"/api/admin/plan/areas/{area['id']}"
+    seats = [{"label": f"B{n}", "x": n * 60, "y": 100, "w": 50, "h": 50} for n in range(1, 4)]
+    assert client.put(url, auth=AUTH, json={"seats": seats}).status_code == 200
+    client.put(f"/api/admin/tickets/shows/{show['id']}", auth=AUTH, json={"area_id": area["id"]})
+    assert client.post("/api/tickets/reservations", json={"show_id": show["id"], "name": "M", "seats": ["B2"]}).status_code == 200
+    r = client.put(url, auth=AUTH, json={"seats": [seats[0], seats[2]]})               # B2 fiele weg
+    assert r.status_code == 409 and "B2" not in r.json()["detail"] and show["day"] in r.json()["detail"]
+    renamed = [{**s, "label": s["label"].lower()} for s in seats]                       # Gross/Klein wie im Plan egal
+    assert client.put(url, auth=AUTH, json={"seats": renamed + [{"label": "B9", "x": 0, "y": 0, "w": 50, "h": 50}]}).status_code == 200
+    assert client.delete(url, auth=AUTH).status_code == 409
+    client.put(f"/api/admin/tickets/shows/{show['id']}", auth=AUTH, json={"closed": True})   # vorbei: Plan darf weg
+    assert client.delete(url, auth=AUTH).status_code == 200
+
+
+def test_table_with_taken_seat_stays_in_the_plan(client, shop):  # noqa: F811
+    """R68 auch für Tische: «Aus dem Plan nehmen» oder in einen anderen Bereich verschieben geht nicht, solange eine
+    kommende Vorstellung den Tisch als Platz belegt hat."""
+    from app import main
+    show = _setup(client)
+    client.post("/api/admin/tables", auth=AUTH, json={"labels": ["T68a", "T68b"]})
+    ids = {r["label"]: r["id"] for r in main.store.query("SELECT id, label FROM tables WHERE label LIKE 'T68%'")}
+    plan = client.post("/api/admin/plan/areas", auth=AUTH, json={"name": "Garten R68"}).json()
+    plan = client.post("/api/admin/plan/areas", auth=AUTH, json={"name": "Halle R68"}).json()
+    garten = next(a for a in plan["areas"] if a["name"] == "Garten R68")["id"]
+    halle = next(a for a in plan["areas"] if a["name"] == "Halle R68")["id"]
+    pos = [{"id": ids[x], "x": 10, "y": 10, "w": 50, "h": 50} for x in ("T68a", "T68b")]
+    assert client.put(f"/api/admin/plan/areas/{garten}", auth=AUTH, json={"tables": pos}).status_code == 200
+    client.put(f"/api/admin/tickets/shows/{show['id']}", auth=AUTH, json={"area_id": garten})
+    assert client.post("/api/tickets/reservations", json={"show_id": show["id"], "name": "M", "seats": ["T68a"]}).status_code == 200
+    r = client.put(f"/api/admin/plan/areas/{garten}", auth=AUTH, json={"remove": [ids["T68a"]]})
+    assert r.status_code == 409
+    r = client.put(f"/api/admin/plan/areas/{halle}", auth=AUTH, json={"tables": [pos[0]]})   # in die Halle verschieben
+    assert r.status_code == 409 and main.store.scalar("SELECT area_id FROM tables WHERE id=?", (ids["T68a"],)) == garten
+    assert client.put(f"/api/admin/plan/areas/{garten}", auth=AUTH, json={"remove": [ids["T68b"]]}).status_code == 200

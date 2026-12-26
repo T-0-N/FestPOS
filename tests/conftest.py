@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import atexit
 import os
 import shutil
 import socket
@@ -51,15 +52,16 @@ for _k, _v in (("FESTPOS_RTC_DIR", _ZEIT / "rtc"), ("FESTPOS_CHRONYC", "/nonexis
     if _k not in os.environ or (_ERBE and os.environ[_k].startswith(_ERBE)):
         os.environ[_k] = str(_v)
 os.environ["FESTPOS_TEST_ORDNER"] = str(_ZEIT)
+atexit.register(shutil.rmtree, _ZEIT, ignore_errors=True)     # jeder Prozess räumt seinen Ordner auf (R132)
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
-    """In der CI (FESTPOS_ALLE_TESTS=1) darf kein Test still wegfallen, nur weil rqlited oder Chromium fehlt."""
+    """In der CI (FESTPOS_ALLE_TESTS=1) darf kein Test still wegfallen, nur weil rqlited, Chromium oder nft fehlt."""
     outcome = yield
     rep = outcome.get_result()
     if os.environ.get("FESTPOS_ALLE_TESTS") == "1" and rep.skipped and \
-            any(w in str(rep.longrepr) for w in ("rqlited", "Chromium")):
+            any(w in str(rep.longrepr) for w in ("rqlited", "Chromium", "nft")):
         rep.outcome = "failed"
 
 

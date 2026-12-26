@@ -42,13 +42,16 @@ def issue(ca_cert, ca_key, name: str, days: int = DEFAULT_DAYS,
     Abtippen; über Fully (app/fully.py) ein langes, das niemand eingeben muss."""
     key = ec.generate_private_key(ec.SECP256R1())
     now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)       # Toleranz für falsche Uhren
+    # gültig ab Beginn der CA: lief die Uhr beim Ausstellen vor, nimmt der Pi das Zertifikat nach dem Zurückstellen
+    # trotzdem an (sonst erst, wenn die echte Zeit das falsche Datum erreicht). Das Ende bleibt «jetzt + days».
+    start = min(now, ca_cert.not_valid_before_utc)
     serial = x509.random_serial_number()
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name),
                          x509.NameAttribute(NameOID.ORGANIZATION_NAME, "FestPOS Gerät")])
     cert = (x509.CertificateBuilder()
             .subject_name(subject).issuer_name(ca_cert.subject)
             .public_key(key.public_key()).serial_number(serial)
-            .not_valid_before(now).not_valid_after(now + dt.timedelta(days=days + 1))
+            .not_valid_before(start).not_valid_after(now + dt.timedelta(days=days + 1))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.KeyUsage(digital_signature=True, key_encipherment=False, content_commitment=False,
                                          data_encipherment=False, key_agreement=False, key_cert_sign=False,

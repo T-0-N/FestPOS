@@ -141,8 +141,8 @@ def test_compare_lists_payments(client, shop):  # noqa: F811
 
 
 def test_refund_of_split_order_listed_per_kind(client, shop):  # noqa: F811
-    """Storno einer Bestellung mit Teilzahlungen (Karte und bar): die Rückzahlung steht anteilig pro Zahlart in der
-    Liste (wie in der Auswertung), die Teile ergeben zusammen den Storno."""
+    """Storno einer Bestellung mit Teilzahlungen (Karte und bar): die Rückzahlung steht pro Zahlart in der Liste wie in
+    der Auswertung – zuerst gegen Bargeld (R18), die Teile ergeben zusammen den Storno."""
     import uuid
 
     from app import core, ledger
@@ -154,9 +154,9 @@ def test_refund_of_split_order_listed_per_kind(client, shop):  # noqa: F811
                   client_uuid=str(uuid.uuid4()), bons=False)                                    # 6.50 zurück
     card = [x["cents"] for x in ab.kasse_payments(core.rt.store, "card") if x["ref"] == f"#{oid}"]
     cash = [x["cents"] for x in ab.kasse_payments(core.rt.store, "cash") if x["ref"] == f"#{oid}"]
-    assert card == [650, -325] and cash == [650, -325]
+    assert card == [650] and cash == [650, -650]
     by = ledger.open_summary(core.rt.store)["by_payment"]
-    assert dict(by)["card"] == sum(card) and dict(by)["cash"] == sum(cash)
+    assert dict(by)["card"] == sum(card) and dict(by).get("cash", 0) == sum(cash)
 
 
 def test_match_many_and_equal_times():
@@ -173,3 +173,29 @@ def test_match_many_and_equal_times():
     t0 = time.monotonic()
     m = ab.match(pays, kasse)
     assert m["matched"] == 10_000 and m["only_kasse_n"] == 0 and time.monotonic() - t0 < 5
+
+
+def test_refund_shares_follow_booking_order_not_local_time(monkeypatch):
+    """Zwei Stornos einer Bestellung mit Teilzahlungen in der Nacht der Zeitumstellung (02:00–02:59 zweimal): die
+    Anteile pro Zahlart hängen an der Reihenfolge der Buchung (id), nicht an der Ortszeit ohne Zone."""
+    from app import ledger
+
+    def rows(t1: str, t2: str) -> dict:
+        return {"orders": [{"id": 1, "payment": "cash", "tab_id": None, "total_cents": 1000}],
+                "order_pay": [{"order_id": 1, "payment": "card", "amount_cents": 100, "created_at": "2026-10-25T01:00:00"},
+                              {"order_id": 1, "payment": "cash", "amount_cents": 900, "created_at": "2026-10-25T01:00:01"}],
+                "tab_pay": [],
+                "cancels": [{"id": 1, "order_id": 1, "amount_cents": 5, "created_at": t1},
+                            {"id": 2, "order_id": 1, "amount_cents": 5, "created_at": t2}]}
+
+    def refunds(t1: str, t2: str) -> dict[str, list[int]]:
+        monkeypatch.setattr(ledger, "_open_rows", lambda store: rows(t1, t2))
+        out = {}
+        for kind in ("card", "cash"):
+            by_at = {x["at"]: x["cents"] for x in ab.kasse_payments(None, kind) if x["cents"] < 0}
+            out[kind] = [by_at.get(t1, 0), by_at.get(t2, 0)]                # pro Storno 1, 2
+        return out
+
+    plain = refunds("2026-10-25T02:10:00", "2026-10-25T02:50:00")
+    assert sum(plain["card"]) + sum(plain["cash"]) == -10
+    assert refunds("2026-10-25T02:50:00", "2026-10-25T02:10:00") == plain   # 2. Storno nach der Umstellung

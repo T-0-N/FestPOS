@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 import os
 
-from . import i18n, ledger, monitor as monitor_mod, print_service as ps, receipts
+from . import i18n, ledger, monitor as monitor_mod, print_service as ps
 from .core import LOCAL_HOSTS, Config, admin, db, rt
 from .escpos import PrinterAddr, query_status
 from .i18n import t
@@ -149,12 +149,11 @@ async def jobs(status: str | None = None, limit: int = Query(200, ge=1, le=2000)
 @admin_router.post("/jobs/{jid}/reprint")
 async def job_reprint(jid: int, request: Request):
     try:
-        new = await db(ps.reprint, rt.store, jid)
+        new = await db(ps.reprint, rt.store, jid, ledger.actor_of(request))   # Quittung: Original oder KOPIE (R134)
     except ps.JobBusy as e:
         raise HTTPException(409, str(e)) from None
     if not new:
         raise HTTPException(404)
-    await db(receipts.on_reprint, rt.store, jid, new, ledger.actor_of(request))     # Quittung: Original oder KOPIE
     pid = await db(rt.store.scalar, "SELECT printer_id FROM print_jobs WHERE id=?", (new,))
     rt.spooler.notify(pid)
     return {"job_id": new}

@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 
 from tests.test_browser_p4 import AUTH, _open_table, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_receipt import _until  # noqa: E402
 
 PHONE = {"X-Test-Cert": "XCover 1", "X-Test-Client": "192.168.55.101"}
 PC = {"X-Test-Client": "192.168.55.50"}
@@ -63,17 +64,17 @@ def test_payment_off_optional_required(server, browser):  # noqa: F811
     # Pflicht: «Nächste Bestellung» erst mit Zahlart
     c.put("/api/admin/settings", auth=AUTH, json={"payment_mode": "required"})
     page.evaluate("loadBoot()")
-    page.wait_for_function("() => S.boot.payment_mode === 'required'")
+    _until(page, "S.boot.payment_mode === 'required'", 30000)
     _order(page, "7")
     assert "need" in page.get_attribute("#payrow", "class")
     page.click('[data-act="done"]')
     assert page.locator(".pay-view").count() == 1 and "Zahlart" in page.inner_text(".toast")
     page.click('[data-act="pay-kind"][data-v="twint"]')
-    page.wait_for_function("() => !document.querySelector('#payrow').classList.contains('need')")
-    page.wait_for_function("() => !payq.length")
+    _until(page, "!document.querySelector('#payrow').classList.contains('need')", 30000)
+    _until(page, "!payq.length", 30000)
     assert _last(c)["payment"] == "twint"
     page.click('[data-act="pay-kind"][data-v="card"]')               # umentscheiden geht bis zum Abschluss
-    page.wait_for_function("() => !payq.length")
+    _until(page, "!payq.length", 30000)
     assert _last(c)["payment"] == "card"
     page.click('[data-act="done"]')
     page.wait_for_selector('[data-act="digit"]')
@@ -92,11 +93,11 @@ def test_payment_waits_offline_and_goes_with_order(server, browser):  # noqa: F8
     _order(page, "8")
     page.route("**/api/orders/payment", lambda r: r.fulfill(status=503, body="{}"))
     page.click('[data-act="pay-kind"][data-v="cash"]')
-    page.wait_for_function("() => payq.length === 1 && JSON.parse(localStorage.getItem('festpos.payq')).length === 1")
+    _until(page, "payq.length === 1 && JSON.parse(localStorage.getItem('festpos.payq')).length === 1", 30000)
     assert _last(c)["payment"] is None
     page.unroute("**/api/orders/payment")
     page.evaluate("flushPay()")
-    page.wait_for_function("() => !payq.length")
+    _until(page, "!payq.length", 30000)
     assert _last(c)["payment"] == "cash"
     page.click('[data-act="done"]')
     # Bestellung selbst noch im Ausgang: Zahlart geht mit der Bestellung mit
@@ -126,7 +127,7 @@ def test_phone_storno_only_with_role(server, browser):  # noqa: F811
     page.click('[data-act="done"]')
     c.put("/api/admin/devices/role", auth=AUTH, json={"name": "XCover 1", "role": "storno"})
     page.evaluate("loadBoot()")
-    page.wait_for_function("() => S.boot.can_storno === true")
+    _until(page, "S.boot.can_storno === true", 30000)
     page.click('[data-act="history"]')
     page.click(".hist button >> nth=0")
     page.click('[data-act="storno"]')
@@ -190,7 +191,7 @@ def test_admin_orders_storno_and_closing(server, browser):  # noqa: F811
     page.click('.side [data-page="orders"]')
     page.wait_for_selector(".ordtbl")
     page.fill("#ordq", "#" + str(oid))
-    page.wait_for_function("() => document.querySelectorAll('.ordtbl [data-order]').length === 1")
+    _until(page, "document.querySelectorAll('.ordtbl [data-order]').length === 1", 30000)
     page.click(f'[data-order="{oid}"]')
     page.wait_for_selector("dialog[open] #ordform")
     page.select_option("#ordpay", "card")
@@ -370,7 +371,7 @@ def test_links_between_app_admin_and_status(server, browser):  # noqa: F811
     k = kiosk.new_page()
     kerrs = _watch(k)
     k.goto(base + "/status.html")
-    k.wait_for_function("() => document.getElementById('k-orders').textContent !== '0' || document.querySelector('#printers .printer')")
+    _until(k, "document.getElementById('k-orders').textContent !== '0' || document.querySelector('#printers .printer')", 30000)
     k.wait_for_timeout(500)
     assert k.locator("#jump").is_hidden()
     assert not kerrs, kerrs
@@ -405,7 +406,6 @@ def test_status_on_phone_one_column_orders_last(server, browser):  # noqa: F811
 def test_closing_with_tips(server, browser):  # noqa: F811
     """Trinkgeld im Tagesabschluss: eigene Karte (pro Zahlart, Total fürs Personal), Spalte pro Handy, Karte mit
     Trinkgeld vorausgefüllt, «Trinkgeld ausbezahlt (bar)» zählt im Bargeld laut Kasse mit."""
-    from tests.test_browser_receipt import _until
     base, c = server
     c.put("/api/admin/settings", auth=AUTH, json={"tips_enabled": True})
     pids = {p["name"]: p["id"] for p in c.get("/api/bootstrap").json()["products"]}

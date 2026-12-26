@@ -145,6 +145,7 @@ def test_t65_pi_screen_view(client, shop, tmp_path, monkeypatch):  # noqa: F811
 def test_t65_monitor_only_station_and_seen(client, shop):  # noqa: F811
     """E4: Station «nur Monitor» ohne Adresse anlegen (mit Adresse prüft der Server weiter), Statusabfrage gibt es keine,
     nicht auf der Statusanzeige; der Monitor meldet sich (nicht die Abholanzeige)."""
+    from fastapi.testclient import TestClient
     from app import kds, main
     assert client.post("/api/admin/printers", auth=AUTH, json={"name": "Grill", "host": ""}).status_code == 422
     r = client.post("/api/admin/printers", auth=AUTH, json={"name": "Grill", "host": "", "monitor_only": True})
@@ -157,7 +158,12 @@ def test_t65_monitor_only_station_and_seen(client, shop):  # noqa: F811
     kds._seen_written.clear()
     client.get(f"/api/kds?station={gid}&ansicht=abholen", auth=AUTH)
     assert not kds.monitor_alive(main.rt.store, gid)
-    client.get(f"/api/kds?station={gid}", auth=AUTH)
+    client.get(f"/api/kds?station={gid}", auth=AUTH)                 # R29: Verwaltung sieht kurz hin – kein Monitor
+    assert not kds.monitor_alive(main.rt.store, gid)
+    pi = TestClient(client.app, client=("127.0.0.1", 50000))
+    pi.get(f"/api/kds?station={gid}", auth=AUTH)                       # am Pi, aber angemeldet: Verwaltung
+    assert not kds.monitor_alive(main.rt.store, gid)
+    pi.get(f"/api/kds?station={gid}")                                  # Bildschirm am Pi: Monitor offen
     assert kds.monitor_alive(main.rt.store, gid)
     pr = _printers(client)
     assert client.put(f"/api/admin/printers/{gid}", auth=AUTH, json={"name": "Grill", "host": "", "monitor_only": False,

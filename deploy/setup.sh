@@ -4,7 +4,7 @@
 # Voraussetzungen: Pi 4 oder Pi 5, Raspberry Pi OS Lite 64-bit, Internet (nur für dieses Setup),
 #                  dieses Projekt nach /home/<user>/festpos kopiert.
 # Aufruf:          sudo bash deploy/setup.sh            Erstinstallation oder Update (Daten bleiben)
-#                  sudo bash deploy/setup.sh --image    zusätzlich Datenbank leeren (Master-Image zum Klonen)
+#                  --image (nur im Image-Bau mit pi-gen): zusätzlich Datenbank leeren
 #
 # Danach: sudo reboot – ohne festpos.conf startet der Pi in die Ersteinrichtung im Browser (T11).
 # Image (T12): pi-gen ruft dieses Skript im chroot mit FESTPOS_CHROOT=1 auf (deploy/pi-gen/) – dann wird nichts
@@ -24,6 +24,13 @@ step() { echo; echo "==> $*"; }
 CHROOT=${FESTPOS_CHROOT:-}                  # 1: im Image-Bau (pi-gen), kein laufendes systemd
 [ "$(id -u)" = 0 ] || { echo "Bitte mit sudo ausführen"; exit 1; }
 [ "$(uname -m)" = "aarch64" ] || { echo "Nur 64-bit Raspberry Pi OS (aarch64) wird unterstützt"; exit 1; }
+# --image nur im Image-Bau (R53): Auf einem benutzten Pi leerte es nur die Datenbank – Saison-Archiv mit Gastdaten,
+# Schlüssel, Leases und festpos.conf kämen in jeden Klon. Ein sauberes Image baut deploy/pi-gen, eine Ersatzkarte
+# schreibt die Verwaltung (Geräte & Netz › Pi › SD-Karte schreiben, mit karte-ohne.txt).
+if [ "${1:-}" = "--image" ] && [ -z "$CHROOT" ]; then
+  echo "--image gibt es nur im Image-Bau (deploy/pi-gen/build.sh). Ersatzkarte: Verwaltung › Pi › SD-Karte schreiben."
+  exit 1
+fi
 
 step "Pakete installieren"
 apt-get update
@@ -135,7 +142,7 @@ bash "$SRC/deploy/festpos-kiosk.sh" --vorbereiten || echo "WARNUNG: Statusanzeig
 systemctl enable fake-hwclock-load.service fake-hwclock-save.timer 2>/dev/null || true
 systemctl disable --now systemd-timesyncd 2>/dev/null || true
 
-# Datenbank NUR beim Erstellen eines Master-Images zum Klonen leeren (sudo bash setup.sh --image).
+# Datenbank NUR beim Bau des Images leeren (pi-gen: setup.sh --image im chroot, siehe oben).
 # Ein normaler Aufruf (Erstinstallation oder Update) lässt alle Daten unangetastet.
 if [ "${1:-}" = "--image" ]; then
   step "Master-Image säubern (Datenbank wird geleert)"

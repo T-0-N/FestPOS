@@ -69,6 +69,7 @@ def _dummy() -> None:
 _RULES = """
 GET /api/admin/me base
 POST /api/admin/me/password base
+POST /api/admin/me/logout base
 POST /api/admin/me/logout-all base
 POST /api/admin/me/refresh base
 POST /api/admin/me/confirm base
@@ -156,6 +157,7 @@ GET /api/admin/tabs tabs
 GET /api/admin/staff devices tabs
 POST /api/admin/staff devices
 PUT /api/admin/staff/{id} devices
+POST /api/admin/staff/{id}/start-code devices
 DELETE /api/admin/staff/{id} devices
 DELETE /api/admin/staff devices
 GET /api/admin/tabs/{id} tabs
@@ -276,6 +278,8 @@ _CRITICAL = """
 POST /api/admin/handover
 DELETE /api/admin/me/passkeys/{id}
 POST /api/admin/update/upload
+POST /api/admin/fully/apk
+POST /api/admin/payrexx/apk
 POST /api/admin/update/start
 POST /api/admin/update/rollback
 POST /api/admin/update/retry
@@ -306,6 +310,7 @@ POST /api/admin/umzug/start
 POST /api/admin/umzug/bestaetigen
 POST /api/admin/umzug/zurueck
 POST /api/admin/umzug/ca-key
+DELETE /api/admin/gast/tunnel
 """
 CRITICAL_SETTINGS = frozenset({"admin_cert_only", "admin_idle_minutes", "totp_required_roles", "net_keep",
                                "net_updates", "net_phones"})

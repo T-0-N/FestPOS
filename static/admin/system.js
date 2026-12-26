@@ -124,7 +124,7 @@ function piPage(n, system) {
     <div class="card"><h3>${th("admin.system.state")}</h3><div class="pi-dl2">
       <dl class="pi-kv">${row("admin.overview.reachable", `<span class="status ${n.reachable ? "ok" : "bad"}">${th(n.reachable ? "admin.common.yes" : "admin.common.no")}</span>
           · ${th(n.leader ? "admin.overview.leader" : "admin.overview.standby")}`)}
-        ${row("admin.system.model", esc(i.model || "–"))}${row("admin.system.os", esc([i.os, i.kernel && `Kernel ${i.kernel}`].filter(Boolean).join(" · ") || "–"))}
+        ${row("admin.system.model", esc(i.model || "–"))}${row("admin.system.os", esc([i.os, i.kernel && t("admin.system.kernel", { version: i.kernel })].filter(Boolean).join(" · ") || "–"))}
         ${row("admin.system.version", esc(i.version || "–"))}${row("admin.system.uptime", esc(fmtUptime(i.boot)))}</dl>
       <dl class="pi-kv">${row("admin.system.temp", i.temp != null ? `${esc(i.temp)} °C` : "–")}
         ${row("admin.system.disk", esc(of(i.disk_free, i.disk_total)))}${row("admin.system.ram", esc(of(i.ram_free, i.ram_total)) + (i.ram_low != null ? ` <span class="hint">· ${th("admin.system.ram_low", {

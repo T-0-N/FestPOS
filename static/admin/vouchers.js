@@ -48,7 +48,12 @@ export function bindVouchers() {
     if (kind() === "value" && !value) return toast(t("err.voucher.value"), true);
     const body = { kind: kind(), value_cents: value || 0, product_id: kind() === "product" ? Number(f.product.value) : null,
       count: Number(f.count.value) || 1, note: f.note.value.trim(), valid_until: f.valid.value };
-    const r = await guard(() => api("POST", "/vouchers", body), t("admin.voucher.created"));
+    const go = e.submitter || $("button[type=submit]", f);
+    if (go?.disabled) return;                              // R98: kein zweiter Satz bei Doppelklick
+    if (go) go.disabled = true;
+    let r;
+    try { r = await guard(() => api("POST", "/vouchers", body), t("admin.voucher.created")); }
+    finally { if (go) go.disabled = false; }
     if (r) document.dispatchEvent(new CustomEvent("festpos:extras"));
   });
   $("#vall")?.addEventListener("change", (e) => $$("[data-vsel]:not(:disabled)").forEach((c) => { c.checked = e.target.checked; }));

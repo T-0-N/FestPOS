@@ -7,6 +7,7 @@ Nichts davon beeinflusst Bestellen oder Drucken.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import re
@@ -219,11 +220,12 @@ class Monitor:
     # -- Hintergrund-Prüfung ----------------------------------------------------
     def start(self, get_targets, get_printers, cluster: bool, extra=None, printer_ok=None,
               fully_cfg=None, fully_here=None, uplink_cfg=None, cluster_info=None, printers_here=None,
-              peers=None, printers_legacy=None, printer_seen=None) -> None:
+              peers=None, printers_legacy=None, printer_seen=None, printer_paper_out=None) -> None:
         self._get_targets, self._get_printers, self._cluster = get_targets, get_printers, cluster
         self._extra = extra                       # zusätzlich pro Durchlauf (z. B. Bildschirm-Einstellung)
         self._printer_ok = printer_ok             # Drucker meldet wieder "alles ok" (z.B. Papier nachgefüllt)
         self._printer_seen = printer_seen         # Drucker hat die Statusabfrage beantwortet (T15, Datenbank)
+        self._printer_paper_out = printer_paper_out   # Papier leer: Bons kurz davor sind unklar (R30, Datenbank)
         # Drucker fragt nur der Pi ab, der druckt (sonst stören sich Abfrage und Senden an Port 9100). Die anderen Pi
         # holen den Stand bei ihm ab (peers, /api/internal/node) – nicht über die Datenbank (T9). printers_legacy:
         # Stand aus der Datenbank, solange während eines Updates noch ein alter druckender Pi ihn dort ablegt.
@@ -441,6 +443,22 @@ class Monitor:
             for pid, r in self.printers.items():
                 if r.get("ok"):
                     self._printer_ok(pid)
+        if here and getattr(self, "_printer_paper_out", None):
+            out = {pid for pid, r in self.printers.items() if r.get("paper_out")}
+            new, self._paper_out = out - getattr(self, "_paper_out", set()), out   # nur beim Wechsel auf «leer»
+            todo = self.__dict__.setdefault("_paper_todo", {})   # Drucker -> Zeiten der Wechsel (bis die Prüfung klappt)
+            for pid in new:
+                todo.setdefault(pid, []).append(dt.datetime.now())
+            for pid, ats in list(todo.items()):
+                for at in list(ats):                       # jede Meldung mit ihrem eigenen Zeitfenster
+                    try:
+                        await asyncio.to_thread(self._printer_paper_out, pid, at)
+                        ats.remove(at)
+                    except Exception:              # noqa: BLE001 – darf den Monitor nie stoppen; nächste Runde nochmals
+                        log.exception("Papierende: Bons nicht geprüft")
+                        break
+                if not ats:
+                    del todo[pid]
         if here and getattr(self, "_printer_seen", None):
             for p, r in zip(printers_q, results[n:n + len(printers_q)]):
                 if r.get("answered") and not p.get("status_seen"):

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FestPOS Tap</string>
+    <string name="wait">Pajamaint in cuors … tegner la carta o il telefonin vi da l\'apparat.</string>
+    <string name="report">Il resultat vain annunzchà a FestPOS …</string>
+    <string name="no_payrexx">L\'app da Payrexx manca – installar «Payrexx Tap to Pay» dal Play Store.</string>
+    <string name="invalid">Clom na valabel – ingün pajamaint cumanzà. Verifichar il pajamaint in FestPOS.</string>
+    <string name="not_reported">FestPOS nu ha retschavü o nu ha tut incunter il resultat – verifichar il pajamaint in FestPOS e til confermar a man scha necessari.</string>
+</resources>

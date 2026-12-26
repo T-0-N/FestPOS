@@ -107,11 +107,23 @@ function restoreRejected(id) {
   for (const l of r.lines || []) {
     const pr = productById(l.product_id);
     if (!pr) { missing += l.qty; continue; }
-    const when = isLater(l.when) ? l.when : null, opts = l.options || [], note = l.note || "";
-    const key = lineKey(pr.id, opts, note, when);
-    const c = S.cart[key] || { pid: pr.id, q: 0, opts, note, when };
+    // R80: nach Gewicht mit dem gesendeten Gewicht zurück; ohne Gewicht (oder inzwischen anders eingestellt) fehlt sie
+    const g = pr.by_weight ? +l.grams || 0 : 0;
+    if (!!pr.by_weight !== !!l.grams || (pr.by_weight && !g)) { missing += l.qty; continue; }
+    const when = isLater(l.when) ? l.when : null, opts = g ? [] : l.options || [], note = g ? "" : l.note || "";
+    const key = lineKey(pr.id, opts, note, when, g);
+    const c = S.cart[key] || { pid: pr.id, q: 0, opts, note, when, ...(g ? { g } : {}) };
     c.q = Math.min(999, c.q + l.qty);
     S.cart[key] = c;
+  }
+  // R80: verrechnete Depot-Rückgabe wieder dazu (nur Arten, die es noch gibt)
+  const saved = Object.entries(r.depot_back || {}).filter(([, q]) => q > 0);
+  const back = saved.filter(([k]) => depotKind(k));
+  saved.forEach(([k, q]) => { if (!depotKind(k)) missing += q; });   // Depot-Art weg oder Depot aus: als fehlend melden
+  if (back.length) {
+    const b = { ...(S.depotBack || {}) };
+    back.forEach(([k, q]) => { b[k] = Math.min(999, (b[k] || 0) + q); });
+    S.depotBack = b; saveDepot();
   }
   // ausverkauft / nicht genug: gleich anpassen, damit die Bestellung nicht nochmals abgelehnt wird
   S.check = { problems: r.stock || [] };

@@ -11,6 +11,7 @@ Die Fachlogik ist so geschrieben, dass sie damit auskommt (Subqueries, RETURNING
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import logging
@@ -21,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 from urllib.parse import urlparse
 
 from .backup import no_wal as _no_wal
@@ -343,6 +344,8 @@ MIGRATIONS = [
     "ALTER TABLE tab_payments ADD COLUMN staff_id INTEGER",
     "ALTER TABLE tab_payments ADD COLUMN staff TEXT",
     "ALTER TABLE staff ADD COLUMN pin_len INTEGER",
+    "ALTER TABLE staff ADD COLUMN start_hash TEXT",          # Review 2026-12, R56: Start-Code für die erste PIN
+    "ALTER TABLE staff ADD COLUMN start_until REAL",
     "ALTER TABLE closings ADD COLUMN sig TEXT",              # T50: Signatur des Abschlusses (ledger_base.sign_closing)
     "ALTER TABLE products ADD COLUMN allergens TEXT",        # T56: Allergene (app/produktinfo.py)
     "ALTER TABLE products ADD COLUMN min_age INTEGER",       # T57: Altersgrenze
@@ -457,6 +460,11 @@ class StoreError(Exception):
     def is_unique_violation(self) -> bool:
         return "UNIQUE constraint failed" in str(self)
 
+    @property
+    def is_setting_changed(self) -> bool:
+        """setting_cas: die Einstellung hat inzwischen jemand anderes geändert."""
+        return SETTING_CHANGED in str(self)
+
 
 class StoreUnavailable(StoreError):
     """Keine Mehrheit / Knoten nicht erreichbar – Schreiben aktuell unmöglich."""
@@ -491,6 +499,27 @@ def nocase(s: str) -> str:
 def schema_statements() -> list[str]:
     text = re.sub(r"--[^\n]*", "", SCHEMA.read_text(encoding="utf-8"))
     return [s.strip() for s in re.split(r";\s*\n", text) if s.strip()]
+
+
+SETTING_CHANGED = "NOT NULL constraint failed: settings.value"
+
+
+def setting_cas(key: str, value: str, base: str | None) -> tuple[str, tuple]:
+    """Einstellung nur schreiben, wenn sie noch so ist wie gelesen (base; "" = fehlt). Sonst schlägt die Anweisung
+    fehl (StoreError.is_setting_changed): zwei Pi oder zwei Tabs überschreiben einander keine Änderungen. base None:
+    ohne Vergleich."""
+    if base is None:
+        return ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value))
+    return ("INSERT INTO settings(key,value) VALUES (?, (SELECT ? WHERE COALESCE((SELECT value FROM settings "
+            "WHERE key=?), '') = ?)) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value, key, base))
+
+
+def schema_version() -> str:
+    """Prüfsumme über schema.sql und MIGRATIONS: ändert sich mit jeder Änderung am Schema (R60)."""
+    h = hashlib.sha256(SCHEMA.read_bytes())
+    h.update("\n".join(MIGRATIONS).encode())
+    return h.hexdigest()[:16]
 
 
 class Store:
@@ -530,15 +559,33 @@ class Store:
     def execute(self, sql: str, params: Params = ()) -> Result:
         return self.batch([(sql, params)], transaction=False)[0]
 
-    def init_schema(self) -> None:
-        self.batch([(s, ()) for s in schema_statements()], transaction=True)
-        for sql in MIGRATIONS:                       # für Datenbanken aus älteren Versionen
-            try:
-                self.execute(sql)
-            except StoreError as e:
-                if "duplicate column" not in str(e):
-                    raise
-        from . import device_ids                    # Geräte-ID nachtragen (T1) – wiederholbar
+    def init_schema(self, all_current: Callable[[], bool] | None = None) -> None:
+        """Tabellen und Spalten anlegen. Steht der Stand dieser Version schon in der Datenbank (schema_version), fällt
+        das weg: sonst liefen bei jedem Start über hundert Schreibbefehle über Raft (R60). Eine ältere Datenbank oder
+        eine eingespielte Sicherung hat einen anderen Stand und bekommt alles.
+        all_current (main: laufen alle Pi diese Version?): solange ein Pi eine ältere Version meldet, läuft alles und
+        der Stand wird nicht gesetzt – die wiederholbaren Migrationen holen nach, was ein alter Pi noch bucht (T37)."""
+        version = schema_version()
+        try:
+            current = all_current is None or all_current()
+        except Exception:  # noqa: BLE001 – im Zweifel alles ausführen
+            current = False
+        try:
+            done = current and self.scalar("SELECT value FROM settings WHERE key='schema_version'") == version
+        except StoreError:                           # neue Datenbank: noch keine Tabelle settings
+            done = False
+        if not done:
+            self.batch([(s, ()) for s in schema_statements()], transaction=True)
+            for sql in MIGRATIONS:                   # für Datenbanken aus älteren Versionen
+                try:
+                    self.execute(sql)
+                except StoreError as e:
+                    if "duplicate column" not in str(e):
+                        raise
+            if current:
+                self.execute("INSERT INTO settings(key,value) VALUES ('schema_version',?) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (version,))
+        from . import device_ids                    # Geräte-ID nachtragen (T1) – wiederholbar, schreibt nur bei Bedarf
         device_ids.backfill(self)
         _rename_old_takeaway_table(self)
 
@@ -547,7 +594,7 @@ class Store:
         if v is not None and key in _secret_keys():                     # Geheimnis: verschlüsselt abgelegt (#8)
             from . import secretbox
             v = secretbox.unseal(key, v)
-            if v is None:                                              # verschlüsselt, aber nicht lesbar
+            if v is None:                   # verschlüsselt, aber nicht lesbar: Übersicht meldet es (secretbox.unreadable)
                 logging.getLogger("festpos").warning("Einstellung %s nicht lesbar (anderes CLUSTER_SECRET?)", key)
         return default if v is None else v
 
@@ -712,7 +759,8 @@ class RqliteStore(Store):
                 raw = resp.read()
                 self._local.used = time.monotonic()
                 if resp.status >= 500:                 # kein Leader, Timeout, Leaderwechsel: vorübergehend
-                    raise StoreUnavailable(f"rqlite HTTP {resp.status}: {raw[:160]!r}")
+                    # Schreibbefehl: kann trotzdem übernommen sein (z.B. Leader verloren beim Bestätigen) -> unklar
+                    raise (StoreUnclear if write else StoreUnavailable)(f"rqlite HTTP {resp.status}: {raw[:160]!r}")
                 if resp.status >= 400:
                     raise StoreError(f"rqlite HTTP {resp.status}: {raw[:200]!r}")
                 return json.loads(raw) if raw else {}
@@ -733,13 +781,16 @@ class RqliteStore(Store):
 
     # -- Store-API ---------------------------------------------------------
     @staticmethod
-    def _top_error(data: dict) -> None:
+    def _top_error(data: dict, write: bool = False) -> None:
         """Fehler auf oberster Ebene der Antwort = Cluster-Problem (Leaderwechsel, Weiterleitung, Timeout),
-        nicht das SQL. Deshalb vorübergehend: die App sendet später nochmals."""
+        nicht das SQL. Deshalb vorübergehend: die App sendet später nochmals. Bei einem Schreibbefehl ist dann offen, ob
+        er übernommen wurde (z.B. «leadership lost while committing log»): StoreUnclear – nochmals nur mit demselben
+        Schlüssel oder nach erneutem Lesen (T36)."""
+        cls = StoreUnclear if write else StoreUnavailable
         if "error" in data:
-            raise StoreUnavailable(f"rqlite: {data['error']}")
+            raise cls(f"rqlite: {data['error']}")
         if not data.get("results"):
-            raise StoreUnavailable("rqlite: Antwort ohne Ergebnis")
+            raise cls("rqlite: Antwort ohne Ergebnis")
 
     def query(self, sql, params=()):
         data = self._request("POST", f"/db/query?level={self.read_level}", [[sql, *params]])
@@ -754,7 +805,7 @@ class RqliteStore(Store):
             return []
         path = "/db/execute?transaction" if transaction else "/db/execute"
         data = self._request("POST", path, [[sql, *params] for sql, params in stmts])
-        self._top_error(data)
+        self._top_error(data, write=True)
         out = []
         for i, res in enumerate(data["results"]):
             if "error" in res:

@@ -24,7 +24,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import backup, fully, fully_apk, i18n, printer_net, update as update_mod
+from . import backup, fully, fully_apk, i18n, ledger_base as lb, printer_net, update as update_mod
 from .core import APP_VERSION, Config, Throttle, admin, cluster_info, db, log, require_cluster_secret, rt
 from .display import _display_cfg, _display_nodes, _display_sync, _display_update, screen_in_use
 
@@ -400,11 +400,13 @@ async def system_power(p: PowerIn, request: Request):
     from .ledger import actor_of
 
     def run():
-        rt.store.execute("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                         (NOTICE_KEY, json.dumps({"action": p.action, "token": token, "at": at, "nodes": targets,
-                                                  # T32: ganzes System (alle Pi oder der einzige) – nur dann die Handys
-                                                  "all": set(targets) == set(all_nodes), "phones": bool(cmd),
-                                                  "by": actor_of(request)})))
+        rt.store.batch([
+            ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+             (NOTICE_KEY, json.dumps({"action": p.action, "token": token, "at": at, "nodes": targets,
+                                      # T32: ganzes System (alle Pi oder der einzige) – nur dann die Handys
+                                      "all": set(targets) == set(all_nodes), "phones": bool(cmd),
+                                      "by": actor_of(request)}))),
+            lb.audit_stmt(actor_of(request), "system_power", what=p.action, nodes=",".join(targets), phones=p.phones)])
         for n in targets:
             _display_update(n, power={"action": p.action, "token": token, "at": at})
         if Config.node in targets:
@@ -429,16 +431,17 @@ async def system_power_cancel(request: Request):
             cur = _display_cfg(node).get("power") or {}
             if cur.get("token") == n["token"]:
                 _display_update(node, power={**cur, "cancelled": True})
-        rt.store.execute("DELETE FROM settings WHERE key=?", (NOTICE_KEY,))
+        rt.store.batch([("DELETE FROM settings WHERE key=?", (NOTICE_KEY,)),
+                        lb.audit_stmt(actor_of(request), "system_power_cancel", what=n.get("action"))])
         if Config.node in (n.get("nodes") or []):
             _display_sync()
         return n
+    from .ledger import actor_of
     n = await db(run)
     if not n:
         raise HTTPException(409, i18n.t("err.power.too_late"))
     task = _phone_tasks.pop(n["token"], None)
     if task:
         task.cancel()
-    from .ledger import actor_of
     log.warning("Verwaltung: %s abgebrochen von %s", n.get("action"), actor_of(request))
     return {"ok": True}

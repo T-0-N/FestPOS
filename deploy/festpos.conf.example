@@ -28,7 +28,8 @@ TZ=Europe/Zurich
 # seiner node.conf.
 RTC_AKKU=0
 
-# 1 = Bestellen nur mit Gerätezertifikat auf dem Handy (empfohlen), 0 = jedes Gerät im WLAN
+# 1 = Bestellen nur mit Gerätezertifikat auf dem Handy (empfohlen), 0 = jedes Gerät im WLAN. Fehlt bei 1 die
+# Geräte-CA (device-ca.crt), sperrt der Pi das Bestellen, bis sie wieder da ist.
 PHONE_CERTS=1
 
 # DHCP für die Handys: 1 = die Pi vergeben Adressen – feste pro Handy (trägt «Neues Handy ausrollen» in der

@@ -3,10 +3,10 @@
 Internes Bestellsystem für Bar, Vereinsfest, Gastrobereich: Bestellaufnahme, Bondruck auf Epson-Thermodrucker
 (TM-T20III), Rechen-/Split-Hilfe beim Kassieren und ein **einfaches Kassenbuch** (Zahlart, Storno als Gegenbuchung,
 Tagesabschluss mit Kassensturz, Prüfsummen, Protokoll, MWST optional). **Keine zertifizierte Registrierkasse.** Karte
-und TWINT laufen über die eigenen Geräte (z.B. SumUp) – oder optional mit **NFC am XCover über Payrexx** (T13): der Gast
+und TWINT laufen über die eigenen Geräte (z.B. SumUp) – oder optional mit **NFC am XCover über Payrexx**: der Gast
 hält Karte oder Handheld an das Handheld der Bedienung, die Payrexx-App «Tap to Pay» wickelt ab, die Begleit-App «FestPOS Tap»
 meldet das Ergebnis an den Pi (Internet braucht nur das Handheld, nicht der Pi). Optional bestellen und zahlen Gäste
-auch selbst per **QR-Code am Tisch** (T22, Payrexx, über einen Cloudflare Tunnel; Bons erst nach der Zahlung; Optionen
+auch selbst per **QR-Code am Tisch** (Payrexx, über einen Cloudflare Tunnel; Bons erst nach der Zahlung; Optionen
 eindeutig pro Gruppe, gleichnamige Auswahl in zwei Gruppen mit Gruppennamen wie am Handheld) – mit
 Startseite, Impressum, AGB und Datenschutz aus der Verwaltung (auch als ZIP für Cloudflare Pages).
 
@@ -14,9 +14,9 @@ Startseite, Impressum, AGB und Datenschutz aus der Verwaltung (auch als ZIP für
 - **Bestell-App** fürs Handheld (Samsung XCover 7): `https://192.168.55.10`
 - **Verwaltung** am PC: `https://192.168.55.10:8443/admin.html`
 
-- **Fertiges Image** (T12): `festpos-<VERSION>.img.xz` aus den Releases mit dem Raspberry Pi Imager auf die Karte –
+- **Fertiges Image**: `festpos-<VERSION>.img.xz` aus den Releases mit dem Raspberry Pi Imager auf die Karte –
   kein Internet am Pi nötig.
-- **Ersteinrichtung im Browser** (T11): Karte mit `setup.sh` (oder dem Image, T12) ohne `festpos.conf` → der Pi startet
+- **Ersteinrichtung im Browser**: Karte mit `setup.sh` (oder dem Image) ohne `festpos.conf` → der Pi startet
   in die Einrichtung (`https://festpos.local/` bzw. `https://192.168.55.10/`, vorläufiges Zertifikat, Einrichtungscode auf dem Bildschirm und auf
   der Boot-Partition): neu, aus einer Sicherung oder als Pi B/C mit dem Kartenpaket.
 
@@ -61,28 +61,28 @@ Saison-Archiv (`LIESMICH.txt`).
 
 - Tisch per Ziffernblock (✕ löscht alles), zuletzt bediente Tische, Liste benannter Tische oder **QR-Scan**
   (wahlweise, Kasse & App › Bestell-App; liest Tischkarten und die QR-Codes der Gäste-Bestellung; native
-  BarcodeDetector-API, Fallback jsQR lokal, Taschenlampe für Abendanlässe)
+  BarcodeDetector-API, Fallback jsQR lokal und im Offline-Cache, Taschenlampe für Abendanlässe)
 - **Tischplan** (wahlweise, Verwaltung › Tische › Tischplan): oben Umschalter **Plan | Nummer** (das Handheld merkt sich
   die Wahl, womit es beginnt, stellt die Verwaltung ein), Bereiche (Saal, Terrasse …) als Chips, Plan mit
   hochgeladenem Grundriss (im Dunkeln umgekehrt) oder nur gezeichnet; Tischnummern immer als Kreis von 40 px;
   zoomen und zugleich verschieben mit zwei Fingern, Doppeltipp oder + / − / ⤢, verschieben mit einem Finger (gezoomt
   auch über den Rand hinaus, damit Tische unter den Zoom-Knöpfen erreichbar sind); liegen Nummern übereinander,
   fragt die App «Welcher Tisch?». Ohne Plan oder mit «Kein Plan» bleibt es bei der Tischwahl
-- **Tickets** (T69, wahlweise: einschalten unter Verwaltung › Kasse & App › Kasse › Zusatzfunktionen, dann eigener
+- **Tickets** (wahlweise: einschalten unter Verwaltung › Kasse & App › Kasse › Zusatzfunktionen, dann eigener
   Menüpunkt **Ticketing** mit den Reitern Einstellungen, Vorstellungen, Kategorien, Freibillette und Import – Recht «Ticketing», ab
-  Festleitung; welches Handheld Tickets verkauft oder beim Einlass kontrolliert, steht bei den Gerätefunktionen, T80): Vorstellung wählen (bleibt bis zum nächsten Tag), Saalplan aus dem Tischplan oder einem
+  Festleitung; welches Handheld Tickets verkauft oder beim Einlass kontrolliert, steht bei den Gerätefunktionen): Vorstellung wählen (bleibt bis zum nächsten Tag), Saalplan aus dem Tischplan oder einem
   eigenen Plan, Suche nach Platz, Name, Telefon, E-Mail oder Adresse; freie Plätze wählen und reservieren oder
   kassieren – nur die Anzahl Kinder, AHV/IV, Freikarten usw. angeben, der Rest ist die erste Ticketart. Reservationen
   ändern, Plätze dazu oder weg, freigeben (von Hand; ab X Minuten vor Beginn als «nicht abgeholt» markiert). Pro Platz
   ein Ticket-Bon, wahlweise mit QR-Code; «Prüfen» scannt ihn beim Einlass (einmal gültig). Nur mit Verbindung.
   Ein Handheld nur für den Einlass (nicht bestellen, nur Ticketkontrolle) oder eine Person mit der Rolle «Einlass»
   startet in der Ansicht «Einlass» (laufende Vorstellung, eingelassen, Eintritte mit Freibillett, letzte Scans).
-  **Freibillette** (T88): meist ohne Namen, mit Anzahl Eintritte, frei gestaltet wie die Bons (A6 quer/hoch, Etikette
+  **Freibillette**: meist ohne Namen, mit Anzahl Eintritte, frei gestaltet wie die Bons (A6 quer/hoch, Etikette
   105 × 48 mm), PDF einzeln, 4 × A6 auf A4 oder 12 Etiketten; zufälliger QR-Code, ein Scan entwertet alle Eintritte.
-  Tablet quer (T86): Plan links, Auswahl, Kategorien und «Bezahlen» in einer festen Spalte rechts.
+  Tablet quer: Plan links, Auswahl, Kategorien und «Bezahlen» in einer festen Spalte rechts.
   Ticketkategorien als Vorlage für neue Vorstellungen (pro Vorstellung «wie Vorlage» oder «eigene»), Excel-Vorlage für
   den Import; «Wechseln» der Vorstellung frei, mit Ticketing-PIN (prüft das Handheld) oder mit der PIN der Festleitung.
-- **Mitteilung vom Handheld** (T91): ☰ › «Mitteilung senden» – an alle oder an ein Handheld, 15 Minuten, 1 Stunde
+- **Mitteilung vom Handheld**: ☰ › «Mitteilung senden» – an alle oder an ein Handheld, 15 Minuten, 1 Stunde
   oder bis Schluss; erscheint wie eine Mitteilung aus der Verwaltung, mit Person und Gerät. Wer darf: mit persönlicher
   Anmeldung die gewählten Rollen (Kasse & App › Bestell-App, Standard Festleitung), sonst die Gerätefunktion
   «Mitteilungen senden».
@@ -120,8 +120,8 @@ Saison-Archiv (`LIESMICH.txt`).
   Trinkgeld und «inkl. Trinkgeld … ✓»; mit Karte/TWINT über Payrexx im Betrag, bei der QR-Bestellung wählt der Gast.
   Kein Umsatz, keine MWST, nicht auf der Quittung; im Tagesabschluss eigene Zeilen (pro Zahlart, pro Handheld,
   ausbezahlt bar)
-- **Bons & Quittung** (Verwaltung › Kasse & App › Bons & Quittung, T24): Bon-Baukasten für Quittung, Küchen-/
-  Getränkebon und (T89) Abholbon, Ticket und Gutschein – Bausteine in Druckreihenfolge ziehen (Maus, Finger, Alt+↑/↓, ▲ ▼), ein/aus, Eigenschaften pro Baustein
+- **Bons & Quittung** (Verwaltung › Kasse & App › Bons & Quittung): Bon-Baukasten für Quittung, Küchen-/
+  Getränkebon und Abholbon, Ticket und Gutschein – Bausteine in Druckreihenfolge ziehen (Maus, Finger, Alt+↑/↓, ▲ ▼), ein/aus, Eigenschaften pro Baustein
   (Grösse, Ausrichtung, fett, weiss auf schwarz …), eigene Bausteine (Freitext, Linie, Leerraum, Bild, QR-Code, beim
   Küchenbon Datum und Zeit), Vorlagen, Probe drucken («MUSTER»). Lieferzeitpunkt: jeder Zeitpunkt einzeln wählbar (Standard alle ausser «Sofort»); «Preise drucken» einmal für alle
   Küchen-/Getränkebons (Baustein Positionen, nicht mehr pro Drucker).
@@ -135,23 +135,31 @@ Saison-Archiv (`LIESMICH.txt`).
   des Logos, orange/rot; Festleitung auch gelb «Papier fast leer») und Verlauf; Platzwahl links ☰ und Name (Einstellungen); offline mit wartender Bestellung
   alle 2 s neu senden und (Fully) WLAN neu verbinden
 - **Offline-fest:** App startet ohne Server (Service Worker), Bestellungen gehen in einen lokalen
-  Ausgang und werden gesendet, bis der Server bestätigt – ohne doppelte Bons
+  Ausgang und werden gesendet, bis der Server bestätigt – ohne doppelte Bons. Verstösst eine Bestellung gegen eine
+  Regel (Rolle «Einlass» oder «Nur Statusanzeige», Produkt weg, ausverkauft …), antwortet der Server 422: sie steht
+  unter «abgelehnt» (mit Gewicht und verrechnetem Depot wiederherstellbar) und hält den Ausgang nicht auf; 403 bleibt
+  für Zertifikat und Sperre (bleibt im Ausgang)
 - Verlauf der eigenen Bestellungen, Kasse jederzeit wieder öffnen (global abschaltbar); der Verlauf fragt den Pi nach
   dem Stand (storniert, Tisch abgerechnet, abgeschlossen, gelöscht) – Abgeschlossenes und Gelöschtes nur noch ansehen,
   gelöschte Übungsbestellungen verschwinden gleich, echte nach einem Tag; offline bleibt alles
 - **Nur Bestell-Handhelds mit Gerätezertifikat** kommen auf die App (mTLS auf Port 443), kein Passwort im Browser.
-  Ein **gesperrtes** Zertifikat weist der Server an einer Stelle für alle Routen der App ab (T3), sofort auf allen Pi.
+  Fehlt auf einem Pi die Geräte-CA (`device-ca.crt`), sperrt er das Bestellen (die App zeigt oben rechts
+  «Gesperrt» statt «Offline», Bestellungen warten im Ausgang) und zeigt den Grund rot in der Übersicht – Zertifikate neu einspielen. Ohne Gerätezertifikate
+  geht es nur bewusst mit `PHONE_CERTS=0` in `festpos.conf` (dann kann jedes Gerät im WLAN bestellen).
+  Ein **gesperrtes** Zertifikat weist der Server an einer Stelle für alle Routen der App ab, sofort auf allen Pi.
   **Erneuern:** Handhelds mit Fully erneuert der Pi vor Ablauf selbst (siehe unten); ohne Fully zeigt die App den Hinweis
   mit «Jetzt erneuern», mit Fully nur, wenn die Automatik nicht geht (dann über die Festleitung)
 - **PIN-Sperre** (optional, orange mit Schloss – nicht mit der Tischwahl zu verwechseln; ● getippt, ○ fehlt noch): nach Inaktivität und/oder wenn
   der Bildschirm aus war, funktioniert offline; pro Gerät
-  eine eigene PIN möglich (Verwaltung › Handhelds, T14), sonst gilt die gemeinsame
+  eine eigene PIN möglich (Verwaltung › Handhelds), sonst gilt die gemeinsame
 - **Persönliche Anmeldung** (optional, statt PIN fürs Gerät): jede Person meldet sich mit Namen (Kachel oder Kürzel)
   und eigener PIN an, der Server prüft die PIN; «Neu hier?» am Handheld mit Freigabe durch die Festleitung (am selben
   Gerät, an ihrem Handheld oder in der Verwaltung); die Festleitung erfasst Personen auch direkt am Handheld. Rechte
   (Storno, Ausverkauft …), offene Tische und Warenkorb gehören der Person; beim Abmelden offene Tische behalten oder
   übergeben; auf dem Bon steht der Vorname (bei gleichen Vornamen mit Kürzel); der Tagesabschluss rechnet pro Person ab.
-  Die Seite Verwaltung › Personal steht nur im Menü, solange die persönliche Anmeldung eingeschaltet ist
+  Die Seite Verwaltung › Personal steht nur im Menü, solange die persönliche Anmeldung eingeschaltet ist. Die erste
+  PIN (nach «PIN zurücksetzen» oder ohne PIN erfasst) nur mit Start-Code; Aktionen, die es nur mit Verbindung gibt,
+  verlangen einen gültigen Ausweis (401 `staff_login`), Bestellung, Zahlung und Trinkgeld aus dem Ausgang nicht
 - **Testmodus** zum Üben (Test-PIN wählbar): überall gelb-schwarz gekennzeichnet, Übungsbestellungen zählen nirgends,
   Druck wählbar und dann gross als TEST markiert; beim Start der App immer aus, beenden auch aus der Statusanzeige
   und der Verwaltung, Beginn und Ende im Protokoll
@@ -169,7 +177,8 @@ Saison-Archiv (`LIESMICH.txt`).
 - **Rolle „Nur Statusanzeige“**: das Gerät zeigt statt der Bestell-App die Statusanzeige und darf nicht bestellen.
 - **Storno am Handheld** nur mit der Rolle „Bedienung + Storno“ oder „Festleitung“ (pro Gerätezertifikat): Menge, Grund,
   Storno-Bon (Positionen durchgestrichen, als Rasterbild gedruckt); der Bon in der Kasse zeigt danach pro Position, was
-  storniert ist, und «Einzeln» nur noch, was gilt. Auch beim Abrechnen eines offenen Tisches (über alle Bestellungen)
+  storniert ist, und «Einzeln» nur noch, was gilt. Auch beim Abrechnen eines offenen Tisches (über alle Bestellungen;
+  eine Bestellung eines Tisches nur dort, nach dem Abrechnen nur in der Verwaltung)
 - **Nachbuchen ohne Bon** für schon Geliefertes: Link im Warenkorb (jeder Tisch) und beim Abrechnen eines offenen
   Tisches; oranger Modus nur für diesen Vorgang, keine Bons, sonst wie jede Bestellung (Umsatz, MWST, Restmenge).
   Wer darf: Kasse (alle / nur mit Storno-Recht / aus); in den Bestellungen als «ohne Bon» markiert
@@ -191,7 +200,7 @@ Saison-Archiv (`LIESMICH.txt`).
 - Meldet den **Akkustand** an die Statusanzeige (Chrome-Schnittstelle oder Fully); in **Fully Kiosk** (PLUS)
   holt der Server zusätzlich Details ab – nur per HTTPS mit eigenem Zertifikat pro Handheld, sonst nie mit Passwort;
   auf demselben Weg richtet die Verwaltung CA und Gerätezertifikat ein und erneuert sie (ohne Handarbeit am Handheld).
-  **Automatisch erneuern** (T3, Geräte & Netz › Einstellungen › Gültigkeit, Standard 2 Jahre vor Ablauf, höchstens die halbe
+  **Automatisch erneuern** (Geräte & Netz › Einstellungen › Gültigkeit, Standard 2 Jahre vor Ablauf, höchstens die halbe
   Laufzeit): der Pi, mit dem die Handhelds reden, spielt nach jeder Fully-Runde einem fälligen Handheld ein neues Zertifikat
   ein – eines nach dem anderen und nur, wenn keine Bestellung wartet, es 10 Minuten nichts bestellt hat und (Bildschirm
   aus oder 10 Minuten keine Bestellung im ganzen Fest). Das alte gilt, bis das Handheld das neue benutzt; meldet es sich
@@ -201,19 +210,17 @@ Saison-Archiv (`LIESMICH.txt`).
 ## Verwaltung (static/admin.html)
 
 Menü in drei Gruppen, grosse Seiten mit Reitern. Die Seitenleiste bleibt beim Scrollen stehen,
-die Gruppen sind klappbar (bei wenig Höhe automatisch bis auf die aktive); am Handheld eine Kopfzeile mit Menü-Knopf
-(T5). Oben der Knopf **Statusanzeige** mit Ampel (live alle 5 s, dieselben Störungen und Hinweise zu Druckern und Pi
+die Gruppen sind klappbar (bei wenig Höhe automatisch bis auf die aktive); am Handheld eine Kopfzeile mit Menü-Knopf.
+Oben der Knopf **Statusanzeige** mit Ampel (live alle 5 s, dieselben Störungen und Hinweise zu Druckern und Pi
 wie die Statusanzeige, `GET /api/admin/lamp`), unten die **Bestell-App** (am Handheld-Port oder in Fully) und der eigene
 Name – ein Klick darauf öffnet Sprache, Passwort ändern, Überall abmelden, Abmelden und die Version:
 
 | Gruppe | Seiten |
 |---|---|
 | – | **Übersicht**: Zahlen, Drucker, Pi erreichbar/Dienste, Hinweise (Zertifikate) |
-| Betrieb | **Offene Tische** (ab Festleitung: übergeben, abrechnen, «nicht bezahlt» ausbuchen) · **Bestellungen** (suchen, Positionen, Zahlart ändern, stornieren, alle als CSV) · **Druckaufträge** (nachdrucken / erledigt; ab Festleitung «Offene Bons umleiten» von einem Drucker auf einen anderen, T34) · **Tagesabschluss** (Auswertung, Kassensturz, PDF/CSV, Prüfung der Kette) · **Protokoll** (wer hat wann was geändert – Geräte, Einstellungen, Uhrzeit, Sicherung, Kasse; ab Festleitung, T20) |
-| Vorbereiten | **Produkte** (Reiter Produkte · Kategorien · Lieferzeiten · Import & Export, Reihenfolge per Drag & Drop oder einmal «A–Z sortieren», Sofort-Speichern, Bilder, Optionen, Lieferzeit, MWST) · **Tische** (Tischplan mit Bereichen und Grundriss: Tische ziehen, grösser, drehen, Festbank/eckig/rund, Reihe einfügen, Beschriftungen, Rückgängig, Prüfung «am Handheld übereinander»; inkl. Tischkarten als PDF oder Bon – ist «Tisch per QR-Code scannen» aus, fragt die Verwaltung vorher, ob es jetzt eingeschaltet werden soll) · **Kasse & App** (T34, Reiter **Veranstalter**: Name, Währung, Sprache, Tisch/Platz, Logo · **Kasse**: aufklappbare Karten mit Zustand im Titel – Abrechnen, Zahlarten & Trinkgeld, MWST, Karte/TWINT, QR-Bestellung – und ein Speichern-Balken «Geändert – Verwerfen · Speichern» · **Bestell-App**: Verhalten, PIN-Sperre, Testmodus (Festleitung sieht nur den Testmodus) · **Bons & Quittung**: Bon-Baukasten) |
-| System | **Geräte & Netz** (T34, ein Menüpunkt mit Reitern) – Reiter **Pi**: Pi mit Uhrzeit als Liste, Pi antippen → Unterseite mit Zustand, Bildschirm, neu starten/herunterfahren nur dieses Pi; jeder Pi mit Diensten, neu starten/herunterfahren auf Wunsch mit den Handhelds – vorher 30 s Meldung mit Countdown auf allen Handys, der Statusanzeige und in der Verwaltung, dort abbrechbar; nur ein Pi von mehreren: Meldung «Pi B …» nur auf Statusanzeige und Verwaltung, Bildschirm am Pi, Uhrzeit, Zertifikate, **Auf 3 Pi erweitern** / **Ersatzkarte vorbereiten** (Kartenpaket) / **SD-Karte schreiben** (USB-Kartenleser, ohne PC) · Reiter **Handhelds & PC** (ab Festleitung: jedes Gerät einmal mit fester IP, Zertifikat, Rolle und «Im Einsatz» (in Liste und Geräteansicht direkt änderbar); «Bearbeiten» öffnet die Geräteansicht mit Zertifikat samt Verlauf, Sperren, Fully-Zustand und -Aktionen, «Jetzt erneuern» bzw. wie erneuert wird, Löschen nur Admin (ein Dialog, «Zertifikat sperren» vorgewählt); gesperrte Geräte zugeklappt unter «Gesperrt», auch mit fester IP (bleibt fürs Entsperren, fehlt aber auf der Statusanzeige und im DHCP); Spalte **Funktionen**
-(T80, ändern nur Admin): Bestellen am Tisch, an der Theke oder nicht, Ticketkasse, Ticketkontrolle, Gästeanzeige,
-Mitteilungen senden – Kasse › Theke, Gästeanzeige und Ticketing zeigen nur noch, wer die Funktion hat; neue WLAN-Adresse (MAC) bei bekanntem Zertifikat: feste IP geht nach 10 Minuten Ruhe der alten von selbst mit, zwei Geräte mit demselben Zertifikat geben einen Alarm mit «Neue MAC übernehmen» / «Alte MAC behalten» / «Sperren»; Fully-Version pro Handheld, Hinweis bei abweichender Version mit «Erneut verteilen»; **Gerät hinzufügen** in drei Arten: Werksreset per Einrichtungs-QR, Fully auf vorhandenem Handheld mit Einmal-Passwort, Nur Zugang – die beiden letzten mit WLAN-QR) · Reiter **Einstellungen** (nur Admin; T81 eine Kachel **Handhelds einrichten** in 4 Schritten mit ✓: 1 WLAN · 2 Fully-App (Fully-APK, auf alle Pi kopiert und auf die Handhelds verteilt, App «FestPOS Tap») · 3 Einstellungen & Passwort (Fully-Passwort, Vorlage) · 4 QR-Code zum Einrichten; darunter Gültigkeit der Zertifikate, Feste IP bei neuer MAC) · Reiter **Drucker** (Testdruck, Papierstatus, Umleiten, Standard-Drucker, Drucker-Netz im eigenen VLAN mit Stand pro Pi) · Reiter **Netz & Internet** (oben **Gateway, DNS & Zeitserver**: automatisch, fester Router z.B. im Firmennetz oder ohne Internet, Zeitserver in jeder Art – die Karten darunter richten sich danach; Schalter Internet für Updates, für die Handys beim Einrichten und **dauerhaft verbunden** für Payrexx/QR-Bestellung – über Router, WLAN oder USB-A-Netzwerkadapter, ohne Handy-Tethering, Weitergabe an die anderen Pi und nur an die eingetragenen Handhelds, Gateway der Handhelds automatisch; Verbindung des Pi, Mobilfunk-Router mit «Im Einsatz», Netzwerkgeräte auf der Statusanzeige mit «Im Einsatz») · **Benutzer** (feste Rollen Anzeige, Festleitung, Admin und **eigene Rollen aus einzelnen Rechten** – Bestellungen ansehen/ändern, Druckaufträge, offene Tische, Tagesabschluss, Protokoll, Produkte, Ausverkauft/Restmenge, Tische, Ticketing, Drucker, Handhelds & Fully, Pi & Uhrzeit, Testmodus; Einstellungen, Benutzer, Sicherung und Update nur Admin. Die Rolle Admin lässt sich weder ändern noch löschen, der letzte aktive Admin nicht sperren, herabstufen oder löschen. Karte **Zugriff**: «Nur mit Gerätezertifikat», siehe unten; Notfall-Login `admin`) · **Wartung** (Reiter Update · Sicherung: Sicherungs-Passwort drucken, verschlüsselt herunterladen/einspielen, Prüfliste nach dem Einspielen, automatisch auf USB-Stick, Bestellungen löschen) |
+| Betrieb | **Offene Tische** (ab Festleitung: übergeben, abrechnen, «nicht bezahlt» ausbuchen) · **Bestellungen** (suchen, Positionen, Zahlart ändern, stornieren, alle als CSV) · **Druckaufträge** (nachdrucken / erledigt; ab Festleitung «Offene Bons umleiten» von einem Drucker auf einen anderen) · **Tagesabschluss** (Auswertung, Kassensturz, PDF/CSV, Prüfung der Kette) · **Protokoll** (wer hat wann was geändert – Geräte, Einstellungen, Uhrzeit, Sicherung, Kasse; ab Festleitung) |
+| Vorbereiten | **Produkte** (Reiter Produkte · Kategorien · Lieferzeiten · Import & Export, Reihenfolge per Drag & Drop oder einmal «A–Z sortieren», Sofort-Speichern, Bilder, Optionen, Lieferzeit, MWST) · **Tische** (Tischplan mit Bereichen und Grundriss: Tische ziehen, grösser, drehen, Festbank/eckig/rund, Reihe einfügen, Beschriftungen, Rückgängig, Prüfung «am Handheld übereinander»; inkl. Tischkarten als PDF oder Bon – ist «Tisch per QR-Code scannen» aus, fragt die Verwaltung vorher, ob es jetzt eingeschaltet werden soll) · **Kasse & App** (Reiter **Veranstalter**: Name, Währung, Sprache, Tisch/Platz, Logo · **Kasse**: aufklappbare Karten mit Zustand im Titel – Abrechnen, Zahlarten & Trinkgeld, MWST, Karte/TWINT, QR-Bestellung – und ein Speichern-Balken «Geändert – Verwerfen · Speichern» · **Bestell-App**: Verhalten, PIN-Sperre, Testmodus (Festleitung sieht nur den Testmodus) · **Bons & Quittung**: Bon-Baukasten) |
+| System | **Geräte & Netz** (ein Menüpunkt mit Reitern) – Reiter **Pi**: Pi mit Uhrzeit als Liste, Pi antippen → Unterseite mit Zustand, Bildschirm, neu starten/herunterfahren nur dieses Pi; jeder Pi mit Diensten, neu starten/herunterfahren auf Wunsch mit den Handhelds – vorher 30 s Meldung mit Countdown auf allen Handys, der Statusanzeige und in der Verwaltung, dort abbrechbar; nur ein Pi von mehreren: Meldung «Pi B …» nur auf Statusanzeige und Verwaltung, Bildschirm am Pi, Uhrzeit, Zertifikate, **Auf 3 Pi erweitern** / **Ersatzkarte vorbereiten** (Kartenpaket) / **SD-Karte schreiben** (USB-Kartenleser, ohne PC) · Reiter **Handhelds & PC** (ab Festleitung: jedes Gerät einmal mit fester IP, Zertifikat, Rolle und «Im Einsatz» (in Liste und Geräteansicht direkt änderbar); «Bearbeiten» öffnet die Geräteansicht mit Zertifikat samt Verlauf, Sperren, Fully-Zustand und -Aktionen, «Jetzt erneuern» bzw. wie erneuert wird, Löschen nur Admin (ein Dialog, «Zertifikat sperren» vorgewählt); gesperrte Geräte zugeklappt unter «Gesperrt», auch mit fester IP (bleibt fürs Entsperren, fehlt aber auf der Statusanzeige und im DHCP); Spalte **Funktionen** (ändern nur Admin): Bestellen am Tisch, an der Theke oder nicht, Ticketkasse, Ticketkontrolle, Gästeanzeige, Mitteilungen senden – Kasse › Theke, Gästeanzeige und Ticketing zeigen nur noch, wer die Funktion hat; neue WLAN-Adresse (MAC) bei bekanntem Zertifikat: feste IP geht nach 10 Minuten Ruhe der alten von selbst mit, zwei Geräte mit demselben Zertifikat geben einen Alarm mit «Neue MAC übernehmen» / «Alte MAC behalten» / «Sperren»; Fully-Version pro Handheld, Hinweis bei abweichender Version mit «Erneut verteilen»; **Gerät hinzufügen** in drei Arten: Werksreset per Einrichtungs-QR, Fully auf vorhandenem Handheld mit Einmal-Passwort, Nur Zugang – die beiden letzten mit WLAN-QR) · Reiter **Einstellungen** (nur Admin; eine Kachel **Handhelds einrichten** in 4 Schritten mit ✓: 1 WLAN · 2 Fully-App (Fully-APK, auf alle Pi kopiert und auf die Handhelds verteilt, App «FestPOS Tap») · 3 Einstellungen & Passwort (Fully-Passwort, Vorlage) · 4 QR-Code zum Einrichten; darunter Gültigkeit der Zertifikate, Feste IP bei neuer MAC) · Reiter **Drucker** (Testdruck, Papierstatus, Umleiten, Standard-Drucker, Drucker-Netz im eigenen VLAN mit Stand pro Pi) · Reiter **Netz & Internet** (oben **Gateway, DNS & Zeitserver**: automatisch, fester Router z.B. im Firmennetz oder ohne Internet, Zeitserver in jeder Art – die Karten darunter richten sich danach; Schalter Internet für Updates, für die Handys beim Einrichten und **dauerhaft verbunden** für Payrexx/QR-Bestellung – über Router, WLAN oder USB-A-Netzwerkadapter, ohne Handy-Tethering, Weitergabe an die anderen Pi und nur an die eingetragenen Handhelds, Gateway der Handhelds automatisch; Verbindung des Pi, Mobilfunk-Router mit «Im Einsatz», Netzwerkgeräte auf der Statusanzeige mit «Im Einsatz») · **Benutzer** (feste Rollen Anzeige, Festleitung, Admin und **eigene Rollen aus einzelnen Rechten** – Bestellungen ansehen/ändern, Druckaufträge, offene Tische, Tagesabschluss, Protokoll, Produkte, Ausverkauft/Restmenge, Tische, Ticketing, Drucker, Handhelds & Fully, Pi & Uhrzeit, Testmodus; Einstellungen, Benutzer, Sicherung und Update nur Admin. Die Rolle Admin lässt sich weder ändern noch löschen, der letzte aktive Admin nicht sperren, herabstufen oder löschen. Karte **Zugriff**: «Nur mit Gerätezertifikat», siehe unten; Notfall-Login `admin`) · **Wartung** (Reiter Update · Sicherung: Sicherungs-Passwort drucken, verschlüsselt herunterladen/einspielen, Prüfliste nach dem Einspielen, automatisch auf USB-Stick, Bestellungen löschen) |
 
 «Im Einsatz» aus: das Gerät bleibt eingetragen (beim Router mit Zugang und Zertifikat), wird aber weder geprüft
 noch auf der Statusanzeige gezeigt – z.B. kein Mobilfunk an diesem Anlass. Ausgeschaltete Drucker erscheinen dort
@@ -225,7 +232,9 @@ eine unbekannte Adresse führt auf die Übersicht.
 Versionen: `MAJOR.MINOR.PATCH` (`1.0.0`), Testversionen `X.Y.Z-rc.N` (Pre-release, älter als `X.Y.Z`); was neu ist,
 steht in `CHANGELOG.md`. Eine Version kommt als `festpos.zip` mit Signatur `festpos.zip.sig` (`ssh-keygen -Y sign`).
 Die offiziellen Releases (github.com/T-0-N/FestPOS › Releases) sind mit dem **Projekt-Schlüssel** signiert; dessen
-öffentlicher Teil `deploy/festpos-update-projekt.pub` liegt im Image (und kommt mit `setup.sh`). Eigene Versionen
+öffentlicher Teil `deploy/festpos-update-projekt.pub` liegt im Image (und kommt mit `setup.sh`). Sein Fingerabdruck:
+`SHA256:WzsQW7BNNsWihuJ4Nk9pj9MSYCDjf/UZ0ago7+zHdUs` – zeigt `ssh-keygen -lf deploy/festpos-update-projekt.pub` oder `tools/image_pruefen.py`
+etwas anderes, nicht verwenden. Eigene Versionen
 signiert man mit einem **eigenen Schlüssel** (`festpos-update.pub`, bei der Ersteinrichtung oder von Hand). Die Pi
 spielen nur gültig signierte, **neuere** Versionen ein. Ein Schlüssel kommt nur mit dem Image, von Hand, bei der
 Ersteinrichtung oder mit einer vom Pi geschriebenen Karte auf die Boot-Partition – nie über die Verwaltung (auch nicht
@@ -306,7 +315,8 @@ finden sie auch). Die Übersetzungen sind maschinell – vor dem Einsatz von Mut
                                                           └── TM-T20III Küche (:9100)
 
  Jeder Pi:  festpos-node (Rolle aus node.conf) → rqlited → FastAPI (:443, TLS) + PrintSpooler
-            keepalived hängt die VIP an den Raft-Leader; nur dort druckt der Spooler.
+            keepalived hängt die VIP an den Raft-Leader; nur dort druckt der Spooler. Wer keinen Leader
+            sieht (abgeschnitten), gibt die VIP ab.
 ```
 
 **Drucker-Netz (optional):** Die Drucker hängen in einem eigenen VLAN (z.B. 56, Netz 192.168.56.x), das nur die Pi
@@ -328,9 +338,11 @@ Drucker-Netz nur Antworten herein. Am Switch: Pi-Ports im VLAN mit Tag, Drucker-
 - **Geprüft wird beim Schreiben:** Restmenge, Überzahlung (Tisch und Teilzahlungen), Storno und Abschluss stehen als
   Bedingung im Schreibbefehl selbst – zwei Handhelds zugleich oder ein Abschluss dazwischen lassen nichts Falsches
   zurück.
-- **Kein doppelter Schreibzugriff (T36):** Geht die Antwort von rqlite auf einen Schreibbefehl verloren, wiederholt
+- **Kein doppelter Schreibzugriff:** Geht die Antwort von rqlite auf einen Schreibbefehl verloren, wiederholt
   FestPOS ihn nicht selbst (er kann schon ausgeführt sein), sondern meldet «unklar»; nochmals gesendet wird nur mit
-  demselben Schlüssel. Nach kurzer Ruhe bekommt ein Schreibbefehl eine neue Verbindung.
+  demselben Schlüssel. Ebenso, wenn rqlite auf einen Schreibbefehl mit 5xx oder einem Cluster-Fehler antwortet
+  (z.B. Leader beim Bestätigen verloren): HTTP 503 mit `unclear: true` und eigenem Text («unklar, ob gespeichert»).
+  Nach kurzer Ruhe bekommt ein Schreibbefehl eine neue Verbindung.
 - **SD-Karten schonen:** Jeder Schreibzugriff geht über Raft auf die Karten **aller** Pi. Im Leerlauf schreibt
   FestPOS darum nichts regelmässig: Pi-Infos nur bei einer Änderung (Version, Dienste, Sicherung), Druckerstand und
   Temperatur holen sich die Pi direkt beim anderen (`/api/internal/node`); die Aufräumrunde des Spoolers liest
@@ -359,7 +371,7 @@ Knoten mit **leerer** Karte ist nach < 1 s wieder synchron.
 | Drucker aus / Papier | Bons warten, Reihenfolge bleibt; andere Drucker laufen weiter. |
 | Drucker defekt | Schlange auf anderen Drucker umleiten (Bon wird für dessen Papierbreite neu gerendert). |
 | SD-Karte defekt (1 Pi) | Ersatzkarte + neuste Sicherung vom USB-Stick (alle 15 min automatisch, verschlüsselt, Ordner `festpos-sicherung`) mit dem ausgedruckten Sicherungs-Passwort; danach Prüfliste. Siehe `docs/backup-restore.md`. |
-| Uhrzeit falsch | Nach der Anmeldung fragt die Verwaltung (Festleitung, Admin) nach: «Zeit stimmt» oder «Uhrzeit dieses Geräts übernehmen» stellt alle Pi (und ihr RTC). Die Handhelds stellen den Pi nicht (T2). Details: `deploy/ANLEITUNG.md`, «Uhrzeit». |
+| Uhrzeit falsch | Nach der Anmeldung fragt die Verwaltung (Festleitung, Admin) nach: «Zeit stimmt» oder «Uhrzeit dieses Geräts übernehmen» stellt alle Pi (und ihr RTC). Die Handhelds stellen den Pi nicht. Details: `deploy/ANLEITUNG.md`, «Uhrzeit». |
 
 ## Projektstruktur
 
@@ -368,7 +380,7 @@ app/
   schema.sql        Datenmodell (SQLite = rqlite, keine nicht-deterministischen Defaults)
   store.py          Datenbank-Layer: SQLiteStore (Einzelbetrieb/Tests) | RqliteStore (Cluster)
   escpos.py         ESC/POS-Builder, Raw-TCP-Versand, Statusabfrage (DLE EOT); schweigt ein Drucker, der früher
-                    geantwortet hat (printers.status_seen), wird nicht blind gesendet (T15)
+                    geantwortet hat (printers.status_seen), wird nicht blind gesendet
   print_service.py  Bon-Layouts (Zeilenabstand, Luft nach jeder Position, Optionen fett), Einzelbon-Logik,
                     cluster-sicherer Spooler, Nachdruck/Umleiten
   orders.py         Bestellung anlegen (ein atomarer Batch, idempotent, mit Prüfsumme und MWST-Satz)
@@ -386,7 +398,7 @@ app/
   backup.py         Sicherung (.festpos): verschlüsselt mit allem drin, Sicherungs-Passwort, automatische Sicherung
                     auf USB-Stick (Status, Hinweise); auch von den root-Helfern benutzt
   restore_check.py  Prüfliste nach dem Einspielen einer Sicherung (Zertifikate, Drucker, Handhelds, Zeit, Zugangsdaten …)
-  cards.py          Kartenpaket für weitere Pi, Pi A auf 3 Pi umstellen, SD-Karte schreiben (T10), Aufträge an
+  cards.py          Kartenpaket für weitere Pi, Pi A auf 3 Pi umstellen, SD-Karte schreiben, Aufträge an
                     festpos-wiederherstellen
   kartenboot.py     Boot-Dateien einer Karte für Pi x (festpos.conf, node.conf, festpos-tls) – Kartenpaket und Karte
   timesync.py       Uhrzeit: Zeitstand pro Pi (RTC, chrony, gestellt), Bestätigung und Fristen, auf alle Knoten verteilen
@@ -399,17 +411,19 @@ app/
   devices.py        Gerätezertifikate der Handhelds: prüfen, sperren, erneuern, ausstellen
   device_ids.py     Geräte-ID statt Name (Zertifikats-Kette, Handhelds), eindeutige Gerätenamen, Migration
   display.py        Bildschirm am Pi (Einstellungen, Abgleich mit festpos-display)
-  funktionen.py     Gerätefunktionen pro Handheld (T80): Bestellen am Tisch/an der Theke/nicht, Ticketkasse,
+  funktionen.py     Gerätefunktionen pro Handheld: Bestellen am Tisch/an der Theke/nicht, Ticketkasse,
                     Ticketkontrolle, Gästeanzeige, Mitteilungen senden – eine Stelle, alte Einstellungen gelten weiter
   fully.py          Fully Kiosk: Zertifikat pro Handheld, Abfrage und Befehle nur per HTTPS mit genau diesem Zertifikat;
                     CA und Gerätezertifikat darüber einrichten
-  fully_apk.py      Fully-APK (T6): Version aus der APK, Kopie auf alle Pi, auf die Handhelds verteilen und nachliefern,
+  fully_apk.py      Fully-APK: Version aus der APK, Kopie auf alle Pi, auf die Handhelds verteilen und nachliefern,
                     Fully-Version pro Handheld
+  apk_sig.py        Signaturzertifikate einer APK (v2/v3-Signaturblock): Fully nur vom Herausgeber, «FestPOS Tap»
+                    nur mit dem bekannten Zertifikat
   uplink.py         Mobilfunk-Router: Treiber pro Modell (heute MikroTik RouterOS 7, REST), einheitliche Werte,
                     Bewertung in Balken, Verlauf; nur HTTPS mit übernommenem Zertifikat, nur lesen
   uplink_admin.py   Verwaltung › Mobilfunk-Router: einrichten, prüfen, Zertifikat übernehmen
   dhcp.py           DHCP für die Handhelds: feste Zuteilungen (MAC -> IP) für dnsmasq, MAC aus der ARP-Tabelle
-  mac_change.py     Neue MAC bei bekanntem Zertifikat: feste IP umschreiben, Alarm bei zwei Geräten (T4)
+  mac_change.py     Neue MAC bei bekanntem Zertifikat: feste IP umschreiben, Alarm bei zwei Geräten
   rawhttp.py        kleiner HTTPS-Baustein für Fully und Router (Fingerabdruck statt Zertifizierungsstelle)
   release.py        Update-Pakete: Signatur (OpenSSH «SSHSIG», Ed25519, auch mehrere in einer .sig), Versionen, ZIP
                     sicher prüfen/entpacken; zurückgezogene Schlüssel (festpos-update-zurueckgezogen.txt)
@@ -420,11 +434,11 @@ app/
                     es geht, nicht mehr antwortet oder kein Internet mehr meldet
   status.py         Statusanzeige (ein Aufruf mit allem)
   status_simple.py  Einfache Statusanzeige als fertiges HTML für alte Browser (/status-einfach, iOS 9; ?teil=1 nur Inhalt)
-  ledger.py (T45)   Korrekturen früherer Tage (Tabelle corrections): Rückerstattung einer schon abgeschlossenen
-                    Bestellung bucht der nächste Abschluss; offene Kartenzahlung sperrt den Abschluss; T46: spät
+  ledger.py         Korrekturen früherer Tage (Tabelle corrections): Rückerstattung einer schon abgeschlossenen
+                    Bestellung bucht der nächste Abschluss; offene Kartenzahlung sperrt den Abschluss; spät
                     bestätigte Kartenzahlung – extern bezahlt = zu viel, bar = Verwaltung entscheidet (zurück/nachbuchen)
   receipts.py       Quittung für den Gast: Nummer, festgehaltener Inhalt mit Prüfsumme, Kopien, Einzeln pro Person
-                    (Prüfsumme Version 2, T41: ganzer gedruckter Inhalt inkl. Empfänger, Zahlart, MWST-Nummer)
+                    (Prüfsumme Version 2, ganzer gedruckter Inhalt inkl. Empfänger, Zahlart, MWST-Nummer)
   cluster.py        Kurzauskunft über den Raft-Cluster für die anderen Pi
   version.py        liest die Versionsnummer aus der Datei VERSION
   i18n.py + i18n/   Übersetzungen: t(), Sprachwahl pro Anfrage, Standardsprache; i18n/de.json = alle Texte,
@@ -440,9 +454,9 @@ app/
   bon_preview.py    Vorschau: ESC/POS-Bytes wie ein TM-T20III als PNG zeichnen (Schrift A, Grösse, Raster, QR)
   plan.py           Tischplan: Bereiche mit Grundriss (Bild in images), Lage/Grösse/Drehung/Form der Tische, Beschriftungen;
                     eigene Pläne fürs Ticketing (Bereich «ticket» mit Plätzen); plan_for_phone für /api/bootstrap
-  tickets.py        Ticketing (T69): Vorstellungen, Ticketarten, Reservationen (Import CSV/Excel), Verkauf mit Anzahl
+  tickets.py        Ticketing: Vorstellungen, Ticketarten, Reservationen (Import CSV/Excel), Verkauf mit Anzahl
                     pro ermässigter Art, Ticket-Bon mit QR, Einlass-Prüfung, Storno, Saisonabschluss
-  freibillette.py   Freibillette (T88): ausgeben, sperren, Gestaltung aus Bausteinen (mm), PDF mit reportlab
+  freibillette.py   Freibillette: ausgeben, sperren, Gestaltung aus Bausteinen (mm), PDF mit reportlab
                     (A6, 4 × A6 auf A4, Etiketten), Prüfen am Einlass (ein Scan für alle Eintritte), Zähler fürs Einlass
   settings_admin.py Einstellungen der Verwaltung (PIN und Test-PIN nur als Hash, Protokolleintrag)
   staff.py          Persönliche Anmeldung am Handheld: Personal (Name, Kürzel, Rolle, PIN als scrypt), Ausweis pro
@@ -452,7 +466,7 @@ app/
   main.py           FastAPI: Start, Middleware, Kellner-API (Bootstrap, Bestellungen), Anmeldung, Health für keepalived
   setup_mode.py     Ersteinrichtung im Browser (nur ohne festpos.conf, festpos-einrichtung.service, https 443
                     mit vorläufigem Zertifikat über setup_serve.py, Port 80 leitet um):
-                    Einrichtungscode, neu / Sicherung / Kartenpaket, schreibt über festpos-wiederherstellen (T11);
+                    Einrichtungscode, neu / Sicherung / Kartenpaket, schreibt über festpos-wiederherstellen;
                     ca.key nur verschlüsselt (Download oder USB-Stick am Pi)
   zertifikate.py    Server-CA (mit Namensbeschränkung), Geräte-CA und Server-Zertifikat wie make-certs.sh;
                     privaten Schlüssel mit Passwort verschlüsseln (PKCS#8, PBES2, 600 000 Runden)
@@ -478,11 +492,11 @@ app/
   secretbox.py      Geheimnisse der Einstellungen verschlüsselt (AES-GCM, Schlüssel pro Zweck aus CLUSTER_SECRET);
                     Store.setting entschlüsselt selbst, Klartext älterer Versionen wird umgeschrieben, sobald alle Pi
                     die neue Version haben
-  gast.py           QR-Bestellung am Tisch (T22): signierte Tische, Speisekarte, Zahlung bei Payrexx, Bestellung erst
+  gast.py           QR-Bestellung am Tisch: signierte Tische, Speisekarte, Zahlung bei Payrexx, Bestellung erst
                     nach Bestätigung, automatische Rückerstattung, Storno erstattet zurück, Verwaltung, QR-PDF;
-                    Rückerstattungen als Aufträge (gast_refunds, T37): im Batch des Stornos, Timeout = «unklar»,
+                    Rückerstattungen als Aufträge (gast_refunds): im Batch des Stornos, Timeout = «unklar»,
                     nie von selbst wiederholt; nie auf den offenen Tisch, Preise wie bezahlt, Abbruch
-                    erst nach Antwort von Payrexx, bezahlt nach Abbruch = zurück (T38)
+                    erst nach Antwort von Payrexx, bezahlt nach Abbruch = zurück
   gast_proxy.py     Gästedienst hinter dem Cloudflare Tunnel (eigener Benutzer, Sandbox): Gästeseite und nur die
                     Gäste-Anfragen an FestPOS, Bremse, Sicherheits-Header
   web.py            Webseite & Rechtliches zur QR-Bestellung: Startseite ohne QR-Code, Impressum, AGB, Datenschutz,
@@ -490,18 +504,54 @@ app/
   tunnel.py         Cloudflare Tunnel aus der Verwaltung: Token verschlüsselt für alle Pi, jeder Pi richtet ihn über
                     festpos-update ein (Auftrag «tunnel»); tunnel_token.py prüft den Token (auch für den Helfer)
   payrexx_api.py    Payrexx-REST-API (Gateway, Stand, Rückerstattung), Schlüssel verschlüsselt
-  payrexx.py        Karte/TWINT mit NFC über Payrexx (T13): Zahlung mit Einmal-Schlüssel, Startadresse für «FestPOS Tap»,
+  payrexx.py        Karte/TWINT mit NFC über Payrexx: Zahlung mit Einmal-Schlüssel, Startadresse für «FestPOS Tap»,
                     Ergebnis der Payrexx-App prüfen (Schlüssel, Betrag, Bezug), von Hand bestätigen, Übung simuliert,
                     APK «FestPOS Tap» über Fully verteilen; Tagesabschluss mit eigener Zeile;
-                    T39: Bestätigen/Abbrechen nur startendes Handy, Tischberechtigte, Festleitung; Bestätigung und
+                    Bestätigen/Abbrechen nur startendes Handy, Tischberechtigte, Festleitung; Bestätigung und
                     Tischzahlung in einem Batch, nie mehr als offen; eine offene Zahlung pro Bestellung/Tisch und Teil
+  serve.py          Server: zwei HTTPS-Ports in einem Prozess (der Druck-Spooler läuft so nur einmal)
+  certs.py          Gerätezertifikate der Handhelds (Client-Zertifikate, mTLS)
+  passkey.py        Passkeys (WebAuthn) für die Verwaltung statt des Codes aus der Authenticator-App
+  gateway.py        Gateway, DNS und Zeitserver für Pi und Handhelds (Geräte & Netz › Netz & Internet)
+  monitor.py        Überwachung für die Statusanzeige: Handhelds online, Netzwerkgeräte (Switch, Access Point)
+  kds.py            Küchen- und Bar-Monitor: offene Bestellungen einer Station, «Fertig» antippen
+  kunde.py          Gästeanzeige: zweiter Bildschirm für den Gast (Bestellung, Betrag, Rückgeld)
+  messages.py       Mitteilungen der Festleitung an die Handhelds
+  mitnehmen.py      Mitnehmen mit Abholnummer (Kasse & App › Kasse › Mitnehmen)
+  options.py        Produkt-Optionen («2 Zucker», «ohne Zwiebeln», Freitext)
+  menus.py          Menüs aus Bestandteilen (optional)
+  pricing.py        Zeitpreise und Happy Hour pro Produkt oder Kategorie
+  produktinfo.py    Allergene und Altersgrenze pro Produkt
+  pdf_font.py       Schrift aller PDFs: DejaVu Sans (sonst Vera) statt der eingebauten Helvetica, damit «č», «ł», «ő»
+                    erscheinen; die QR-Rechnung bleibt bei der Helvetica und schreibt solche Zeichen um
+  ean.py            Strichcode pro Produkt (EAN-13, EAN-8, UPC-A, GTIN-14)
+  depot.py          Depot (optional): Becher, Teller … mit Rückgabe und Verrechnung
+  vouchers.py       Gutscheine (optional): Wert- und Produktgutscheine
+  selfuse.py        Eigenverbrauch der Helfer (optional): Bons ohne Umsatz
+  test_mode.py      Testmodus (Üben) der Bestell-App: wer übt, Beenden von aussen, Protokoll
+  rechnung.py       Zahlart «auf Rechnung» mit QR-Rechnung, Zahlungseingang (camt.054)
+  abrechnung.py     Abrechnung von Karte und TWINT einlesen und mit der Kasse vergleichen
+  mwst.py           Hilfe für die MWST-Abrechnung einer Periode aus den Tagesabschlüssen
+  accounting.py     Buchungsjournal der Tagesabschlüsse für die Vereinsbuchhaltung (Banana, ClubDesk, Excel)
+  analysis.py       Auswertung über die Saison: pro Festtag und Stunde, Renner und Ladenhüter, Vorjahr
+  anomalies.py      Auffälligkeiten beim Bargeld im Tagesabschluss (Hinweise, kein Verdacht gegen Personen)
+  pruefung.py       Paket für die Steuerprüfung: alle Aufzeichnungen eines Zeitraums in offenem Format
+  verfahren.py      Verfahrensdokumentation der Anlage als PDF-Vorlage
+  pruefliste.py     Prüfliste für den Betreiber vor und während dem Einsatz
+  betreiber.py      Hinweis zur Verantwortung des Betreibers
+  einstieg.py       Einstieg für neue Veranstalter: Preislisten-Vorlagen, Karte «Erster Anlass»
+  preislisten/      Vorlagen der Preisliste (Festwirtschaft, Bar, Kuchenstand, Hofladen)
+  uebergabe.py      Übergabe der Anlage an einen anderen Veranstalter (Verleih)
+  saison_inhalt.py  Aufbau eines Saison-Archivs prüfen, ohne FastAPI (auch für tools/archiv.py am PC)
+  qr.py             QR-Codes: SVG (Gerätekopplung) und PDF-Tischkarten
 VERSION             die einzige Stelle mit der Versionsnummer (Server, app.js und sw.js lesen sie)
 requirements.in     direkte Abhängigkeiten; requirements.txt = alle mit exakter Version und Prüfsumme
+requirements-dev.txt  Test-Werkzeuge (feste Versionen); requirements-dev-linux.txt = dieselben mit Prüfsummen (Linux, CI)
 deploy/
   ANLEITUNG.md      Schritt für Schritt: Zertifikat, Master-Karte, Klonen, Betrieb
   setup.sh          frisches Raspberry Pi OS Lite 64-bit → FestPOS (ohne festpos.conf: Ersteinrichtung im Browser);
                     im Image-Bau mit FESTPOS_CHROOT=1
-  pi-gen/           fertiges Image (T12): config, stage-festpos (ruft setup.sh im chroot), clean-image.sh
+  pi-gen/           fertiges Image: config, stage-festpos (ruft setup.sh im chroot), clean-image.sh
                     (karte-ohne.txt), build.sh (lokal und CI: .github/workflows/image.yml), os_list.py (Imager-Liste)
   update.sh         neue Version ohne Internet, mit Probelauf und automatischem Rückfall (--zurueck); liegt
                     auch in /opt/festpos/deploy (Zurück ohne Projektordner)
@@ -512,11 +562,11 @@ deploy/
                     Ersteinrichtung (Einrichtungscode, DHCP + 192.168.55.10, notfalls eigener DHCP, festpos.local)
   festpos-rqlited   startet die Datenbank: Daten da -> normal, leer -> gründen (nur Einzelbetrieb) oder beitreten
   festpos-notfall   status | einzelbetrieb | neu-beitreten | gruenden
-  festpos-redirect  http:// -> https://
+  festpos-redirect.py  http:// -> https:// (Port 80), dazu /ca.crt und die Dateien für Fully beim Einrichten
   make-certs.sh     eigene CA (mit Namensbeschränkung, ca.key verschlüsselt ausserhalb des Projekts) + Serverzertifikat
   festpos-zertifikate  neue Zertifikate auf einem Pi prüfen und einspielen
   festpos-settime   root-Helfer: Uhrzeit nach Auftrag der App setzen, auch ins RTC (über festpos-settime.path, kein sudo)
-  festpos-haertung  root-Helfer (T23, bei jedem Start und Update): SSH nur mit Schlüssel, Schlüssel von der
+  festpos-haertung  root-Helfer (bei jedem Start und Update): SSH nur mit Schlüssel, Schlüssel von der
                     Boot-Partition (festpos-ssh.pub), sudo nur mit Passwort; Bootloader nur von der SD-Karte
                     (EEPROM BOOT_ORDER=0xf1), Bluetooth aus, keine Anmeldung an der Konsole; «--stand» zeigt den
                     Zustand, /run/festpos-haertung.json für die Verwaltung (Geräte & Netz › Pi)
@@ -550,9 +600,22 @@ deploy/
                     Boot-Partition, Kartenpaket, Pi A auf 3 Pi, Fully-APK vom Stick, Aufträge für festpos-karte
   festpos-karte     root-Programm (festpos-karte.service): neue SD-Karte im USB-Kartenleser schreiben – System
                     kopieren ohne das, was in karte-ohne.txt steht (Datenbank, Leases, Logs, machine-id, SSH-Schlüssel)
+  festpos-conf.sh   Konfiguration sicher lesen und schreiben (von den Skripten eingebunden, nicht ausgeführt)
+  festpos-rqcheck.py  vor dem Start von rqlited: gehören die Daten dieses Knotens noch zum laufenden Cluster?
+  festpos-name      Name «festpos.local» per mDNS bekanntgeben, nur auf dem Pi mit der VIP
+  festpos-kiosk.sh  Statusanzeige auf einem Bildschirm am Pi (Kiosk-Modus)
+  festpos-zuruecksetzen  Konfiguration und Zertifikate auf Werkszustand zurücksetzen
+  festpos-handy-usb.rules  udev: Handheld mit USB-Debugging -> festpos-handy-usb
+  festpos-tmpfiles.conf  Laufzeit-Ordner unter /run/festpos (systemd-tmpfiles, nach jedem Neustart)
+  festpos-swap.conf Swap nur im Arbeitsspeicher (zram), nie auf der SD-Karte
+  festpos.conf.example  Vorlage der Konfiguration (Ersteinrichtung, Variante für Fortgeschrittene)
+  node.conf.example Vorlage für die Rolle eines Pi (a/b/c)
+  festpos-update-projekt.pub  öffentlicher Schlüssel des Projekts (prüft offizielle Updates)
+  cloudflare-main.gpg  Schlüssel der Paketquelle von Cloudflare (cloudflared; Fingerabdruck fest in festpos-update)
+  os-pakete.txt     Pakete des Images (dpkg-query), Grundlage der OS-Updates; os-pakete/<Tag>.txt pro Image
   systemd/          festpos-node, rqlited, festpos, festpos-settime, festpos-display, festpos-update …
 static/             index.html + app.js und app/ (Bestell-App), admin.html + admin/ (Verwaltung), gast/ (Gästeseite der
-                    QR-Bestellung, T22), sw.js (offline), i18n.js (Texte),
+                    QR-Bestellung), sw.js (offline), i18n.js (Texte),
                     status.html + status.js (Statusanzeige), fonts/ und vendor/ lokal – funktioniert ohne Internet.
                     Keine Skripte direkt in den Seiten (Content-Security-Policy).
   app/              Bestell-App als klassische Skripte (gemeinsame globale Namen), geladen in der Reihenfolge von
@@ -574,15 +637,17 @@ tools/              check.sh (alle Prüfungen wie die CI), i18n_check.py (Sprach
                     (Imports/Exports der ES-Module),
                     pin-requirements.py (Versionen und Prüfsummen neu erzeugen), pakete.py (Python-Pakete und
                     rqlite für den Pi holen und prüfen), build_zip.py (Update-Paket),
-                    schreibzugriffe.py (Raft-Einträge im Leerlauf/Betrieb zählen, echter 3er-Cluster, T9),
-                    sd-messung.py (auf dem Pi: wer schreibt wie viel auf die SD-Karte, liest nur),
+                    schreibzugriffe.py (Raft-Einträge im Leerlauf/Betrieb zählen, echter 3er-Cluster),
+                    sd-messung.py (auf dem Pi unter /opt/festpos/deploy/: wer schreibt wie viel auf die SD-Karte, liest nur),
                     release_notes.py (Release-Text aus CHANGELOG.md),
-                    sbom.py (Paketliste CycloneDX für festpos.zip und das Image)
+                    sbom.py (Paketliste CycloneDX für festpos.zip und das Image),
+                    abdeckung.py (Testabdeckung auf Wunsch: Python mit den Root-Helfern, JavaScript aus den
+                    Browser-Tests; Bericht in dist/abdeckung/, nicht in der CI)
 .github/workflows/  ci.yml: ruff, mypy, shellcheck, JS-Syntax, Sprachdateien, pytest mit echtem rqlite und Chromium;
                     release.yml (Tag vX.Y.Z: prüfen, Update-Paket, Image, App, SBOM, Herkunftsnachweis,
                     Release-Entwurf); image.yml
-                    (SD-Karten-Image, T12), android.yml (Begleit-App festpos-tap.apk, T13)
-android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken): startet die Payrexx-App über deren
+                    (SD-Karten-Image), android.yml (Begleit-App festpos-tap.apk)
+android/festpos-tap/  Begleit-App «FestPOS Tap» (Java, ohne Bibliotheken): startet die Payrexx-App über deren
                     App-zu-App-Schnittstelle und meldet das Ergebnis an den Pi (POST /api/tap/result)
 ```
 
@@ -590,34 +655,37 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 
 | Methode | Pfad | Zweck |
 |---|---|---|
-| GET | `/api/bootstrap` | Alles fürs Handheld in einem Request: Produkte (mit `allergens`, `min_age`, `by_weight`, `ean` – Strichcode, T67), Kategorien, Tische; `takeaway` (Knopf «Mitnehmen», T52), `counter` (dieses Handheld an der Theke, T66), `customer_display` (meldet der Gästeanzeige, T70), `age_check` (Rückfrage «Alter geprüft?», T57), `tickets` (T69: `{mode: both\|only\|check\|order, check, qr, lock, pin}` für dieses Handheld, None = aus) |
-| POST | `/api/orders` | Bestellung `{client_uuid, table, device, lines:[{product_id, qty}], test?, payment?, no_print?, client_total?, client_at?, depot_back?, takeaway?, counter?}`; `lines[].grams`: Gewicht bei Produkten nach Gewicht (T68, `products.by_weight`, Preis pro kg; Betrag auf 5 Rappen, Gewicht und Preis pro kg vor den Optionen, `order_items.grams`; fehlt oder passt nicht: 422); `counter`: Theke, vor Ort (T66) – wie `takeaway` mit Abholnummer (Tisch «T17»), aber MWST wie vor Ort; `takeaway`: zum Mitnehmen (T52) – keine Tischprüfung, nie offener Tisch, Abholnummer pro Festtag (`pickup` in der Antwort, Tisch «M17»), Abholbon mit dem Drucker des Geräts bzw. `pickup_printer_id` (nur mit `pickup_bon`); MWST nach dem Satz beim Mitnehmen (Produkt, Kategorie, sonst wie vor Ort; nur mit `takeaway_enabled`); `depot_back {Art-ID: Stück}`: Depot zurück, verrechnet (F2; das Depot der Produkte setzt der Server selbst als Zeilen ohne Bon und MWST, Total < 0: 422); `no_print`: nachgebucht ohne Bon (Einstellung `nachbuchen`, sonst 422); `client_total`/`client_at` (ms): Total und Zeit am Handy beim Kassieren – weicht das Total ab, gilt der Server-Preis, die Abweichung steht im Protokoll (`price_diff`) und im Abschluss (`price_diff`); dieselbe `client_uuid` mit anderem Inhalt: 422; Optionen, die nicht zum Produkt passen: angenommen, mit `warnings` und Protokoll (`order_options`); ausverkauft / nicht genug: 422 mit `detail`, `stock_problems:[{product_id, name, left}]` (alle) und `stock` (neuer Stand) |
+| GET | `/api/bootstrap` | Alles fürs Handheld in einem Request: Produkte (mit `allergens`, `min_age`, `by_weight`, `ean` – Strichcode), Kategorien, Tische; `takeaway` (Knopf «Mitnehmen»), `counter` (dieses Handheld an der Theke), `customer_display` (meldet der Gästeanzeige), `age_check` (Rückfrage «Alter geprüft?»), `tickets` (`{mode: both\|only\|check\|order, check, qr, lock, pin}` für dieses Handheld, None = aus) |
+| POST | `/api/orders` | Bestellung `{client_uuid, table, device, lines:[{product_id, qty}], test?, payment?, no_print?, client_total?, client_at?, depot_back?, takeaway?, counter?}`; `lines[].grams`: Gewicht bei Produkten nach Gewicht (`products.by_weight`, Preis pro kg; Betrag auf 5 Rappen, Gewicht und Preis pro kg vor den Optionen, `order_items.grams`; fehlt oder passt nicht: 422); `counter`: Theke, vor Ort – wie `takeaway` mit Abholnummer (Tisch «T17»), aber MWST wie vor Ort; `takeaway`: zum Mitnehmen – keine Tischprüfung, nie offener Tisch, Abholnummer pro Festtag (`pickup` in der Antwort, Tisch «M17»), Abholbon mit dem Drucker des Geräts bzw. `pickup_printer_id` (nur mit `pickup_bon`); MWST nach dem Satz beim Mitnehmen (Produkt, Kategorie, sonst wie vor Ort; nur mit `takeaway_enabled`); `depot_back {Art-ID: Stück}`: Depot zurück, verrechnet (das Depot der Produkte setzt der Server selbst als Zeilen ohne Bon und MWST, Total < 0: 422); `no_print`: nachgebucht ohne Bon (Einstellung `nachbuchen`, sonst 422); `client_total`/`client_at` (ms): Total und Zeit am Handy beim Kassieren; `client_sent` (ms, Uhr des Handys beim Senden): liegen mehr als 60 s und höchstens 2 h dazwischen, gelten die Zeitpreise von damals (`price_time`) – weicht das Total ab, gilt der Server-Preis, die Abweichung steht im Protokoll (`price_diff`) und im Abschluss (`price_diff`); dieselbe `client_uuid` mit anderem Inhalt: 422; Optionen, die nicht zum Produkt passen: angenommen, mit `warnings` und Protokoll (`order_options`); ausverkauft / nicht genug: 422 mit `detail`, `stock_problems:[{product_id, name, left}]` (alle) und `stock` (neuer Stand); Gerät «Nur Statusanzeige» oder Rolle «Einlass» (Person in `staff`, ohne gültigen Ausweis die angemeldete): 422 – jede Ablehnung steht im Protokoll (`order_rejected`); eine schon angenommene `client_uuid` mit gleichem Inhalt meldet immer dieselbe Bestellung (`duplicate`), auch wenn Rolle oder Gerät sich inzwischen geändert haben |
 | GET | `/i18n/{sprache}.json` | Sprachdatei (`auto` = Standardsprache), fehlende Texte aus `de` ergänzt |
 | POST | `/api/admin/test-orders/delete?confirm=JA` | Übungsbestellungen aus dem Testmodus löschen |
 | POST | `/api/admin/devices/test-exit` | Testmodus beenden (ab Festleitung): `{key, name}` für ein Handheld (Schlüssel aus `/api/status` bzw. `/api/admin/devices` › `test`) oder `{all: true}` |
 | POST | `/api/status/test-exit` | Dasselbe am Bildschirm des Pi, nur vom Pi selbst und ohne Anmeldung |
-| GET | `/api/status/orders?before=&limit=50`, `/api/status/orders/{id}` | Statusanzeige (T29): Bestellungen seit dem Tagesabschluss, neueste zuerst, seitenweise (`orders, more, count, total_cents`); eine Bestellung mit Positionen, Stornos, Bons pro Drucker, Zahlart, Trinkgeld. Rechte wie `/api/status` |
+| GET | `/api/status/orders?before=&limit=50`, `/api/status/orders/{id}` | Statusanzeige: Bestellungen seit dem Tagesabschluss, neueste zuerst, seitenweise (`orders, more, count, total_cents`); eine Bestellung mit Positionen, Stornos, Bons pro Drucker, Zahlart, Trinkgeld. Rechte wie `/api/status` |
 | POST | `/api/phone/staff/login` | Persönliche Anmeldung: `{id, pin}` → `{token, exp, staff, offline}` (Ausweis für `X-Festpos-Staff` und das Feld `staff` einer Bestellung; `offline`: PBKDF2-Prüfwert fürs Wiederanmelden ohne Verbindung); 401 falsch, 423 warten/gesperrt, 409 `need_pin` |
-| POST | `/api/phone/staff/set-pin` | Erste Anmeldung bzw. nach «PIN zurücksetzen»: `{id, pin}` (nur, solange keine PIN gesetzt ist) → wie Anmelden |
+| POST | `/api/phone/staff/set-pin` | Erste Anmeldung bzw. nach «PIN zurücksetzen»: `{id, pin, code}` (nur, solange keine PIN gesetzt ist; `code` = Start-Code, R56) → wie Anmelden; falscher, abgelaufener oder fehlender Code: 422 `start_code` (zählt wie eine falsche PIN: 5 → warten, 10 → gesperrt) |
+| POST | `/api/phone/staff/check-code` | Start-Code vor der neuen PIN prüfen `{id, code}` → `{ok}`; Fehler wie bei `set-pin` |
 | POST | `/api/phone/staff/enrol` | «Neu hier?»: `{name, short, pin}` → wartet auf Freigabe |
 | POST | `/api/phone/staff/{id}/approve` | Freigeben: angemeldete Festleitung oder `{lead_id, lead_pin}` am selben Gerät |
-| GET/POST | `/api/phone/staff`, `/api/phone/staff/add`, `/api/phone/staff/{id}/manage` | Festleitung am Handheld: Personal ansehen, hinzufügen (Rolle bis Storno), `{action: reset\|block\|unblock\|reject\|role}` |
+| GET/POST | `/api/phone/staff`, `/api/phone/staff/add`, `/api/phone/staff/{id}/manage` | Festleitung am Handheld: Personal ansehen, hinzufügen (Rolle bis Storno), `{action: reset\|block\|unblock\|reject\|role\|code}` (`reset` und `code` geben `start_code` zurück; andere Festleitung geschützt) |
 | POST | `/api/phone/staff/transfer` | Offene Tische an eine Person übergeben `{tabs, to}` (eigene; Festleitung alle) |
 | POST | `/api/phone/staff/logout` | Abmelden (Protokoll) |
-| GET/POST/PUT/DELETE | `/api/admin/staff[/{id}]` | Verwaltung › Personal (Recht «Geräte»; Rolle Festleitung vergibt nur Admin); `DELETE /api/admin/staff` = alles löschen |
+| GET/POST/PUT/DELETE | `/api/admin/staff[/{id}]` | Verwaltung › Personal (Recht «Geräte»; Rolle Festleitung vergibt nur Admin); `DELETE /api/admin/staff` = alles löschen. Erfassen ohne PIN und `{action: "reset"}` geben `start_code` zurück (6 Ziffern, 24 Stunden, einmal; gespeichert nur als Hash, die Liste zeigt `start_until`) |
+| POST | `/api/admin/staff/{id}/start-code` | Neuer Start-Code für eine Person ohne PIN → `{start_code}` (der alte gilt nicht mehr; für eine Festleitung nur Admin; Protokoll `staff_code`) |
 | POST | `/api/phone/test` | Handheld meldet Beginn/Ende des Testmodus fürs Protokoll: `{on, how}` (`app`, `tour`, `start`, `remote`, `admin`) |
-| POST | `/api/time/sync` | Handheld meldet seine Uhr – nur zur Anzeige der Abweichung unter Geräte, stellt den Pi nie (T2) |
+| POST | `/api/time/sync` | Handheld meldet seine Uhr – nur zur Anzeige der Abweichung unter Geräte, stellt den Pi nie |
 | GET | `/api/admin/time` | Uhrzeit (ab Festleitung): Zeitstand aller Pi (Zeit, Zeitzone, RTC-Batterie, Quelle), Bestätigung, Gründe für den Hinweis (`never`, `restart`, `old`, `unsure`, `cluster`), Uhren der Handhelds, Zeitserver per USB |
-| POST | `/api/admin/time`, `/time/confirm` | Uhrzeit auf allen Pi setzen: `{epoch_ms}` (dieses Gerät) oder `{local: "2026-10-28T15:49:12"}` (Zeitzone des Pi); «Zeit stimmt» setzt alle Pi auf die Uhr dieses Pi – beides zählt als Bestätigung |
+| POST | `/api/admin/time`, `/time/confirm` | Uhrzeit auf allen Pi setzen: `{epoch_ms}` (dieses Gerät) oder `{local: "2026-10-28T15:49:12"}` (Zeitzone des Pi); «Zeit stimmt» setzt alle Pi auf die Uhr dieses Pi – beides zählt als Bestätigung. Vor die letzte Bestellung bzw. das letzte Gerätezertifikat oder mehr als ein Tag Sprung: 428 `confirm_needed` (bestätigt erlaubt, im Protokoll mit `below_floor`) |
 | GET | `/api/admin/time/usb?since=` | Ergebnisse von «Handheld per USB» (Zeitserver gesetzt, Modell, WLAN-Adresse) |
 | POST | `/api/admin/fully/adb` | `{ip, on}`: ADB über Fully ein-/ausschalten (Werksreset-Einrichtung, Schritt Zeitserver per USB) |
 | GET | `/api/internal/time` | Zeitstand dieses Pi für die anderen (mit `CLUSTER_SECRET`) |
-| GET | `/api/internal/node` | Infos dieses Pi (Version, Dienste, Temperatur …) und, wenn er druckt, der Stand der Drucker – für die anderen Pi alle 10 s, statt über die Datenbank (mit `CLUSTER_SECRET`; T9) |
+| GET | `/api/internal/node` | Infos dieses Pi (Version, Dienste, Temperatur …) und, wenn er druckt, der Stand der Drucker – für die anderen Pi alle 10 s, statt über die Datenbank (mit `CLUSTER_SECRET`) |
 | GET | `/api/health/leader` | 200 nur auf dem druckenden Leader (für keepalived) |
+| GET | `/api/health/quorum` | 200, solange dieser Pi einen Raft-Leader sieht – sonst gibt keepalived die VIP ab |
 | POST | `/api/admin/import/products?commit=` | CSV hochladen: ohne `commit` nur Vorschau |
 | POST | `/api/admin/import/images` | ZIP mit Bildern, Dateiname = Produktname; meldet `matched`, `unmatched`, `failed` (unlesbar) |
 | GET | `/api/admin/export/products.csv`, `/orders.csv` | Excel-taugliche Exporte |
-| GET/POST/PUT/DELETE | `/api/admin/printers`, `/products`, `/categories`, `/tables` | Verwaltung; Drucker mit `monitor_only` (T65 E4: Station nur Monitor, `host` darf leer sein, `fail_target` = Ersatzdrucker) |
+| GET/POST/PUT/DELETE | `/api/admin/printers`, `/products`, `/categories`, `/tables` | Verwaltung; Drucker mit `monitor_only` (Station nur Monitor, `host` darf leer sein, `fail_target` = Ersatzdrucker) |
 | GET/PUT · POST/DELETE · POST · POST · POST | `/api/admin/bon-design` · `/bon-design/logo` · `/bon-design/image` · `/bon-design/preview` · `/bon-design/test` | Bons & Quittung (nur Admin): `{receipt:{blocks:[{type, on, …}], template}, ticket:{…}, pickup:{…}, seat:{…}, voucher:{…}, receipt_printer_id}` (`pickup`/`seat`/`voucher` = Abholbon, Ticket, Gutschein; weggelassen = unverändert) (GET zusätzlich `schema`, `templates`, Drucker, Lieferzeitpunkte; Kopf/Fusszeile als `text` der Bausteine `header`/`footer`; die alte Form mit festen Schaltern wird noch angenommen), Bon-Logo bzw. Bild (Datei → `{id, url}`), Vorschau `{kind (receipt, ticket, pickup, seat, voucher), design:{blocks}, width, delivery}` → PNG mit Kopfzeile `X-Blocks` (wo jeder Baustein steht), Probedruck `{… , printer_id}` direkt auf den Drucker (mit «MUSTER», keine Quittung) |
 | GET · POST/PUT/DELETE | `/api/admin/plan` · `/plan/areas`, `/plan/areas/{id}`, `/plan/areas/{id}/image`, `PUT /plan/settings` | Tischplan (ab Festleitung): Bereiche `{name}`, Lage `{tables:[{id, x, y, w, h, rot, shape}], remove, labels, opacity}`, Grundriss (Datei), Startansicht `{start: plan\|number\|off}`; fürs Handheld in `/api/bootstrap` als `plan` |
 | PUT | `/api/admin/products/order`, `/api/admin/categories/order` | Reihenfolge per Drag & Drop `{ids: [...]}` (sort = 10, 20, 30 …, im Protokoll) |
@@ -635,14 +703,14 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | POST | `/api/admin/fully/settings` | `{ip, apply?}`: Handheld mit der Vorlage vergleichen; mit `apply` die Abweichungen setzen |
 | GET, PUT | `/api/admin/fully/provision` | Einstellungen für den Einrichtungs-QR (APK, Prüfsumme, Fully-Code, WLAN; Passwort nur setzen) |
 | GET | `/api/admin/fully/provision/qr` | Einrichtungs-QR (Android Enterprise) als SVG |
-| GET, POST | `/api/admin/fully/apk` | Fully-APK: Stand (diese Pi, massgebliche `meta`, Stand pro Pi `pis`, Version pro Handheld `phones`, `outdated`; ab Festleitung) / hochladen (nur Admin; Version und Paket aus der APK, Play-Store-APK abgewiesen, Prüfsumme rechnet der Pi, gilt für alle Pi); ausgeliefert als `http://<Pi>/fully/fully.apk` |
+| GET, POST | `/api/admin/fully/apk` | Fully-APK: Stand (diese Pi, massgebliche `meta`, Stand pro Pi `pis`, Version pro Handheld `phones`, `outdated`; ab Festleitung) / hochladen (nur Admin, kritische Aktion; Version und Paket aus der APK, Play-Store-APK abgewiesen, nur vom Herausgeber von Fully signiert (`apk_sig.FULLY_CERTS`, `meta.signer`), Prüfsumme rechnet der Pi, gilt für alle Pi); ausgeliefert als `http://<Pi>/fully/fully.apk` |
 | POST | `/api/admin/fully/apk/distribute` | `{phones?}`: APK an alle abweichenden (oder die genannten) Handhelds mit Fully (`loadApkFile`); nicht erreichbare und beschäftigte bleiben offen und werden nachgeliefert (nur Admin) |
 | POST | `/api/admin/fully/update-app` | `{ip}`: Fully auf diesem Handheld mit der APK von einem Pi aktualisieren, der sie hat (`loadApkFile`) |
-| GET | `/api/internal/fully/apk` | Die Fully-APK dieses Pi für die anderen (mit `CLUSTER_SECRET`; T6) |
+| GET | `/api/internal/fully/apk` | Die Fully-APK dieses Pi für die anderen (mit `CLUSTER_SECRET`) |
 | POST | `/api/admin/fully/rollout` | `{name, ip, cert?}`: Einrichtungs-QR für genau dieses Handheld (30 Minuten; Einstellungsdatei `http://<Pi>/fully/<Code>.json`) |
 | GET | `/api/admin/fully/rollout/{code}` | Stand: wartet / Einstellungen abgeholt (Adresse, MAC) / abgelaufen |
 | GET | `/api/device-cert/fully/settings/{code}` | Einstellungsdatei für Fully beim Einrichten – nur für den Pi selbst (`festpos-redirect.py`) und nur, solange das Einmal-Passwort gilt; merkt die MAC, trägt die feste DHCP-Zuteilung ein |
-| POST | `/api/admin/fully/internet` | `{on}`: Internet beim Einrichten über diesen Pi an die Handhelds weitergeben – nur wenn unter «Netz & Internet» erlaubt (`net_phones`; Verbindung von «Update aus dem Internet», Weiterleitung + NAT über `festpos-update`, höchstens 30 Minuten); nur auf dem Pi, der DHCP-Gateway ist |
+| POST | `/api/admin/fully/internet` | `{on, run?, renew?}`: Internet beim Einrichten über diesen Pi an die Handhelds weitergeben – nur wenn unter «Netz & Internet» erlaubt (`net_phones`; Verbindung von «Update aus dem Internet», Weiterleitung + NAT über `festpos-update`, höchstens 30 Minuten); nur auf dem Pi, der DHCP-Gateway ist. Antwort mit `run`: die Verwaltung verlängert mit `{on: true, run, renew: true}`, sonst schaltet der Pi nach 10 Minuten ab; `{on: false, run}` schaltet nur diesen Lauf aus, ohne `run` immer |
 | POST | `/api/admin/fully/license` | `{ip, volume?}`: Fully-Lizenz prüfen (lizenziert, Geräte-ID); mit `volume` zuerst die hinterlegte Volumenlizenz setzen |
 | POST | `/api/admin/fully/bootstrap` | `{ip, name, plain_ok?}`: frisch eingerichtetes Handheld eintragen und ihm das Zertifikat für die Fernverwaltung geben (nur wenn es noch kein HTTPS spricht); mit QR-Code ausgerollt mit dem Einmal-Passwort und danach über HTTPS auf das echte umgestellt, sonst einmal unverschlüsselt nur mit `plain_ok` |
 | GET | `/api/device-cert/fully/{code}` | Einmal-ZIP für Fully – nur für den Pi selbst; `festpos-redirect.py` reicht sie als `http://<Pi>/fully/<code>.zip` weiter |
@@ -658,7 +726,7 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | GET, PUT | `/api/admin/update/net` | Aus dem Internet: Einstellungen (Repo, Token gekürzt, Verbindung), Geräte, letzter Vorgang, `allowed` (Schalter `net_updates`; Admin) |
 | POST | `/api/admin/update/net/check`, `/download` | Neusten Release suchen; herunterladen und prüfen (läuft im Hintergrund) |
 | GET | `/api/internal/update/{sha}.zip`, `.sig` | Für die anderen Pi: Paket abholen (nur mit `CLUSTER_SECRET`) |
-| POST | `/api/internal/revoked` | Von einem anderen Pi nach Sperren/Entsperren: Sperrliste sofort neu lesen (nur mit `CLUSTER_SECRET`; T3) |
+| POST | `/api/internal/revoked` | Von einem anderen Pi nach Sperren/Entsperren: Sperrliste sofort neu lesen (nur mit `CLUSTER_SECRET`) |
 | POST | `/api/admin/backup` | `{password}` (mind. 12 Zeichen): Sicherung `.festpos` herunterladen – verschlüsselt, mit allem drin (Admin) |
 | GET | `/api/admin/backup/password` | Sicherungs-Passwort: Anfang, erzeugt, ausgedruckt; `?show=1` ganz mit QR-Code (Protokoll) |
 | POST | `/api/admin/backup/password/printed`, `/new`, `/bon` | Als ausgedruckt bestätigen; neues erzeugen (`?confirm=JA`); `{printer_id}`: als Bon direkt an den Drucker |
@@ -673,7 +741,7 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | POST | `/api/admin/system/power` | `{action: reboot\|poweroff, node: all\|a\|b\|c, phones: none\|restart_app\|reboot\|shutdown\|screen_off}` |
 | GET/POST/PUT/DELETE | `/api/admin/users`, `/users/{id}` | Benutzer anlegen, Rolle/aktiv/Passwort ändern, löschen (nur Admin); `GET` mit allen Rollen und Rechten; der letzte aktive Admin bleibt (422) |
 | POST/PUT/DELETE | `/api/admin/roles`, `/roles/{id}` | Eigene Rolle `{name, perms}` anlegen, ändern, löschen (nur Admin; feste Rollen 422, Rolle mit Benutzern 409) – gespeichert in der Einstellung `user_roles` |
-| GET/POST | `/api/admin/me`, `/me/password`, `/me/logout-all`, `/me/refresh` | Eigener Name und Rolle, eigenes Passwort ändern, überall abmelden, Sitzung nach Bedienung verlängern |
+| GET/POST | `/api/admin/me`, `/me/password`, `/me/logout`, `/me/logout-all`, `/me/refresh` | Eigener Name und Rolle, eigenes Passwort ändern, abmelden (diese Anmeldung), überall abmelden, Sitzung nach Bedienung verlängern |
 | GET | `/api/admin/lamp` | Ampel der Seitenleiste (jede Rolle): `{level: ok\|wait\|bad, bad: [...], wait: [...]}`, Einträge `{key, name}` bzw. `{key, pi}` (Schlüssel `status.*` aus der Sprachdatei) |
 | GET | `/api/logo` | Öffentlich: `{logo: "/media/…" oder null, logo_plate}` (auch in `/api/bootstrap` und `/api/status`) |
 | GET | `/api/nav` | Öffentlich: `{phone, phone_port}` – für die Links zwischen Bestell-App, Verwaltung und Statusanzeige |
@@ -683,14 +751,14 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | POST | `/api/orders/status` | Handheld: `{uuids: [Kennung …]}` (höchstens 60) → `{states: {Kennung: open\|storno\|tab_done\|closed\|gone}}` – Stand für den Verlauf, nie der Inhalt |
 | POST | `/api/orders/payment` | Handheld: `{client_uuid, payment: cash\|card\|twint\|other}` – Zahlart nachreichen |
 | POST | `/api/orders/tip` | Handheld: `{client_uuid, tip_cents}` – Trinkgeld der Bestellung (Summe ohne Payrexx, ersetzt den alten Wert) |
-| POST/GET | `/api/phone/payrexx`, `/payrexx/{id}` | Handheld (T13): `{client_uuid, amount_cents, tip_cents, part: all\|pN\|sN, key}` → Zahlung mit `launch` (intent:// für «FestPOS Tap»); Stand abfragen; `/cancel`, `/manual` (Payrexx zeigte «bezahlt») |
-| GET/POST | `/api/gast/menu`, `/api/gast/order`, `/order/{beleg}`, `/order/{beleg}/cancel`, `/webhook` | Gästedienst (T22, eigener Schlüssel): Speisekarte eines signierten Tisches (mit `allergens`, `min_age`, `age_check`), Bestellung `{t, s, key, lang, lines, tip_cents}` → Payrexx-Link, Stand |
-| GET/PUT | `/api/admin/gast` | Admin: QR-Bestellung `{open, domain, instance, key?, max_cents, refund_min}`; `POST /gast/test`, `GET /gast/qr.pdf`, `GET /gast/orders`, `POST /gast/orders/{id}/refund` |
-| POST | `/api/tap/result` | «FestPOS Tap» (auch Verwaltungs-Port, ohne Gerätezertifikat): `{id, token, ok, result, message}` – Ergebnis der Payrexx-App |
-| GET/PUT | `/api/admin/payrexx` | Admin: `{enabled, method: ""\|CONTACTLESS\|TWINT, show_result}`; `POST /payrexx/apk` (festpos-tap.apk), `POST /payrexx/apk/install` (über Fully, im Hintergrund: Installationssperren kurz aus, Ergebnis per `getInstallApkState`; `{ip}` = nur dieses Handheld; Stand pro Handheld in GET › `sent`: installing, dann installed/sent/failed), `GET /payrexx/payments`; `POST /payrexx/payments/{id}/cancel` (offene Kartenzahlung abbrechen, T45) und `POST /payrexx/payments/{id}/late/{refund\|book}` (nach dem Abschluss bestätigt, Bestellung bar: zurückerstattet oder nachbuchen, T46) – beide ab Festleitung |
+| POST/GET | `/api/phone/payrexx`, `/payrexx/{id}` | Handheld: `{client_uuid, amount_cents, tip_cents, part: all\|pN\|sN, key}` → Zahlung mit `launch` (intent:// für «FestPOS Tap»); höchstens, was an der Bestellung noch offen ist (Netto minus Teilzahlungen und Kartenzahlungen anderer Personen, ohne Trinkgeld), abgeschlossene Bestellung 409; Stand abfragen; `/cancel`, `/manual` (Payrexx zeigte «bezahlt») |
+| GET/POST | `/api/gast/menu`, `/api/gast/order`, `/order/{beleg}`, `/order/{beleg}/cancel`, `/webhook` | Gästedienst (eigener Schlüssel): Speisekarte eines signierten Tisches (mit `allergens`, `min_age`, `age_check`), Bestellung `{t, s, key, lang, lines, tip_cents}` → Payrexx-Link, Stand |
+| GET/PUT | `/api/admin/gast` | Admin: QR-Bestellung `{open, domain, instance, key?, max_cents, refund_min}`; `POST /gast/test`, `GET /gast/qr.pdf`, `GET /gast/orders`, `POST /gast/orders/{id}/refund` (`{amount_cents?}`: leer = alles mit Storno; Teilbetrag erst nach dem Tagesabschluss als Korrektur, vorher 409 – Positionen stornieren) |
+| POST | `/api/tap/result` | «FestPOS Tap» (auch Verwaltungs-Port, ohne Gerätezertifikat): `{id, token, ok, result, message}` – Ergebnis der Payrexx-App; eine Transaktion, die schon zu einer anderen Zahlung gehört, bestätigt nicht (`failed`, Fehler `tx_reused`, Protokoll) |
+| GET/PUT | `/api/admin/payrexx` | Admin: `{enabled, method: ""\|CONTACTLESS\|TWINT, show_result}`; `POST /payrexx/apk` (festpos-tap.apk; kritische Aktion; nur signiert, anderes Zertifikat als bisher -> 409 `{code: apk_signer, old, new}`, übernehmen mit `?signer=<neues>`), `POST /payrexx/apk/install` (über Fully, im Hintergrund: Installationssperren kurz aus, Ergebnis per `getInstallApkState`; `{ip}` = nur dieses Handheld; Stand pro Handheld in GET › `sent`: installing, dann installed/sent/failed), `GET /payrexx/payments`; `POST /payrexx/payments/{id}/cancel` (offene Kartenzahlung abbrechen) und `POST /payrexx/payments/{id}/late/{refund\|book}` (nach dem Abschluss bestätigt, Bestellung bar: zurückerstattet oder nachbuchen) – beide ab Festleitung |
 | GET | `/api/orders/lines?uuid=` | Handheld mit Storno-Rolle: Positionen einer Bestellung mit schon Storniertem |
-| POST | `/api/orders/storno` | Handheld mit Storno-Rolle: `{client_uuid, order_uuid, lines:[{line_no, qty}] oder null, reason, note}` |
-| GET | `/api/phone/status` | Status-Punkt der Bestell-App: Drucker (`ok`/`rerouted`/`down`, Grund, Ziel, wartend, `paper_low` – nur Festleitung zeigt es), Quittungen eingerichtet, `stock: {soldout:[ids], stock:{id: n}, warn:{id: n}}`, `test_exit: true`, wenn der Testmodus von aussen beendet wurde; `ready` (T65 E11): `[{id, table, pickup, station}]` – Bestellungen dieses Handhelds, die eine Station mit «Meldung ans Handheld» in den letzten 10 Minuten auf «Fertig» gesetzt hat |
+| POST | `/api/orders/storno` | Handheld mit Storno-Rolle: `{client_uuid, order_uuid, lines:[{line_no, qty}] oder null, reason, note}` – nicht für Bestellungen eines Tisches (409: am Tisch bzw. in der Verwaltung) |
+| GET | `/api/phone/status` | Status-Punkt der Bestell-App: Drucker (`ok`/`rerouted`/`down`, Grund, Ziel, wartend, `paper_low` – nur Festleitung zeigt es), Quittungen eingerichtet, `stock: {soldout:[ids], stock:{id: n}, warn:{id: n}}`, `test_exit: true`, wenn der Testmodus von aussen beendet wurde; `ready`: `[{id, table, pickup, station}]` – Bestellungen dieses Handhelds, die eine Station mit «Meldung ans Handheld» in den letzten 10 Minuten auf «Fertig» gesetzt hat |
 | GET/POST | `/api/device/cert`, `/api/device/renew` | Handheld: Zustand des eigenen Zertifikats (`renew_due`, `revoked`, `auto` = der Pi erneuert selbst, `fully`; auch gesperrt erreichbar) bzw. neues holen (Download, Einmal-Kennwort) |
 | POST | `/api/phone/products/{id}/soldout` | Handheld mit Rolle Festleitung: `{soldout}` – freigeben setzt Restmenge 0 auf „ohne Bestand“ |
 | POST | `/api/orders/payments` | Handheld: `{client_uuid, payments: [{key, amount_cents, payment, tip_cents, person, items}]}` – alle Teilzahlungen einer sofort kassierten Bestellung; fehlende gelten als zurückgenommen (bleiben mit `undone_at`), zusammen höchstens das Total (geprüft im Schreibbefehl), abgeschlossen 409, Schlüssel einer anderen Bestellung 409; `payment: payrexx` nur so weit, wie bestätigte Payrexx-Zahlungen der Bestellung es decken |
@@ -702,66 +770,66 @@ android/festpos-tap/  Begleit-App «FestPOS Tap» (T13, Java, ohne Bibliotheken)
 | GET/POST | `/api/admin/closings/open`, `/closings` | Offener Zeitraum, Tagesabschluss erstellen `{float_cents, counted_cents, card_cents, twint_cents, other_cents, tip_out_cents, note}` |
 | GET | `/api/admin/closings/{id}/pdf`, `/csv`, `/verify` | Abschluss als PDF/CSV, Prüfsumme und Kette prüfen |
 | GET, POST, PUT, DELETE | `/api/admin/price-rules`, `/{id}` | Zeitpreise/Happy Hour (`app/pricing.py`, Recht `catalog`): `{name, product_id oder category_id, days "1234567", start, end, kind price\|percent, value, active}`; die Preisliste (`/api/bootstrap`) hat `price_cents` (jetzt), `base_price_cents`, `promo`; `/api/phone/status` `prices` ändert sich, wenn eine Regel beginnt oder endet |
-| GET | `/api/kds?station=[&ansicht=abholen]`, `/api/kds/stations` | Küchen- und Bar-Monitor (`app/kds.py`, `static/kds.html`): offene Bestellungen der Station, Abholnummern, `config`, `rerouted` (Drucker, auf die die Bons gerade gehen), `summary` (offene Mengen pro Produkt), `times` (Lieferzeitpunkte), `screen` (nur für den Pi selbst); Zugang wie `/api/status`. Ohne `ansicht=abholen` gilt der Monitor der Station als offen (`kds_seen`, T65 E4) |
+| GET | `/api/kds?station=[&ansicht=abholen]`, `/api/kds/stations` | Küchen- und Bar-Monitor (`app/kds.py`, `static/kds.html`): offene Bestellungen der Station, Abholnummern, `config`, `rerouted` (Drucker, auf die die Bons gerade gehen), `summary` (offene Mengen pro Produkt), `times` (Lieferzeitpunkte), `screen` (nur für den Pi selbst); Zugang wie `/api/status`. Ohne `ansicht=abholen` gilt der Monitor der Station als offen (`kds_seen`) – aber nur für den Bildschirm am Pi und für Geräte mit Gerätezertifikat ohne Anmeldung |
 | POST | `/api/kds/done`, `/api/kds/undo` | `{order_id, station}`: fertig bzw. wieder offen (Gerät mit Zertifikat, Pi selbst oder Recht `jobs`) |
-| GET, POST | `/api/admin/notice`, `/api/admin/notice/ack` | Hinweis zur Verantwortung des Betreibers (T47, `app/betreiber.py`): Stand lesen (alle), bestätigen (nur Admin, Protokoll `notice_ack`) |
-| POST | `/api/kds/item` | `{item_id, station, ok}`: eine Position abhaken bzw. wieder offen (T65, nur Anzeige; Rechte wie `done`) |
+| GET, POST | `/api/admin/notice`, `/api/admin/notice/ack` | Hinweis zur Verantwortung des Betreibers (`app/betreiber.py`): Stand lesen (alle), bestätigen (nur Admin, Protokoll `notice_ack`) |
+| POST | `/api/kds/item` | `{item_id, station, ok}`: eine Position abhaken bzw. wieder offen (nur Anzeige; Rechte wie `done`) |
 | GET, PUT | `/api/admin/kds/{station}` | Einstellungen des Monitors pro Station `{warn, late, pickup_table, notify}` (Minuten bis orange/rot, Tisch auf der Abholanzeige, Meldung «fertig» ans Handheld; Recht `printers`) |
-| GET | `/api/phone/helpers` | F1 Eigenverbrauch (`app/selfuse.py`): Helfer mit Rest-Kontingent pro Kategorie (nur mit Kontingent) |
-| POST | `/api/orders/invoice` | T58 `{client_uuid, name}`: Zahlart `invoice` vom Handheld, Name in `orders.invoice_to` (nicht im Protokoll); erst mit Konto (`invoice` im Bootstrap), dieselben Regeln wie `POST /api/admin/invoices` (409) |
+| GET | `/api/phone/helpers` | Eigenverbrauch (`app/selfuse.py`): Helfer mit Rest-Kontingent pro Kategorie (nur mit Kontingent) |
+| POST | `/api/orders/invoice` | `{client_uuid, name}`: Zahlart `invoice` vom Handheld, Name in `orders.invoice_to` (nicht im Protokoll); erst mit Konto (`invoice` im Bootstrap), dieselben Regeln wie `POST /api/admin/invoices` (409) |
 | POST | `/api/orders/selfuse` | `{client_uuid, helper_id?, name?}`: ganze Bestellung als Eigenverbrauch (Zahlart `selfuse`), Kontingent pro Festtag |
 | GET, POST, PUT, DELETE | `/api/admin/helpers`, `/{id}` | Helferliste `{name, group, quota {Kategorie-ID: Stück}, active}` (Recht `catalog`) |
-| POST | `/api/orders/voucher/check`, `/api/orders/voucher` | F1 Gutscheine (`app/vouchers.py`): `{code, client_uuid}` prüfen bzw. einlösen -> Teilzahlung `voucher` mit Schlüssel vom Server (`{key, cents, left_after}`); das Handheld kann sie nicht anlegen oder zurücknehmen |
+| POST | `/api/orders/voucher/check`, `/api/orders/voucher` | Gutscheine (`app/vouchers.py`): `{code, client_uuid}` prüfen bzw. einlösen `{code, client_uuid, key}` -> Teilzahlung `voucher` (`{key, cents, left_after}`). `key` (`gs-…`) vom Handheld: derselbe Schlüssel nochmals meldet dieselbe Einlösung (`duplicate: true`), bei einer anderen Bestellung 409; ohne `key` (ältere App) vergibt ihn der Server. Das Handheld kann die Teilzahlung nicht selbst anlegen oder zurücknehmen; ein Produktgutschein bezahlt nie ein Stück, das schon ein anderer bezahlt hat |
 | GET, POST | `/api/admin/vouchers` | Gutscheine mit Stand (`open`, `used`, `expired`, `voided`) bzw. anlegen `{kind value\|product, value_cents, product_id, count, note, valid_until}` (Recht `catalog`) |
 | POST | `/api/admin/vouchers/{id}/void`, `/vouchers/print` | Ungültig machen; `{printer_id, ids}` als QR-Bons drucken |
-| POST | `/api/depot/return` | F2 Depot (`app/depot.py`): `{key, back {Art-ID: Stück}, test}` bar auszahlen (nochmals senden = gleich); verrechnen geht über `depot_back` bei `POST /api/orders` |
+| POST | `/api/depot/return` | Depot (`app/depot.py`): `{key, back {Art-ID: Stück}, test}` bar auszahlen (nochmals senden = gleich); verrechnen geht über `depot_back` bei `POST /api/orders` |
 | GET, POST, PUT, DELETE | `/api/admin/depot`, `/{id}` | Depot-Arten `{name, cents, sort, active}` mit Anzahl Produkte (Recht `catalog`); `/api/bootstrap` hat `depot {kinds, products}` (None = aus) |
 | PUT | `/api/admin/products/{id}/depot` | `{depot_id}` (null = ohne Depot) |
 | GET | `/api/admin/menus` | Menüs aus Bestandteilen (`app/menus.py`, Recht `catalog`) `{enabled, menus [{id, name, price_cents, menu}]}`; `/api/bootstrap` hat `menus` (IDs, None = aus), `/api/nav` `menus` |
 | PUT | `/api/admin/products/{id}/menu` | `{parts [{pid, qty}], choices [{name, pids, qty}]}` (leer = kein Menü): Auswahlgruppen werden Pflicht-Optionen; bestellt: Bestandteile als Positionen zum Preis 0 (`order_items.menu_line`) mit eigenem Bon |
-| GET, POST | `/api/admin/messages` | F6 Mitteilungen an die Handhelds: Liste (mit «gelesen» und Handhelds) bzw. `{text, target (Geräte-ID oder leer = alle), minutes 5–720}`; ab Festleitung (Rechte `devices` oder `orders_edit`) |
+| GET, POST | `/api/admin/messages` | Mitteilungen an die Handhelds: Liste (mit «gelesen» und Handhelds) bzw. `{text, target (Geräte-ID oder leer = alle), minutes 5–720}`; ab Festleitung (Rechte `devices` oder `orders_edit`) |
 | POST | `/api/admin/messages/{id}/end` | Mitteilung zurückziehen |
 | POST | `/api/phone/messages/{id}/seen` | Handheld: Mitteilung gelesen («OK»); die aktiven kommen mit `/api/phone/status` (`messages` mit `by`, `from` – sendendes Handheld –, `role`; `msg_send`: darf selbst senden) |
-| GET, POST | `/api/phone/messages/targets`, `/api/phone/messages` | T91 Handheld sendet: andere Handhelds als Ziel bzw. `{text, target, minutes}` wie in der Verwaltung; nur mit persönlicher Anmeldung und einer Rolle aus `msg_roles` (Standard Festleitung) bzw. ohne Anmeldung mit der Gerätefunktion «Mitteilungen senden», sonst 403; das sendende Handheld bekommt die eigene nicht |
+| GET, POST | `/api/phone/messages/targets`, `/api/phone/messages` | Handheld sendet: andere Handhelds als Ziel bzw. `{text, target, minutes}` wie in der Verwaltung; nur mit persönlicher Anmeldung und einer Rolle aus `msg_roles` (Standard Festleitung) bzw. ohne Anmeldung mit der Gerätefunktion «Mitteilungen senden», sonst 403; das sendende Handheld bekommt die eigene nicht |
 | GET | `/api/admin/accounting/journal?first=&last=&fmt=banana\|csv` | Buchungsjournal der Abschlüsse (`app/accounting.py`, ab Festleitung): Beleg `FP-<Nr>`, über ein Durchlaufkonto |
 | GET | `/api/admin/export/pruefung?von=&bis=` | Paket für die Steuerprüfung (`app/pruefung.py`, nur Admin): ZIP mit CSV aller Aufzeichnungen des Zeitraums, Abschlüssen, Stammdaten, Preisverlauf aus dem Protokoll (`stammdaten/preisverlauf.csv`), Protokoll, `inhalt.json` (SHA-256); prüfen mit `tools/archiv.py` |
 | GET | `/api/admin/export/verfahren.pdf` | Verfahrensdokumentation als PDF-Vorlage aus dem Stand der Anlage (`app/verfahren.py`, nur Admin; Geräte mit Namen pro Rolle, ohne Geheimnisse, mit Seite zum Unterschreiben) |
-| GET | `/api/admin/export/pruefliste.pdf` | Prüfliste für den Betreiber mit dem Stand der Anlage (`app/pruefliste.py`, nur Admin, T55) |
-| POST · PUT | `/api/admin/products`, `/api/admin/products/{id}` | Produkt anlegen bzw. ändern; `ean`: Strichcode (T67, EAN-13/EAN-8/UPC, Prüfziffer und eindeutig, sonst 422 bzw. 409; `""` löscht, fehlt = unverändert), `by_weight` (T68) |
-| PUT | `/api/admin/products/{id}/info` | Allergene (Codes, `null` = keine Angabe) und Altersgrenze (16, 18) eines Produkts (`app/produktinfo.py`, ab Festleitung, T56/T57) |
+| GET | `/api/admin/export/pruefliste.pdf` | Prüfliste für den Betreiber mit dem Stand der Anlage (`app/pruefliste.py`, nur Admin) |
+| POST · PUT | `/api/admin/products`, `/api/admin/products/{id}` | Produkt anlegen bzw. ändern; `ean`: Strichcode (EAN-13/EAN-8/UPC, Prüfziffer und eindeutig, sonst 422 bzw. 409; `""` löscht, fehlt = unverändert), `by_weight` |
+| PUT | `/api/admin/products/{id}/info` | Allergene (Codes, `null` = keine Angabe) und Altersgrenze (16, 18) eines Produkts (`app/produktinfo.py`, ab Festleitung) |
 | GET | `/api/admin/export/allergene.pdf` | Aushang mit Allergenen und Altersgrenzen der aktiven Produkte |
-| GET | `/api/admin/closings/signing-key?fmt=json\|pem` | Öffentlicher Schlüssel der Abschluss-Signaturen (Ed25519, T50) mit Fingerabdruck; `verify` meldet zusätzlich `sig` (ok, bad, none) |
+| GET | `/api/admin/closings/signing-key?fmt=json\|pem` | Öffentlicher Schlüssel der Abschluss-Signaturen (Ed25519) mit Fingerabdruck; `verify` meldet zusätzlich `sig` (ok, bad, none) |
 | GET/PUT | `/api/admin/vat/report?von=&bis=&method=&extra=&vorsteuer=&fmt=json\|csv` | Hilfe für die MWST-Abrechnung (`app/mwst.py`): Umsatz und MWST einer Periode aus den Abschlüssen, effektiv oder Saldosteuersatz; `extra=normal:120000,reduced:5000` Umsätze ausserhalb FestPOS (Rappen inkl. MWST), `vorsteuer` in Rappen (nur effektiv), beides nicht gespeichert (GET ab Festleitung; PUT Methode und Saldosteuersätze, nur Admin) |
 | GET | `/api/admin/analysis?year=&days=&reserve=` | Saison-Auswertung (`app/analysis.py`, ab Festleitung): Festtage, Stunden, Produkte mit Vorjahr und Einkaufsvorschlag; `/analysis/suggest.csv` als Datei, `/analysis/report.pdf?…&sec=top,flop,day,hour,kds,products` als PDF mit den gewählten Abschnitten |
 | GET, PUT | `/api/admin/accounting` | Konten für den Export (`{accounts: {cash, card, twint, other, payrexx, clearing, revenue, revenue_reduced, revenue_lodging, tips, difference, selfuse, voucher, depot}}`; ändern nur Admin) |
-| POST | `/api/admin/closings/{id}/paper` | `{code}`: Kontrollcode vom Papier prüfen (S3) -> `{match, chain_ok, closings, bad}`; im Protokoll |
+| POST | `/api/admin/closings/{id}/paper` | `{code}`: Kontrollcode vom Papier prüfen -> `{match, chain_ok, closings, bad}`; im Protokoll |
 | POST | `/api/admin/closings/{id}/bon` | `{printer_id}`: Abschluss-Bon mit Kontrollcode drucken (Warteschlange, Art `closing`) |
 | GET | `/api/admin/audit?q=` | Protokoll (ab Festleitung) |
-| GET/POST | `/api/admin/handover` | T60 (`app/uebergabe.py`, nur Admin, POST mit Bestätigung): Stand der Voraussetzungen bzw. `{confirm: "ÜBERGEBEN", new_event?}` – löscht die Daten des bisherigen Veranstalters, neuer Prüfschlüssel für die Signatur (`sign_epoch`), Antwort: Übergabeprotokoll (PDF) mit altem und neuem Fingerabdruck; nicht bereit: 409 |
-| GET/PUT | `/api/admin/invoices/config` | T58 (`app/rechnung.py`): Konto (IBAN/QR-IBAN) und Adresse für Rechnungen (GET ab Festleitung, PUT nur Admin) |
+| GET/POST | `/api/admin/handover` | (`app/uebergabe.py`, nur Admin, POST mit Bestätigung): Stand der Voraussetzungen bzw. `{confirm, new_event?}` (`confirm`: das Wort `word` aus GET, z.B. «ÜBERGEBEN», in jeder Sprache gültig) – löscht die Daten des bisherigen Veranstalters, neuer Prüfschlüssel für die Signatur (`sign_epoch`), Antwort: Übergabeprotokoll (PDF) mit altem und neuem Fingerabdruck; nicht bereit: 409 |
+| GET/PUT | `/api/admin/invoices/config` | (`app/rechnung.py`): Konto (IBAN/QR-IBAN) und Adresse für Rechnungen (GET ab Festleitung, PUT nur Admin) |
 | GET/POST | `/api/admin/invoices?status=open\|paid\|cancelled\|all&order_id=` | Rechnungen (offene Posten) bzw. `{order_id \| tab_id, to:{name, street, house_no, zip, town, country}, message}` erstellen – Bestellung: Zahlart wird `invoice` (nicht für Teilzahlungen, Übungen, abgeschlossene Bestellungen); offener Tisch (`tab_id`, Sammelrechnung): Rest als Zahlung `invoice`, Tisch geschlossen, bereits Bezahltes abgezogen; sonst 409 |
-| GET/POST | `/api/admin/first-steps`, `/first-steps/hide` | T62 (`app/einstieg.py`, nur Admin): Schritte «Erster Anlass» `{steps: [{key, done, page}], show, templates}`; ausblenden |
-| GET | `/api/admin/import/vorlage/{key}.csv` | T62: Vorlage der Preisliste (`festwirtschaft`, `bar`, `kuchenstand`, `hofladen`; Drucker der Anlage eingesetzt); einlesen mit `POST /api/admin/import/products?vorlage=<key>` (Vorschau, `commit=true`) |
-| GET/PUT | `/api/admin/kunde` | T70 Gästeanzeige (`app/kunde.py`, nur Admin; die Oberfläche setzt sie seit T80 über die Gerätefunktionen): `{devices}` – beim Lesen `[{id, name, on}]`, beim Speichern die Geräte-IDs der Handhelds mit Gästeanzeige; Protokoll `customer_display` |
-| POST | `/api/phone/kunde` | T70: Handheld meldet den Stand seiner Bezahlseite (T90: auch den Warenkorb beim Aufnehmen, `cart`) `{state: idle\|cart\|pay, title, items:[{qty, name, opt, amount}], total, due, given, change, paid}` – nur gespeichert (`customer_display`, letzter Stand), wenn das Handheld eine Gästeanzeige hat (`ok`) |
-| GET | `/api/kunde?g=<Geräte-ID>` | T70: Stand für die Seite `static/kunde.html` mit Logo, Fest und Währung; älter als 15 Minuten: `idle`; Zugang wie `/api/status`; nicht gekoppelt: 404 |
-| GET/PUT/POST/DELETE | `/api/admin/tickets`, `/settings`, `/template`, `/template.xlsx`, `/lock-note`, `/shows`, `/shows/{id}`, `/shows/{id}/import`, `/cleanup` | T69 Ticketing (`app/tickets.py`, Recht `tickets`, ab Festleitung): Einstellungen `{enabled?, scope?: all\|devices, devices? {Geräte-ID: off\|both\|only\|check}, release_min, qr, vat_code, printer_id, lock?: free\|pin\|lead, pin?}` (`enabled` nur mit Admin-Recht, sonst 403; `lock` «Vorstellung wechseln»: `pin` braucht eine Ticketing-PIN (422), `lead` die persönliche Anmeldung (409); die PIN wird gesalzen gehasht; bei `devices` sind nicht genannte Geräte aus, nur Mitgeschicktes ändert sich; ohne `scope` bleibt er; welches Gerät verkauft bzw. kontrolliert, setzt die Oberfläche seit T80 über die Gerätefunktionen: `check` = nur Einlass, Kontrolle in `ticket_check_devices`); Vorstellungen `{day, time?, title?, area_id?, closed?, types [{name, price_cents}] (eigene) \| tpl: true (wie Vorlage)}` (die erste Kategorie ist der Normalpreis; eine neue Vorstellung übernimmt die Vorlage, ohne Vorlage die Kategorien der zuletzt bearbeiteten; Vorlage `PUT /template {types, apply}` – mit `apply` auch auf künftige Vorstellungen «wie Vorlage», Antwort mit `applied`; `template.xlsx` Excel-Vorlage für den Import; `DELETE /lock-note` quittiert den Hinweis nach dem automatischen Umstellen der Sperre; mit Verkäufen nicht löschbar: 409); Import: Datei (CSV oder Excel) und `mode replace\|add`, ohne `commit` nur Vorschau `{reservations, seats, unknown, conflicts, other_days, existing}` – «überschreiben» behält verkaufte Plätze, ohne Reservation in der Datei: 422; `cleanup` löscht die Personendaten der Reservationen vergangener oder geschlossener Vorstellungen (wie der Saisonabschluss) |
-| POST · POST | `/api/tickets/unlock` · `/api/tickets/switch` | T87 Vorstellung wechseln: `unlock {lead_id, pin}` prüft die PIN einer Person der Festleitung (persönliche Anmeldung, Fehlversuche wie beim Anmelden; keine Festleitung: 403) und gibt einen Nachweis `proof` (10 Minuten, nur für dieses Gerät); `switch {from_id?, to_id, how: pin\|lead\|self, lead_id?, proof?}` schreibt den Wechsel ins Protokoll (`ticket_switch`) – die Festleitung als `by` nur mit gültigem Nachweis, sonst `unverified`. Die Ticketing-PIN prüft das Handheld selbst (`tickets.lock`, `tickets.pin {salt, hash, length}` in `/api/bootstrap`) |
-| GET · POST/PUT/DELETE · POST | `/api/tickets/shows`, `/show/{id}` · `/reservations`, `/reservations/{id}` · `/check` | T69 Handheld (nur mit Gerätezertifikat und Ticketing für dieses Gerät, sonst 403): kommende Vorstellungen mit freien Plätzen; Saalplan mit `taken {Platz: {s: sold\|res, r}}`, Reservationen und `release_due` (ab `release_min` vor Beginn: Hinweis «nicht abgeholt», Freigeben nur von Hand); Reservation anlegen, ändern (`seats` ersetzt die unbezahlten), löschen bzw. freigeben; `check {code}` → `valid\|used\|unknown\|cancelled` mit Platz und Vorstellung (einmal gültig); Freibillett (`festpos-free:…`) → `kind: free`, `valid\|used\|blocked\|wrong_show\|unknown` mit `nr, entries, name, show` (ein Scan entwertet alle Eintritte); `GET /api/tickets/gate` → `{show {id, label, title}, sold, admitted, free}` für die Ansicht Einlass. Rolle «Einlass» (persönliche Anmeldung): nur `check` und `gate`, alles zum Bestellen, Kassieren und Verkaufen 403 |
-| GET/POST · POST · PUT · POST · POST · GET | `/api/admin/tickets/free` · `/free/{id}/block` · `/free/design` · `/free/layout`, `/free/pdf`, `/free/image` · `/free/list.xlsx` | T88 Freibillette (`app/freibillette.py`, Recht `tickets`): Liste mit `sum` und Gestaltung; erstellen `{count 1–500, entries 1–20, show_id?, names?}` (Namen: so viele wie `count`, sonst 422), fortlaufende `nr`, Code 96 Bit; sperren `{blocked}`; Gestaltung `{design {format a6q\|a6h\|label, qr left\|right\|bottom, accent, bar, blocks}}` (PFLICHT-Bausteine kommen zurück, Fehler 422); `layout` gibt die Zeichnung in mm für die Vorschau; `pdf {ids?, sheet single\|a4x4\|labels, dx, dy, test?, design?}` (ohne `ids` ein Beispiel, `test` nur Rahmen); Protokoll `free_create`, `free_block`, `free_unblock`, `free_check` |
-| POST | `/api/tickets/sell` | T69: `{client_uuid, show_id, seats, counts {Art-ID: Anzahl}, test?, payment?, client_total?, client_at?}` – die nicht gezählten Plätze sind die erste Art; eine Bestellung «TK <Platz>» mit einer Zeile pro Platz (ohne Tischprüfung, nie offener Tisch), ein Ticket-Bon pro Platz (mit QR, wenn eingeschaltet); schon verkauft: 409; MWST nach `vat_code`; Storno gibt den Platz frei (bzw. zurück an die Reservation) |
-| GET/PUT | `/api/admin/pickup` | T52 (`app/mitnehmen.py`, nur Admin; Theke setzt die Oberfläche seit T80 über die Gerätefunktionen): Mitnehmen und Theke `{enabled, bon, printer_id, devices, counter}`; `devices` beim Lesen `[{id, name, printer_id, counter}]`, beim Speichern `{Geräte-ID: Drucker}` (0 = wie oben, nur Mitgeschicktes ändert sich); `counter`: Geräte-IDs an der Theke (T66, nicht mitgeschickt = unverändert); Protokoll `pickup` |
-| POST | `/api/admin/settlement` | T61 (`app/abrechnung.py`, Recht Tagesabschluss): Abrechnung von Karte/TWINT als CSV (multipart `file`, `kind` = `card`/`twint`) → erkannte Spalten, übersprungene Zeilen, pro Zahlart Summen pro Tag, offener Zeitraum, an der Kasse erfasst, Abweichung, `match` (Zahlungen pro Zeile zugeordnet: gleicher Betrag, höchstens 20 Minuten auseinander; was nur in der Datei bzw. nur in der Kasse steht); speichert nichts ausser dem Protokoll |
+| GET/POST | `/api/admin/first-steps`, `/first-steps/hide` | (`app/einstieg.py`, nur Admin): Schritte «Erster Anlass» `{steps: [{key, done, page}], show, templates}`; ausblenden |
+| GET | `/api/admin/import/vorlage/{key}.csv` | Vorlage der Preisliste (`festwirtschaft`, `bar`, `kuchenstand`, `hofladen`; Drucker der Anlage eingesetzt); einlesen mit `POST /api/admin/import/products?vorlage=<key>` (Vorschau, `commit=true`) |
+| GET/PUT | `/api/admin/kunde` | Gästeanzeige (`app/kunde.py`, nur Admin; die Oberfläche setzt sie über die Gerätefunktionen): `{devices}` – beim Lesen `[{id, name, on}]`, beim Speichern die Geräte-IDs der Handhelds mit Gästeanzeige; Protokoll `customer_display` |
+| POST | `/api/phone/kunde` | Handheld meldet den Stand seiner Bezahlseite (auch den Warenkorb beim Aufnehmen, `cart`) `{state: idle\|cart\|pay, title, items:[{qty, name, opt, amount}], total, due, given, change, paid}` – nur gespeichert (`customer_display`, letzter Stand), wenn das Handheld eine Gästeanzeige hat (`ok`) |
+| GET | `/api/kunde?g=<Geräte-ID>` | Stand für die Seite `static/kunde.html` mit Logo, Fest und Währung; älter als 15 Minuten: `idle`; Zugang wie `/api/status`; nicht gekoppelt: 404 |
+| GET/PUT/POST/DELETE | `/api/admin/tickets`, `/settings`, `/template`, `/template.xlsx`, `/lock-note`, `/shows`, `/shows/{id}`, `/shows/{id}/import`, `/cleanup` | Ticketing (`app/tickets.py`, Recht `tickets`, ab Festleitung): Einstellungen `{enabled?, scope?: all\|devices, devices? {Geräte-ID: off\|both\|only\|check}, release_min, qr, vat_code, printer_id, lock?: free\|pin\|lead, pin?}` (`enabled` nur mit Admin-Recht, sonst 403; `lock` «Vorstellung wechseln»: `pin` braucht eine Ticketing-PIN (422), `lead` die persönliche Anmeldung (409); die PIN wird gesalzen gehasht; bei `devices` sind nicht genannte Geräte aus, nur Mitgeschicktes ändert sich; ohne `scope` bleibt er; welches Gerät verkauft bzw. kontrolliert, setzt die Oberfläche über die Gerätefunktionen: `check` = nur Einlass, Kontrolle in `ticket_check_devices`); Vorstellungen `{day, time?, title?, area_id?, closed?, types [{name, price_cents}] (eigene) \| tpl: true (wie Vorlage)}` (die erste Kategorie ist der Normalpreis; eine neue Vorstellung übernimmt die Vorlage, ohne Vorlage die Kategorien der zuletzt bearbeiteten; Vorlage `PUT /template {types, apply}` – mit `apply` auch auf künftige Vorstellungen «wie Vorlage», Antwort mit `applied`; `template.xlsx` Excel-Vorlage für den Import; `DELETE /lock-note` quittiert den Hinweis nach dem automatischen Umstellen der Sperre; mit Verkäufen nicht löschbar: 409); Import: Datei (CSV oder Excel) und `mode replace\|add`, ohne `commit` nur Vorschau `{reservations, seats, unknown, conflicts, other_days, existing}` – «überschreiben» behält verkaufte Plätze, ohne Reservation in der Datei: 422; `cleanup` löscht die Personendaten der Reservationen vergangener oder geschlossener Vorstellungen (wie der Saisonabschluss) |
+| POST · POST | `/api/tickets/unlock` · `/api/tickets/switch` | Vorstellung wechseln: `unlock {lead_id, pin}` prüft die PIN einer Person der Festleitung (persönliche Anmeldung, Fehlversuche wie beim Anmelden; keine Festleitung: 403) und gibt einen Nachweis `proof` (10 Minuten, nur für dieses Gerät); `switch {from_id?, to_id, how: pin\|lead\|self, lead_id?, proof?}` schreibt den Wechsel ins Protokoll (`ticket_switch`) – die Festleitung als `by` nur mit gültigem Nachweis, sonst `unverified`. Die Ticketing-PIN prüft das Handheld selbst (`tickets.lock`, `tickets.pin {salt, hash, length}` in `/api/bootstrap`) |
+| GET · POST/PUT/DELETE · POST | `/api/tickets/shows`, `/show/{id}` · `/reservations`, `/reservations/{id}` · `/check` | Handheld (nur mit Gerätezertifikat und Ticketing für dieses Gerät, sonst 403): kommende Vorstellungen mit freien Plätzen; Saalplan mit `taken {Platz: {s: sold\|res, r}}`, Reservationen und `release_due` (ab `release_min` vor Beginn: Hinweis «nicht abgeholt», Freigeben nur von Hand); Reservation anlegen, ändern (`seats` ersetzt die unbezahlten), löschen bzw. freigeben; `check {code, other_day?}` → `valid\|used\|unknown\|cancelled\|other_day` mit Platz und Vorstellung (einmal gültig; Ticket eines anderen Tages: `other_day` mit `day`, nicht entwertet – erst mit `other_day: true` gültig, im Protokoll vermerkt); Freibillett (`festpos-free:…`) → `kind: free`, `valid\|used\|blocked\|wrong_show\|unknown` mit `nr, entries, name, show` (ein Scan entwertet alle Eintritte); `GET /api/tickets/gate` → `{show {id, label, title}, sold, admitted, free}` für die Ansicht Einlass. Rolle «Einlass» (persönliche Anmeldung): nur `check` und `gate`, alles zum Kassieren und Verkaufen 403; eine neue Bestellung (`POST /api/orders`) entscheidet nach der Person, unter der sie gebucht würde (gültiger Ausweis in `staff`, sonst die angemeldete) – «Einlass»: 422 |
+| GET/POST · POST · PUT · POST · POST · GET | `/api/admin/tickets/free` · `/free/{id}/block` · `/free/design` · `/free/layout`, `/free/pdf`, `/free/image` · `/free/list.xlsx` | Freibillette (`app/freibillette.py`, Recht `tickets`): Liste mit `sum` und Gestaltung; erstellen `{count 1–500, entries 1–20, show_id?, names?}` (Namen: so viele wie `count`, sonst 422), fortlaufende `nr`, Code 96 Bit; sperren `{blocked}`; Gestaltung `{design {format a6q\|a6h\|label, qr left\|right\|bottom, accent, bar, blocks}}` (PFLICHT-Bausteine kommen zurück, Fehler 422); `layout` gibt die Zeichnung in mm für die Vorschau; `pdf {ids?, sheet single\|a4x4\|labels, dx, dy, test?, design?}` (ohne `ids` ein Beispiel, `test` nur Rahmen); Protokoll `free_create`, `free_block`, `free_unblock`, `free_check` |
+| POST | `/api/tickets/sell` | `{client_uuid, show_id, seats, counts {Art-ID: Anzahl}, test?, payment?, client_total?, client_at?}` – die nicht gezählten Plätze sind die erste Art; eine Bestellung «TK <Platz>» mit einer Zeile pro Platz (ohne Tischprüfung, nie offener Tisch), ein Ticket-Bon pro Platz (mit QR, wenn eingeschaltet); schon verkauft: 409; MWST nach `vat_code`; Storno gibt den Platz frei (bzw. zurück an die Reservation) |
+| GET/PUT | `/api/admin/pickup` | (`app/mitnehmen.py`, nur Admin; Theke setzt die Oberfläche über die Gerätefunktionen): Mitnehmen und Theke `{enabled, bon, printer_id, devices, counter}`; `devices` beim Lesen `[{id, name, printer_id, counter}]`, beim Speichern `{Geräte-ID: Drucker}` (0 = wie oben, nur Mitgeschicktes ändert sich); `counter`: Geräte-IDs an der Theke (nicht mitgeschickt = unverändert); Protokoll `pickup` |
+| POST | `/api/admin/settlement` | (`app/abrechnung.py`, Recht Tagesabschluss): Abrechnung von Karte/TWINT/Payrexx als CSV (multipart `file`, `kind` = `card`/`twint`/`payrexx`) → erkannte Spalten, übersprungene Zeilen, pro Zahlart Summen pro Tag, offener Zeitraum, an der Kasse erfasst, Abweichung, `match` (Zahlungen pro Zeile zugeordnet: zuerst gleiche Transaktionsnummer oder Referenz `FestPOS-…` (`keyed`), dann gleicher Betrag, höchstens 20 Minuten auseinander; was nur in der Datei bzw. nur in der Kasse steht, bei Payrexx mit `tx` und `manual`); speichert nichts ausser dem Protokoll |
 | GET/PUT/POST | `/api/admin/invoices/{id}/pdf?erinnerung=`, `/{id}/paid`, `/{id}/open`, `/{id}/cancel`, `/{id}/reminder`, `/invoices/camt` | PDF mit Zahlteil (Swiss QR Code), mit `erinnerung=1` als Zahlungserinnerung; bezahlt `{paid_at, paid_cents?, note}`, wieder offen, stornieren `{reason}`; Zahlungserinnerung zählen (`reminders`, `reminded_at`, nur offene, ohne Gebühren); camt.054 hochladen (Datei oder XML im Body) → `{paid, already, amount, unknown}` |
-| GET/PUT/POST/DELETE | `/api/admin/vat`, `/vat/rates`, `/vat/rates/{id}` | MWST ein/aus, MWST-Nr., `takeaway` (T52, veraltet: heute über `/api/admin/pickup`; fehlt = unverändert), Sätze mit „gültig ab“ (ändern nur Admin) |
+| GET/PUT/POST/DELETE | `/api/admin/vat`, `/vat/rates`, `/vat/rates/{id}` | MWST ein/aus, MWST-Nr., `takeaway` (veraltet: heute über `/api/admin/pickup`; fehlt = unverändert), Sätze mit „gültig ab“ (ändern nur Admin) |
 | PUT | `/api/admin/products/{id}/vat`, `/api/admin/devices/role` | MWST eines Produkts `{vat_code, vat_code_takeaway?}` (Admin; Kategorien: `vat_code_takeaway` bei `PUT /api/admin/categories/{id}`); Rolle eines Geräts `{device, role: service\|storno\|lead}` – `device` = Geräte-ID (Zertifikat) oder ID des Handhelds; alte Form `{name, role}` (ab Festleitung) |
-| GET | `/api/admin/devices` | Reiter «Handhelds & PC»: Gerätezertifikate mit `device_id`, Rollen pro Geräte-ID, letzte Meldung pro Gerät (`last_seen`) und pro IP (`last_seen_ip`, Sekunden), `renew_days` und `renew` pro Geräte-ID (`mode`: `auto`/`manual`/`failed`, `state`: `running`/`ok`/`retry`/`failed`, `step`, `detail`; T3) (ab Festleitung) |
+| GET | `/api/admin/devices` | Reiter «Handhelds & PC»: Gerätezertifikate mit `device_id`, Rollen pro Geräte-ID, letzte Meldung pro Gerät (`last_seen`) und pro IP (`last_seen_ip`, Sekunden), `renew_days` und `renew` pro Geräte-ID (`mode`: `auto`/`manual`/`failed`, `state`: `running`/`ok`/`retry`/`failed`, `step`, `detail`) (ab Festleitung) |
 | POST | `/api/admin/devices/cert` | `{name, renew?, device?, phone?, role?}`: Gerätezertifikat (QR + Einmal-Kennwort). Name unter den gültigen Geräten eindeutig (sonst 409). `renew`/`device`: neues Zertifikat für dieses Gerät (auch mit neuem Namen = umbenennen), das alte sperrt der Server beim ersten Gebrauch des neuen; `phone`: gehört zu diesem Handheld (ab Festleitung) |
 | POST | `/api/admin/devices/{id}/revoke?undo=` | Sperren ab Festleitung, Entsperren (`undo=true`) nur Admin |
 | POST | `/api/admin/devices/{id}/remove` | Gesperrtes Gerät endgültig löschen (nur Admin; 409, solange ein Zertifikat gilt): verschwindet aus allen Listen samt Handheld-Eintrag (feste IP, MAC), die Sperre bleibt (`removed_at`) |
-| POST | `/api/admin/devices/mac` | `{device, action: take\|keep, mac}`: MAC-Wechsel von Hand entscheiden (T4) – neue MAC übernehmen (feste IP umschreiben) oder alte behalten (die andere 24 Stunden lang nicht mehr melden); 409, wenn schon entschieden oder die MAC einem anderen Handheld gehört; ab Festleitung |
+| POST | `/api/admin/devices/mac` | `{device, action: take\|keep, mac}`: MAC-Wechsel von Hand entscheiden – neue MAC übernehmen (feste IP umschreiben) oder alte behalten (die andere 24 Stunden lang nicht mehr melden); 409, wenn schon entschieden oder die MAC einem anderen Handheld gehört; ab Festleitung |
 | PUT | `/api/admin/devices/phone` | `{id?, name, ip, active, cert?, role?}` (alte Form `old` = bisheriger Name): Handheld auf der Statusanzeige eintragen/ändern (Name unter allen gültigen Geräten, IP unter den Handhelds eindeutig; Fully-Zertifikat und MAC bleiben, neue IP: Fully neu einrichten; `ip` leer: von der Statusanzeige nehmen; ab Festleitung) |
-| GET, PUT | `/api/admin/devices/functions`, `/functions/{Geräte-ID}` | T80 Gerätefunktionen (`app/funktionen.py`; lesen ab Festleitung, ändern nur Admin): `{tickets, qr, staff_login, devices {Geräte-ID: {name, order: table\|counter\|none, ticket_sell, ticket_check, guest, messages}}}`; Speichern pro Gerät in die bisherigen Einstellungen (`ticket_devices`, `ticket_check_devices`, `counter_devices`, `customer_display_devices`, `msg_devices`); «nicht bestellen» nur mit Ticketkasse oder -kontrolle, Gästeanzeige nur mit Bestellen (422); Protokoll `device_functions` |
+| GET, PUT | `/api/admin/devices/functions`, `/functions/{Geräte-ID}` | Gerätefunktionen (`app/funktionen.py`; lesen ab Festleitung, ändern nur Admin): `{tickets, qr, staff_login, devices {Geräte-ID: {name, order: table\|counter\|none, ticket_sell, ticket_check, guest, messages}}}`; Speichern pro Gerät in die bisherigen Einstellungen (`ticket_devices`, `ticket_check_devices`, `counter_devices`, `customer_display_devices`, `msg_devices`); «nicht bestellen» nur mit Ticketkasse oder -kontrolle, Gästeanzeige nur mit Bestellen (422); Protokoll `device_functions` |
 | GET | `/api/admin/devices/wifi-qr` | WLAN-QR (SVG) für das FestPOS-WLAN aus Geräte & Netz › Einstellungen – Passwort nur im Bild (ab Festleitung) |
 | POST | `/api/admin/fully/prepare` | `{name}`: «Fully auf vorhandenem Handheld» – Einmal-Passwort für die Fernverwaltung; `bootstrap` mit `token` stellt danach über HTTPS auf das echte um (ab Festleitung) |
 | PUT | `/api/admin/products/{id}/stock` | Bestand `{soldout, stock (null = ohne Bestand), stock_warn}` (ab Festleitung) |
@@ -772,7 +840,8 @@ Anmeldung der Verwaltung: `POST /api/admin/login` mit `{"name": …, "password":
 nach `admin_idle_minutes` (Einstellung, 10–120, Standard 30; Antwort: `idle_in` Sekunden); `POST /api/admin/me/refresh`
 gibt nach Bedienung ein neues Token mit neuer Frist und gleichem Ablauf. Rolle Anzeige ohne diese Frist (Statusanzeige).
 Eine abgelaufene Frist zählt nicht als Fehlversuch. Name leer oder `admin` = Notfall-Login mit
-dem Passwort aus festpos.conf (gesperrt, solange dort der Platzhalter steht). `POST /api/admin/me/logout-all` beendet
+dem Passwort aus festpos.conf (gesperrt, solange dort der Platzhalter steht). `POST /api/admin/me/logout` sperrt
+die eigene Anmeldung auf allen Pi (auch kopierte oder verlängerte Tokens), `POST /api/admin/me/logout-all` beendet
 alle Sitzungen des eigenen Kontos. Fehlversuche zählen pro Adresse und Name: eine richtige Anmeldung löscht nur die
 eigenen; nach 30 Fehlversuchen für einen Namen (alle Adressen zusammen, 5 Minuten) geht dieser Name nur noch von
 Adressen, die sich damit in den letzten 12 Stunden richtig angemeldet haben. Mit `ADMIN_FROM` (festpos.conf) geht die
@@ -795,7 +864,11 @@ liegt verschlüsselt in `users.totp` (secretbox). Ein Admin setzt es mit `PUT /a
 zurück. Kritische Aktionen (`auth.CRITICAL`, Einstellungen `auth.CRITICAL_SETTINGS`) brauchen ein bestätigtes Token:
 ohne antwortet der Server 428 `{"code": "confirm_needed"}`; `POST /api/admin/me/confirm` `{password, code}` gibt ein
 neues Token, das 5 Minuten als bestätigt gilt (im signierten Token, auf allen Pi gleich, bleibt beim Verlängern).
-Basic Auth gilt als bestätigt, ausser der Benutzer hat einen zweiten Faktor – dann nur lesen.
+Basic Auth gilt als bestätigt, ausser der Benutzer hat einen zweiten Faktor – dann nur lesen. `PUT /api/admin/gast`
+verlangt die Bestätigung nur, wenn Payrexx-Instanz, -Schlüssel, Adresse oder Tunnel sich ändern. Falsches Passwort oder
+falscher Code in einer laufenden Sitzung (`/me/confirm`, `/me/password`, `/me/totp/off`, `/me/totp/codes`, Passkey
+hinzufügen) zählen bei der Anmeldesperre unter einem eigenen Namen mit – eine gewöhnliche Anfrage der Sitzung setzt sie
+nicht zurück.
 
 **Passkeys** (`app/passkey.py`, WebAuthn ohne Zusatzpaket: CBOR, ES256/EdDSA/RS256 mit `cryptography`): nur zu einem
 eingeschalteten zweiten Faktor, nur unter einem Namen (`festpos.local`, `localhost`; unter einer IP 409). Die Anmeldung
@@ -873,34 +946,36 @@ TLS-Aufbau nach einem Gerätezertifikat (freiwillig – die Pi untereinander hab
 Am PC: Zertifikat aus Geräte & Netz › Handhelds & PC (Art «Nur Zugang») im Browser installieren. Einschalten geht nur
 von einer Verbindung mit Zertifikat aus; der Pi selbst (localhost, z.B. SSH-Tunnel) bleibt der Notweg.
 
-Vollständige API-Beschreibung nur auf Wunsch (REV-041): `FESTPOS_API_DOCS=1` in der Umgebung, dann
+Vollständige API-Beschreibung nur auf Wunsch: `FESTPOS_API_DOCS=1` in der Umgebung, dann
 `https://192.168.55.10:8443/api/docs`.
 
 ## CSV-Preisliste
 
 ```
-name;preis;kategorie;drucker;einzelbon;sort;aktiv
-Bier 5dl;6.50;Getränke;Getränkeausgabe;0;1;1
-Bratwurst mit Bürli;8,00;Essen;Küche;ja;1;1
+name;preis;kategorie;drucker;einzelbon;sort;aktiv;optionen;freitext;farbe;lieferzeit
+Bier 5dl;6.50;Getränke;Getränkeausgabe;0;1;1;;0;#e0a800;
+Bratwurst mit Bürli;8,00;Essen;Küche;ja;1;1;"Sauce+: Senf|Ketchup|ohne Sauce";0;;Pflicht
 ```
 Excel-tauglich (Semikolon oder Komma, UTF-8 oder Windows-Umlaute, `6.50` / `6,50` / `6.–`).
 Abgleich über den Namen; Option „fehlende Produkte deaktivieren“ für eine komplett neue Liste.
-Vorlage: `deploy/preisliste-vorlage.csv`
+Nur `name` und `preis` sind Pflicht; ein Export enthält zusätzlich Bestand, Allergene, Altersgrenze, Gewicht und EAN.
+Vorlage: Verwaltung › Produkte › Import & Export › «Vorlage herunterladen» (`static/preisliste-vorlage.csv`).
 
 ## Entwicklung
 
 ```bash
 python3.13 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt     # dieselben Versionen wie auf dem Pi
-pip install -r requirements-dev.txt                  # pytest (parallel mit pytest-xdist), httpx2, ruff, mypy
-tools/check.sh                           # ruff, mypy, shellcheck, Sprachdateien, JS-Syntax und -Module, pytest (wie die CI)
+pip install --require-hashes --no-deps -r requirements-dev-linux.txt   # Test-Werkzeuge mit Prüfsummen (Linux)
+# Windows und macOS stattdessen:  pip install -r requirements-dev.txt  (feste Versionen, ohne Prüfsummen)
+tools/check.sh                           # ruff, mypy, shellcheck, Testregeln, Sprachdateien, JS-Syntax und -Module, pytest (wie die CI)
 tools/check.sh --schnell                 # ohne Cluster-/rqlite-Tests (die brauchen rqlited im PATH oder RQLITED=…)
 tools/check.sh -j 16                     # Tests in 16 Prozessen (ohne -j: 2 pro Kern, höchstens 16; -j 1 = nacheinander)
 python -m tests.fake_printer 9100        # simulierter Drucker, zeigt Bons als Text
 FESTPOS_DB=sqlite:///./dev.db FESTPOS_ADMIN_PASSWORD=entwicklung-lokal uvicorn app.main:app --reload
 ```
 
-Einrichten in einem Schritt: `tools/setup-dev.sh` (Python-Pakete, shellcheck, rqlited, Chromium für die
+Einrichten in einem Schritt: `tools/setup-dev.sh` (Python-Pakete, shellcheck, nft, rqlited, Chromium für die
 Browser-Tests). Texte für alle Sprachen eintragen: `python3 tools/i18n_add.py texte.json`. Update-Paket bauen:
 `python3 tools/build_zip.py` → `dist/festpos.zip` (bricht bei Windows-Zeilenenden ab; unter Windows mit
 `git clone -c core.autocrlf=false …` klonen, siehe `.gitattributes`).
@@ -912,6 +987,7 @@ Python-Paketen und rqlite), Image (ARM-Runner) und App «FestPOS Tap»; daraus w
 
 **Neue Version:** die Datei `VERSION` und `CHANGELOG.md`. **Pakete aktualisieren:** `requirements.in` anpassen,
 `python3 tools/pin-requirements.py` (braucht Internet), dann `tools/check.sh`; die Pakete für den Pi holt
-`tools/pakete.py` beim Bauen. **rqlite:** Version und Prüfsumme in `deploy/rqlite.env` (gleiche Hauptversion). **cloudflared** (Tunnel zur
+`tools/pakete.py` beim Bauen. **Test-Werkzeuge:** `requirements-dev.txt` anpassen, dann
+`python3 tools/pin-requirements.py --dev` – schreibt `requirements-dev-linux.txt` mit Prüfsummen (Linux und CI). **rqlite:** Version und Prüfsumme in `deploy/rqlite.env` (gleiche Hauptversion). **cloudflared** (Tunnel zur
 QR-Bestellung) kommt nicht mit FestPOS: jeder Pi installiert es selbst aus der Paketquelle von Cloudflare, sobald
 der Tunnel an ist (`festpos-update`, Auftrag «cloudflared»), und aktualisiert es einmal pro Woche.

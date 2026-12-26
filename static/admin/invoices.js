@@ -1,6 +1,6 @@
 /* FestPOS – Verwaltung: Rechnungen mit QR-Zahlteil (T58). Karte «Rechnungen» im Tagesabschluss (offene Posten, bezahlt,
    stornieren, Abgleich mit camt.054, Konto und Adresse nur Admin) und «Rechnung erstellen» im Bestell-Dialog. */
-import { $, api, can, chf, download, esc, fmtDate, guard, toast, wordOf } from "./core.js";
+import { $, api, can, chf, download, esc, fmtDate, guard, localDay, toast, wordOf } from "./core.js";
 import { watchForm } from "./savebar.js";
 import { editDialog } from "./dlg.js";
 
@@ -25,7 +25,6 @@ const pdfName = (id) => `festpos-rechnung-${id}.pdf`;
 const cap = (s) => (s ? s.charAt(0).toLocaleUpperCase() + s.slice(1) : s);
 
 let listSeq = 0;                                       // nur die Antwort der letzten Abfrage (Filter) zeigen
-const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 async function loadList() {
   if (!$("#inv-list")) return;
   const mine = ++listSeq;
@@ -127,7 +126,8 @@ export function bindInvoices() {
     if (b.dataset.invCancel) {
       const why = prompt(t("admin.invoice.cancel_q", { no: b.dataset.invCancel }));
       if (why === null) return;
-      if (await guard(() => api("PUT", `/invoices/${b.dataset.invCancel}/cancel`, { reason: why.trim() }), t("admin.invoice.cancelled"))) loadList();
+      const r = await guard(() => api("PUT", `/invoices/${b.dataset.invCancel}/cancel`, { reason: why.trim() }));
+      if (r) { toast(t(r.tab_reopened ? "admin.invoice.cancelled_tab" : "admin.invoice.cancelled")); loadList(); }
     }
   });
   $("#inv-camt").addEventListener("change", async (e) => {

@@ -64,8 +64,12 @@ def payment_mode(store: Store) -> str:
 
 
 def set_payment(store: Store, *, payment: str | None, client_uuid: str | None = None, order_id: int | None = None,
-                actor: str | None = None) -> int:
-    """Zahlart setzen (nur offene Bestellungen). Mit actor: Änderung durch die Verwaltung -> Protokoll."""
+                actor: str | None = None, guard: tuple[str, tuple] | None = None, then: Stmt | None = None) -> int:
+    """Zahlart setzen (nur offene Bestellungen). Mit actor: Änderung durch die Verwaltung -> Protokoll.
+    guard: zusätzliche SQL-Bedingung, geprüft im Schreibbefehl (z.B. Kontingent beim Eigenverbrauch). Gilt sie nicht,
+    bleibt die Zahlart und es kommt LedgerError 409 (der Aufrufer meldet den Grund) – auch wenn die Zahlart schon
+    dieselbe war. then: Befehl direkt nach dem UPDATE im selben Batch, mit «WHERE changes() > 0» geschrieben (gilt
+    also nur, wenn das UPDATE griff) und ändert dann genau eine Zeile (z.B. «für wen» beim Eigenverbrauch)."""
     if payment is not None and payment not in lb.PAYMENTS:
         raise LedgerError(t("err.ledger.payment"))
     where, arg = ("client_uuid=?", client_uuid) if client_uuid else ("id=?", order_id)
@@ -79,15 +83,22 @@ def set_payment(store: Store, *, payment: str | None, client_uuid: str | None = 
     live = "SELECT 1 FROM invoices WHERE order_id=? AND status<>'cancelled'"
     if payment != "invoice" and store.scalar(live, (row["id"],)):   # T58: zuerst die Rechnung stornieren
         raise LedgerError(t("err.ledger.invoice_open"), 409)
+    g_sql, g_args = guard or ("1", ())
     stmts: list[Stmt] = [("UPDATE orders SET payment=? WHERE id=? AND closing_id IS NULL"
-                          + ("" if payment == "invoice" else f" AND NOT EXISTS({live})"),
-                          (payment, row["id"]) if payment == "invoice" else (payment, row["id"], row["id"]))]
-    if actor and row["payment"] != payment:
+                          + ("" if payment == "invoice" else f" AND NOT EXISTS({live})") + f" AND ({g_sql})",
+                          ((payment, row["id"]) if payment == "invoice" else (payment, row["id"], row["id"])) + tuple(g_args))]
+    if then:
+        stmts.append(then)
+    if actor and row["payment"] != payment:              # changes(): das UPDATE bzw. then (nur, wenn das UPDATE griff)
         stmts.append(lb.audit_if_changed_stmt(actor, "payment", order=row["id"], old=row["payment"], new=payment))
-    store.batch(stmts, transaction=True)
-    now = store.query_one("SELECT payment, closing_id FROM orders WHERE id=?", (row["id"],)) or {}
-    if now.get("payment") != payment:                    # inzwischen Rechnung erstellt oder abgeschlossen: nichts geändert
-        raise LedgerError(t("err.ledger.closed" if now.get("closing_id") else "err.ledger.invoice_open"), 409)
+    res = store.batch(stmts, transaction=True)
+    if not res[0].rows_affected:                         # nichts geändert, auch wenn die Zahlart schon stimmt
+        now = store.query_one("SELECT closing_id FROM orders WHERE id=?", (row["id"],)) or {}
+        if now.get("closing_id"):
+            raise LedgerError(t("err.ledger.closed"), 409)
+        if payment != "invoice" and store.scalar(live, (row["id"],)):
+            raise LedgerError(t("err.ledger.invoice_open"), 409)
+        raise LedgerError(t("err.ledger.changed"), 409)  # guard galt nicht (der Aufrufer meldet den Grund)
     return row["id"]
 
 
@@ -114,29 +125,8 @@ class GuardFailed(LedgerError):
     """T43: die Bedingung des Aufrufers (guard) galt beim Schreiben nicht mehr – nichts storniert."""
 
 
-def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason: str, note: str | None = None,
-           by_user: str | None = None, by_device: str | None = None, client_uuid: str, bons: bool = True,
-           guard: tuple[str, tuple] | None = None, collect: list | None = None, _attempt: int = 0) -> dict:
-    """Storno als Gegenbuchung. lines: {Position (line_no): Menge}, None = alles, was noch offen ist.
-    Druckt an jeder betroffenen Station einen Storno-Bon. Ist die ganze Bestellung storniert und ein Bon noch
-    gar nicht gedruckt, wird dieser stattdessen zurückgehalten (kein Bon und Storno-Bon für nichts).
-    Zwei Stornos derselben Bestellung zugleich (Handy und Verwaltung): «seq» ist pro Bestellung eindeutig – nur der
-    erste gilt, der zweite rechnet mit dem neuen Stand nochmals (nie mehr storniert als bestellt).
-    bons=False: keine Storno-Bons und nichts zurückhalten (offener Tisch «nicht bezahlt»: die Gäste haben gegessen)."""
-    dup = store.query_one("SELECT id, order_id, amount_cents FROM cancellations WHERE client_uuid=?", (client_uuid,))
-    if dup:
-        return {"id": dup["id"], "order_id": dup["order_id"], "amount_cents": dup["amount_cents"], "duplicate": True,
-                "printer_ids": []}
-    order = store.query_one("SELECT * FROM orders WHERE id=?", (order_id,))
-    if not order:
-        raise LedgerError(t("err.ledger.order_unknown"), 404)
-    if order["closing_id"]:
-        raise LedgerError(t("err.ledger.closed"), 409)
-    # zuerst die laufende Nummer, DANN den Stand lesen: wer danach storniert, hat diese Nummer schon belegt
-    seq = int(store.scalar("SELECT MAX(COALESCE(MAX(seq), 0), COUNT(*)) FROM cancellations WHERE order_id=?",
-                           (order_id,)) or 0) + 1
-    items = store.query("SELECT * FROM order_items WHERE order_id=? ORDER BY line_no, id", (order_id,))
-    done = cancelled_qty(store, order_id)
+def _cancel_qty(items: list[dict], done: dict[int, int], lines: dict[int, int] | None) -> dict[int, int]:
+    """Was storniert wird: {item_id: Menge}. items: Positionen der Bestellung, done: schon Storniertes je Position."""
     by_line = {i["line_no"]: i for i in items}
     want: dict[int, int] = {}                             # item_id -> Menge
     if lines is None:
@@ -162,8 +152,63 @@ def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason:
                 want[i["id"]] = q
     if not want:
         raise LedgerError(t("err.ledger.nothing_left"))
+    return want
+
+
+def _cancel_bons(store: Store, order_id: int, affected: set[int], *, full: bool, bons: bool, client_uuid: str,
+                 ts: str) -> tuple[list[Stmt], set[int]]:
+    """Schreibbefehle für die Storno-Bons -> (Befehle, Drucker). affected: Stationen der stornierten Positionen."""
+    stmts: list[Stmt] = []
+    # Storno-Bons: an die Stationen der stornierten Positionen – nur wo für diese Bestellung etwas gedruckt
+    # wird oder wurde. Ganz storniert: noch nicht gedruckte Bons zurückhalten, dort braucht es keinen Storno-Bon.
+    jobs = store.query("SELECT station_id, status FROM print_jobs WHERE order_id=? AND kind IN ('table','single')",
+                       (order_id,))
+    had = {j["station_id"] for j in jobs if j["status"] != "cancelled"}
+    # failed = Renderfehler, nichts gedruckt (T38): wie pending – kein Storno-Bon, beim ganzen Storno zurückhalten
+    printed = {j["station_id"] for j in jobs if j["status"] not in ("pending", "failed", "cancelled")}
+    targets = affected & (printed if full else had) if bons else set()
+    if full and bons:
+        stmts.append(("UPDATE print_jobs SET status='cancelled', last_error=?, error_code='storno' "
+                      "WHERE order_id=? AND status IN ('pending','failed') AND kind IN ('table','single')",
+                      (i18n.t("srv.job.storno", i18n.default_lang()), order_id)))
+    for st in sorted(targets):
+        stmts.append(("INSERT INTO print_jobs(order_id, station_id, printer_id, kind, note, created_at) "
+                      "VALUES (?,?,?,'storno',?,?)", (order_id, st, st, client_uuid, ts)))
+    return stmts, targets
+
+
+def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason: str, note: str | None = None,
+           by_user: str | None = None, by_device: str | None = None, client_uuid: str, bons: bool = True,
+           guard: tuple[str, tuple] | None = None, collect: list | None = None, _attempt: int = 0) -> dict:
+    """Storno als Gegenbuchung. lines: {Position (line_no): Menge}, None = alles, was noch offen ist.
+    Druckt an jeder betroffenen Station einen Storno-Bon. Ist die ganze Bestellung storniert und ein Bon noch
+    gar nicht gedruckt, wird dieser stattdessen zurückgehalten (kein Bon und Storno-Bon für nichts).
+    Zwei Stornos derselben Bestellung zugleich (Handy und Verwaltung): «seq» ist pro Bestellung eindeutig – nur der
+    erste gilt, der zweite rechnet mit dem neuen Stand nochmals (nie mehr storniert als bestellt).
+    bons=False: keine Storno-Bons und nichts zurückhalten (offener Tisch «nicht bezahlt»: die Gäste haben gegessen)."""
+    dup = store.query_one("SELECT id, order_id, amount_cents FROM cancellations WHERE client_uuid=?", (client_uuid,))
+    if dup:
+        return {"id": dup["id"], "order_id": dup["order_id"], "amount_cents": dup["amount_cents"], "duplicate": True,
+                "printer_ids": []}
+    order = store.query_one("SELECT * FROM orders WHERE id=?", (order_id,))
+    if not order:
+        raise LedgerError(t("err.ledger.order_unknown"), 404)
+    if order["closing_id"]:
+        raise LedgerError(t("err.ledger.closed"), 409)
+    # zuerst die laufende Nummer, DANN den Stand lesen: wer danach storniert, hat diese Nummer schon belegt
+    seq = int(store.scalar("SELECT MAX(COALESCE(MAX(seq), 0), COUNT(*)) FROM cancellations WHERE order_id=?",
+                           (order_id,)) or 0) + 1
+    items = store.query("SELECT * FROM order_items WHERE order_id=? ORDER BY line_no, id", (order_id,))
+    done = cancelled_qty(store, order_id)
+    want = _cancel_qty(items, done, lines)
     by_id = {i["id"]: i for i in items}
     amount = sum(by_id[iid]["price_cents"] * q for iid, q in want.items())
+    # R9: nie ein negativer Storno (nur die Depot-Rückgabe) und nie mehr als noch offen (Produkte ohne die verrechnete
+    # Depot-Rückgabe) – sonst würde das Total negativ. Gleichzeitige Stornos rechnen über «seq» mit dem neuen Stand.
+    before = int(store.scalar("SELECT COALESCE(SUM(amount_cents), 0) FROM cancellations WHERE order_id=?",
+                              (order_id,)) or 0)
+    if amount < 0 or amount > order["total_cents"] - before:
+        raise LedgerError(t("err.ledger.storno_depot"))
     full = all(done.get(i["id"], 0) + want.get(i["id"], 0) >= i["qty"] for i in items)
     ts = now_iso()
     rtext = reason_text(reason, note)
@@ -184,22 +229,9 @@ def cancel(store: Store, *, order_id: int, lines: dict[int, int] | None, reason:
     stmts += [("INSERT INTO cancellation_items(cancellation_id, item_id, qty, amount_cents) VALUES "
                "((SELECT id FROM cancellations WHERE client_uuid=?),?,?,?)",
                (client_uuid, iid, q, by_id[iid]["price_cents"] * q)) for iid, q in want.items()]
-    # Storno-Bons: an die Stationen der stornierten Positionen – nur wo für diese Bestellung etwas gedruckt
-    # wird oder wurde. Ganz storniert: noch nicht gedruckte Bons zurückhalten, dort braucht es keinen Storno-Bon.
-    jobs = store.query("SELECT station_id, status FROM print_jobs WHERE order_id=? AND kind IN ('table','single')",
-                       (order_id,))
-    had = {j["station_id"] for j in jobs if j["status"] != "cancelled"}
-    # failed = Renderfehler, nichts gedruckt (T38): wie pending – kein Storno-Bon, beim ganzen Storno zurückhalten
-    printed = {j["station_id"] for j in jobs if j["status"] not in ("pending", "failed", "cancelled")}
     affected = {by_id[iid]["printer_id"] for iid in want if by_id[iid]["printer_id"]}
-    targets = affected & (printed if full else had) if bons else set()
-    if full and bons:
-        stmts.append(("UPDATE print_jobs SET status='cancelled', last_error=?, error_code='storno' "
-                      "WHERE order_id=? AND status IN ('pending','failed') AND kind IN ('table','single')",
-                      (i18n.t("srv.job.storno", i18n.default_lang()), order_id)))
-    for st in sorted(targets):
-        stmts.append(("INSERT INTO print_jobs(order_id, station_id, printer_id, kind, note, created_at) "
-                      "VALUES (?,?,?,'storno',?,?)", (order_id, st, st, client_uuid, ts)))
+    bon_stmts, targets = _cancel_bons(store, order_id, affected, full=full, bons=bons, client_uuid=client_uuid, ts=ts)
+    stmts += bon_stmts
     stmts.append(lb.audit_stmt(by_user or f"device:{by_device}", "storno", order=order_id, amount=amount,
                                reason=rtext, full=full, test=bool(order["test"])))
     # T37: Online-Bestellung (QR am Tisch) -> Rückerstattungsauftrag im selben Batch; ein doppelt gesendetes Storno
@@ -661,9 +693,11 @@ def order_states(store: Store, uuids: list[str]) -> dict[str, str]:
     ph = ",".join("?" * len(uuids))
     for r in store.query(
             f"SELECT o.client_uuid AS u, o.closing_id, o.total_cents, t.closed_at AS tab_closed, "
-            f"COALESCE((SELECT SUM(c.amount_cents) FROM cancellations c WHERE c.order_id=o.id), 0) AS cancelled "
+            f"COALESCE((SELECT SUM(c.amount_cents) FROM cancellations c WHERE c.order_id=o.id), 0) AS cancelled, "
+            f"EXISTS(SELECT 1 FROM cancellations c WHERE c.order_id=o.id) AS has_cancel "
             f"FROM orders o LEFT JOIN tabs t ON t.id=o.tab_id WHERE o.client_uuid IN ({ph})", tuple(uuids)):
-        out[r["u"]] = ("closed" if r["closing_id"] else "storno" if r["total_cents"] - r["cancelled"] <= 0
+        # «storno» nur mit Storno: Total 0 ohne (Depot verrechnet, Gratis-Produkt) ist eine gewöhnliche Bestellung
+        out[r["u"]] = ("closed" if r["closing_id"] else "storno" if r["has_cancel"] and r["total_cents"] - r["cancelled"] <= 0
                        else "tab_done" if r["tab_closed"] else "open")
     return out
 
@@ -704,8 +738,9 @@ _ORDER_PAID = "COALESCE((SELECT SUM(amount_cents) FROM order_payments WHERE orde
 # «payrexx» gilt nur, soweit bestätigte Kartenzahlungen der Bestellung die Teilzahlungen «payrexx» decken (Review 2026-11,
 # S9: diese Zahlart setzt sonst nur der Server). Geprüft im Schreibbefehl: zwei Anfragen zugleich können dieselbe
 # Kartenzahlung nicht zweimal belegen, und im selben Batch zurückgenommene Teilzahlungen zählen schon nicht mehr.
-_PRX_CONFIRMED = ("COALESCE((SELECT SUM(amount_cents - tip_cents) FROM payrexx_payments WHERE order_id=? "
-                  "AND status='confirmed'), 0)")
+# nur Zahlungen derselben Art (Übung/echt) wie die Bestellung: eine übrig gebliebene Übungszahlung deckt nichts (R58)
+_PRX_CONFIRMED = ("COALESCE((SELECT SUM(x.amount_cents - x.tip_cents) FROM payrexx_payments x WHERE x.order_id=? "
+                  "AND x.status='confirmed' AND x.test=(SELECT test FROM orders WHERE id=x.order_id)), 0)")
 _PRX_USED = ("COALESCE((SELECT SUM(amount_cents) FROM order_payments WHERE order_id=? AND undone_at IS NULL "
              "AND payment='payrexx'), 0)")
 
@@ -858,9 +893,19 @@ async def phone_order_lines(request: Request, uuid: str = Query(min_length=8, ma
 async def phone_storno(s: PhoneStornoIn, request: Request):
     """Storno am Handy – nur mit der Rolle «Bedienung + Storno» (Verwaltung › Geräte)."""
     info = await _storno_device(request)
-    oid = await db(rt.store.scalar, "SELECT id FROM orders WHERE client_uuid=?", (s.order_uuid,))
-    if not oid:
+    o = await db(rt.store.query_one, "SELECT o.id, o.tab_id, tb.closed_at FROM orders o LEFT JOIN tabs tb ON "
+                 "tb.id=o.tab_id WHERE o.client_uuid=?", (s.order_uuid,))
+    if not o:
         raise HTTPException(404, t("err.ledger.order_unknown"))
+    oid = o["id"]
+    # R43: Bestellung eines offenen Tisches nur am Tisch stornieren (dort gelten «Einzeln» bezahlt und «nie mehr als
+    # offen»); ein abgerechneter Tisch ist bezahlt – stornieren nur in der Verwaltung. tab_id ändert sich nie.
+    if o["tab_id"] and not await db(rt.store.scalar, "SELECT 1 FROM cancellations WHERE client_uuid=?",
+                                    (s.client_uuid,)):
+        seat = await db(rt.store.setting, "table_word", "Tisch") == "Platz"
+        word = t("app.word.seat.one" if seat else "app.word.table.one")
+        raise HTTPException(409, t("err.ledger.storno_tab_closed" if o["closed_at"] else "err.ledger.storno_at_tab",
+                                   word=word))
     lines = {x.line_no: x.qty for x in s.lines} if s.lines else None
     try:
         res = await db(cancel, rt.store, order_id=oid, lines=lines, reason=s.reason, note=s.note,

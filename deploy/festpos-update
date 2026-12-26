@@ -27,6 +27,7 @@ nach dem anderen, der druckende zuletzt). Läuft die App nicht, wird es nur auf 
 import base64
 import contextlib
 import fcntl
+import hashlib
 import grp
 import ipaddress
 import json
@@ -796,13 +797,58 @@ TUNNEL_UNITS = ("festpos-gast.service", "festpos-tunnel.service")
 # cloudflared kommt nicht mit FestPOS, sondern bei Bedarf aus der Paketquelle von Cloudflare (signiert, apt prüft jedes
 # Paket): sobald der Tunnel an ist und der Pi Internet hat, und danach einmal pro Woche aktualisiert. Der Schlüssel der
 # Paketquelle: deploy/cloudflare-main.gpg aus dem signierten FestPOS-Paket, sonst über HTTPS von Cloudflare (so wie es
-# Cloudflare für die Installation beschreibt). Nur diese eine Quelle wird gelesen, nichts anderes aktualisiert.
+# Cloudflare für die Installation beschreibt). In beiden Fällen gilt der Schlüssel nur, wenn jeder Hauptschlüssel darin
+# einen der festen Fingerabdrücke hat (R5) – ein Schlüssel von anderswo kann so cloudflared nicht ersetzen. Wechselt
+# Cloudflare den Schlüssel, kommt der neue mit einem FestPOS-Update. Nur diese eine Quelle wird gelesen.
 CF_KEY_URL = os.environ.get("FESTPOS_CF_KEY_URL", "https://pkg.cloudflare.com/cloudflare-main.gpg")
 CF_REPO = "https://pkg.cloudflare.com/cloudflared"
 CF_KEYRING = Path(os.environ.get("FESTPOS_CF_KEYRING", "/usr/share/keyrings/festpos-cloudflare.gpg"))
 CF_LIST = Path(os.environ.get("FESTPOS_CF_LIST", "/etc/apt/sources.list.d/festpos-cloudflared.list"))
 APT_GET = os.environ.get("FESTPOS_APT_GET", "apt-get")
 CF_KEY_MAX = 64 * 1024
+CF_KEY_FPRS = frozenset({"CC94B39C77AE7342A68B89628A682D308D4E5E73"})    # CloudFlare Software Packaging 2025
+
+
+def pgp_primary_fprs(data: bytes) -> list[str]:
+    """Fingerabdrücke (v4, SHA-1) aller Hauptschlüssel einer binären OpenPGP-Schlüsseldatei. Unlesbar -> ValueError."""
+    out, i = [], 0
+    while i < len(data):
+        b = data[i]
+        if not b & 0x80:
+            raise ValueError("pgp")
+        if b & 0x40:                                              # neues Format
+            tag, o = b & 0x3F, data[i + 1]
+            if o < 192:
+                n, i = o, i + 2
+            elif o < 224:
+                n, i = ((o - 192) << 8) + data[i + 2] + 192, i + 3
+            elif o == 255:
+                n, i = int.from_bytes(data[i + 2:i + 6], "big"), i + 6
+            else:
+                raise ValueError("pgp")                           # Teil-Längen gibt es bei Schlüsseln nicht
+        else:                                                     # altes Format
+            tag, lt = (b >> 2) & 0x0F, b & 3
+            if lt == 3:
+                raise ValueError("pgp")
+            w = (1, 2, 4)[lt]
+            n, i = int.from_bytes(data[i + 1:i + 1 + w], "big"), i + 1 + w
+        body = data[i:i + n]
+        if len(body) != n:
+            raise ValueError("pgp")
+        if tag == 6:
+            if not body or body[0] != 4:
+                raise ValueError("pgp")
+            out.append(hashlib.sha1(b"\x99" + n.to_bytes(2, "big") + body).hexdigest().upper())   # noqa: S324
+        i += n
+    return out
+
+
+def cf_key_ok(data: bytes) -> bool:
+    try:
+        fprs = pgp_primary_fprs(data)
+    except (ValueError, IndexError):
+        return False
+    return bool(fprs) and all(f in CF_KEY_FPRS for f in fprs)
 
 
 def put_file(p: Path, text: str, mode: int, gid: int = -1) -> None:
@@ -871,10 +917,16 @@ def cf_key(log: Protokoll) -> bytes:
     """Schlüssel der Paketquelle von Cloudflare: mitgeliefert (im signierten Paket) oder über HTTPS von Cloudflare."""
     own = DEST / "deploy" / "cloudflare-main.gpg"
     if own.is_file():
-        return release.read_regular(own, CF_KEY_MAX)
+        data = release.read_regular(own, CF_KEY_MAX)
+        if cf_key_ok(data):
+            return data
+        log("cloudflared: mitgelieferter Schlüssel der Paketquelle hat einen unbekannten Fingerabdruck")
     with urllib.request.urlopen(CF_KEY_URL, timeout=30, context=ssl.create_default_context()) as r:
         data = r.read(CF_KEY_MAX + 1)
     if not data or len(data) > CF_KEY_MAX:
+        raise release.ReleaseError("cf_install")
+    if not cf_key_ok(data):
+        log(f"cloudflared: Schlüssel von {CF_KEY_URL.split('/')[2]} hat einen unbekannten Fingerabdruck – nicht verwendet")
         raise release.ReleaseError("cf_install")
     log(f"cloudflared: Schlüssel der Paketquelle von {CF_KEY_URL.split('/')[2]} geholt")
     return data

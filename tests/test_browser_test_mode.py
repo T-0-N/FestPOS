@@ -99,7 +99,7 @@ def test_tour_no_and_with_pin_and_switched_off(server, browser):  # noqa: F811
     _tour_to_end(page)
     assert page.inner_text(".tour-bubble .go") == "Ja, üben (Test-PIN)"
     page.click('[data-act="tour-test"][data-v="0"]')                                # nein: normal weiter
-    page.wait_for_function("() => !document.getElementById('tour')")
+    _until(page, "!document.getElementById('tour')", 30000)
     assert page.evaluate("S.test") is False and page.locator(".sheet").count() == 0
     _tour_to_end(page)
     page.click('[data-act="tour-test"][data-v="1"]')                                # ja: PIN-Fenster bleibt offen
@@ -109,7 +109,7 @@ def test_tour_no_and_with_pin_and_switched_off(server, browser):  # noqa: F811
     _enter_pin(page, "tpin", "2468")
     page.wait_for_selector("body.testmode .testbar")
     page.click('.testbar [data-act="test-exit"]')
-    page.wait_for_function("() => !document.body.classList.contains('testmode')")
+    _until(page, "!document.body.classList.contains('testmode')", 30000)
     # Testmodus in der Verwaltung aus: keine Frage, Schluss wie bisher
     c.put("/api/admin/settings", auth=AUTH, json={"test_enabled": False})
     page.evaluate("loadBoot()")
@@ -134,7 +134,7 @@ def test_start_without_pin_asks_once(server, browser):  # noqa: F811
     page.click('.sheet [data-act="test-go"]')
     page.wait_for_selector("body.testmode .testbar")
     page.click('.testbar [data-act="test-exit"]')
-    page.wait_for_function("() => !document.body.classList.contains('testmode')")
+    _until(page, "!document.body.classList.contains('testmode')", 30000)
     assert not errs, errs
     ctx.close()
 
@@ -167,7 +167,7 @@ def test_status_display_ends_test_mode(server, browser):  # noqa: F811
     st.wait_for_selector("#detail-sheet .msg")
     hit, other = (phones[0], phones[1]) if name == "XCover 7" else (phones[1], phones[0])
     hit[1].evaluate("pollStatus()")
-    hit[1].wait_for_function("() => !document.body.classList.contains('testmode')")
+    _until(hit[1], "!document.body.classList.contains('testmode')", 30000)
     assert "Statusanzeige" in hit[1].inner_text(".toast")
     other[1].evaluate("pollStatus()")
     other[1].wait_for_timeout(500)
@@ -176,7 +176,7 @@ def test_status_display_ends_test_mode(server, browser):  # noqa: F811
     r = c.post("/api/admin/devices/test-exit", auth=AUTH, json={"all": True})
     assert r.status_code == 200
     other[1].evaluate("pollStatus()")
-    other[1].wait_for_function("() => !document.body.classList.contains('testmode')")
+    _until(other[1], "!document.body.classList.contains('testmode')", 30000)
     # später wieder gestartet: ein früheres «beenden» gilt nicht mehr
     other[1].wait_for_timeout(1100)
     other[1].click('[data-act="settings"]')
@@ -234,7 +234,7 @@ def test_tour_explains_enabled_features(server, browser):  # noqa: F811
     try:
         ctx, page, errs = _phone(browser, base)
         _enter_pin(page, "pin", "2580")                                     # PIN-Sperre beim Start
-        page.wait_for_function("() => !document.getElementById('lock')")
+        _until(page, "!document.getElementById('lock')", 30000)
         page.click('[data-act="settings"]')
         page.click('[data-act="tour-start"]')
         texts, spots = [], {}

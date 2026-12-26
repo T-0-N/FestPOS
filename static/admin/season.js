@@ -2,7 +2,7 @@
    1. Archiv erstellen (Passwort) – 2. auf den USB-Stick (wird zurückgelesen) oder herunterladen und wieder hochladen –
    3. erst dann die Quittungen samt Name und Ort der Gäste auf dem Pi löschen (kritisch: «Bitte bestätigen»).
    Ein Archiv lässt sich jederzeit wieder hochladen und prüfen. */
-import { $, api, download, esc, fmtDate, guard, toast } from "./core.js";
+import { $, api, download, esc, fmtDate, guard, piName, toast } from "./core.js";
 
 let ST = null;
 let PW = null;                        // T51: {pw, sha} des eben erstellten Archivs – nur im Speicher, fürs Passwort-Blatt
@@ -24,6 +24,7 @@ function card() {
       <span class="status ${ST.due ? "pending" : last ? "ok" : ""}">${status}</span></div>
     <p>${th("admin.season.intro")}</p>
     <p class="hint">${th("admin.notice.short")}</p>
+    ${ST.elsewhere ? `<p class="warnbox">${th("admin.season.elsewhere", { pi: piName(ST.elsewhere) })}</p>` : ""}
     <p>${o.closings ? th("admin.season.open", { closings: o.closings, receipts: o.receipts, recipients: o.recipients,
       first: fmtDate(o.first), last: fmtDate(o.last) }) : th("admin.season.nothing")}</p>
     <ol class="steps"><li>${th("admin.season.s1")}</li><li>${th("admin.season.s2")}</li><li>${th("admin.season.s3")}</li></ol>
@@ -31,13 +32,13 @@ function card() {
         <label class="field">${th("admin.season.password")}<input type="password" name="pw" minlength="12" maxlength="200" required autocomplete="new-password"></label>
         <label class="field">${th("admin.season.password2")}<input type="password" name="pw2" minlength="12" maxlength="200" required autocomplete="new-password"></label>
         <button class="btn pri">${th("admin.season.create")}</button></form>` : ""}
-    ${p ? `<p class="okmsg">✓ ${th("admin.season.created", { name: esc(p.name), closings: p.closings.count, receipts: p.receipts.count })}</p>
+    ${p ? `<p class="okmsg">✓ ${th("admin.season.created", { name: p.name, closings: p.closings.count, receipts: p.receipts.count })}</p>
       <div class="form">${ST.usb ? `<button type="button" class="btn" id="season-usb">${th("admin.season.to_usb")}</button>` : ""}
         <button type="button" class="btn" id="season-dl">${th("admin.season.download")}</button>
         <button type="button" class="btn" id="season-discard">${th("admin.season.discard")}</button>
         ${PW && PW.sha === p.sha ? `<button type="button" class="btn" id="season-pwsheet">${th("admin.season.pw_print")}</button>` : ""}</div>
       <p class="hint">${th("admin.season.pw_hint")}</p>
-      <p class="${ver ? "okmsg" : "hint"}">${ver ? (ver.how === "usb" ? th("admin.season.verified_usb", { path: esc(ver.path || "") })
+      <p class="${ver ? "okmsg" : "hint"}">${ver ? (ver.how === "usb" ? th("admin.season.verified_usb", { path: ver.path || "" })
         : th("admin.season.verified_upload")) : th("admin.season.not_verified")}</p>` : ""}
     <form class="form" id="season-check"><label class="field">${th("admin.season.upload")}<input type="file" name="file" accept=".festpos" required></label>
       <label class="field">${th("admin.season.password")}<input type="password" name="pw" maxlength="200" required autocomplete="off"></label>

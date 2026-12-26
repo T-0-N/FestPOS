@@ -121,6 +121,34 @@ def test_pay_and_see_order(shop, browser):  # noqa: F811
     ctx.close()
 
 
+
+def test_waiting_order_survives_a_dropout(shop, browser):  # noqa: F811
+    """R89: Bricht beim Warten auf die Bestätigung eine Abfrage ab, bleibt der Stand stehen (mit Hinweis) und die
+    Seite fragt weiter – nach der Zahlung erscheint die Bestellnummer, ohne dass der Gast neu lädt."""
+    base, gbase, c, fake = shop
+    ctx = browser.new_context(viewport={"width": 412, "height": 892}, has_touch=True, locale="de-CH")
+    ctx.route("https://pay.example/**", lambda r: r.fulfill(status=200, content_type="text/html", body="<h1>Payrexx</h1>"))
+    page = ctx.new_page()
+    page.goto(gbase + _url("9"))
+    page.wait_for_selector(".g-p")
+    page.click(".g-p .g-add >> nth=0")
+    page.click(".g-foot .go")
+    page.wait_for_selector(".g-total")
+    page.click(".g-foot .go")
+    page.wait_for_url("https://pay.example/**")
+    gid = max(fake.gateways)
+    token = parse_qs(urlsplit(fake.gateways[gid]["params"]["successRedirectUrl"]).query)["b"][0]
+    page.goto(f"{gbase}/?b={token}")
+    page.wait_for_selector(".g-spin")                                    # wartet auf die Zahlung
+    page.route("**/api/gast/order/**", lambda r: r.abort())             # WLAN-Aussetzer
+    _until(page, "document.body.innerText.includes('Verbindung unterbrochen')", timeout_ms=15000)
+    assert page.locator(".g-spin").count() == 1                         # letzter Stand bleibt stehen
+    page.unroute("**/api/gast/order/**")
+    fake.gateways[gid]["status"] = "confirmed"
+    page.wait_for_selector(".g-mark.ok", timeout=30000)
+    assert "Verbindung unterbrochen" not in page.inner_text("body")
+    ctx.close()
+
 def test_tip_choice_when_enabled(shop, browser):  # noqa: F811
     """Trinkgeld (Verwaltung › Kasse eingeschaltet): im Warenkorb kein / aufrunden / 5 % / 10 %, Payrexx-Betrag mit
     Trinkgeld, Beleg zeigt es separat. Auch 360 px breit."""

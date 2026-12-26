@@ -51,7 +51,9 @@ public class TapActivity extends Activity {
             return;                                      // neu aufgebaut (z.B. gedreht): Ergebnis kommt noch
         }
         if (!valid()) {
-            finish();
+            // Sichtbar statt still schliessen (R108): die Bedienung muss die Zahlung in FestPOS von Hand klären
+            text.setText(R.string.invalid);
+            text.postDelayed(this::finish, 4000);
             return;
         }
         try {
@@ -91,13 +93,31 @@ public class TapActivity extends Activity {
         try {
             URL u = new URL(server);
             String h = u.getHost();
-            boolean local = h.startsWith("192.168.") || h.startsWith("10.") || h.matches("172\\.(1[6-9]|2\\d|3[01])\\..*")
-                    || h.equals("festpos.local");
+            boolean local = privateIpv4(h) || h.equals("festpos.local");
             Double.parseDouble(amount);
             return "https".equals(u.getProtocol()) && local && id.matches("\\d+") && token.length() >= 10;
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * Private IPv4-Adresse als Ziffern (10/8, 172.16/12, 192.168/16) – kein Hostname: «10.example.com» begann auch mit
+     * «10.» und hätte das Ergebnis an einen fremden Server melden lassen (R108). Ohne DNS-Abfrage.
+     */
+    static boolean privateIpv4(String h) {
+        if (h == null || !h.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+            return false;
+        }
+        String[] p = h.split("\\.");
+        int[] o = new int[4];
+        for (int i = 0; i < 4; i++) {
+            o[i] = Integer.parseInt(p[i]);
+            if (o[i] > 255) {
+                return false;
+            }
+        }
+        return o[0] == 10 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 192 && o[1] == 168);
     }
 
     /** Anfrage wie Payrexx TapToPaySDK (Sale): {"payload": "{\"data\":{…},\"operation\":\"sale\"}", "signature": ""}. */
@@ -139,6 +159,7 @@ public class TapActivity extends Activity {
         }
         reported = true;
         new Thread(() -> {
+            boolean delivered = false;
             try {
                 JSONObject body = new JSONObject();
                 body.put("id", Long.parseLong(id));
@@ -161,7 +182,8 @@ public class TapActivity extends Activity {
                         int code = c.getResponseCode();
                         c.disconnect();
                         if (code < 500) {
-                            break;                       // angenommen (oder abgewiesen: nicht wiederholen)
+                            delivered = code < 300;      // angenommen (oder abgewiesen: nicht wiederholen)
+                            break;
                         }
                     } catch (Exception e) {
                         Thread.sleep(1500L * (i + 1));
@@ -170,7 +192,15 @@ public class TapActivity extends Activity {
             } catch (Exception e) {
                 // Ohne Verbindung bleibt die Zahlung in FestPOS «offen»; die Bedienung bestätigt von Hand.
             }
-            runOnUiThread(this::finish);
+            if (delivered) {
+                runOnUiThread(this::finish);
+            } else {
+                // Nicht gemeldet (kein Netz, abgewiesen): sagen, dass die Zahlung von Hand zu bestätigen ist (R108)
+                runOnUiThread(() -> {
+                    text.setText(R.string.not_reported);
+                    text.postDelayed(this::finish, 6000);
+                });
+            }
         }).start();
     }
 }

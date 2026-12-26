@@ -60,8 +60,12 @@ def active_now(store: Store, now: datetime | None = None) -> list[dict]:
 
 
 def _apply(rule: dict, base: int) -> int:
+    """Preis nach der Regel. Prozent: auf 5 Rappen gerundet, halbe aufwärts (nur Ganzzahlen) – Bon, Quittung und Karte
+    zeigen sonst «2.98» (Bier 3.50 −15 %). Entscheid: Rabattpreise wie alle Preise im 5-Rappen-Raster. Nie über dem
+    Grundpreis (ein Preis ausserhalb des Rasters, z.B. 1.23 mit 0 %, würde sonst aufgerundet)."""
     if rule["kind"] == "percent":
-        return max(0, round(base * (100 - int(rule["value"])) / 100))
+        cents_x100 = base * (100 - int(rule["value"]))
+        return min(base, max(0, (cents_x100 + 250) // 500 * 5))
     return max(0, int(rule["value"]))
 
 

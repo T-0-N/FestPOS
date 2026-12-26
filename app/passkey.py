@@ -326,7 +326,7 @@ async def register_options(request: Request):
 
 @admin_router.post("/me/passkeys")
 async def register_passkey(p: RegisterIn, request: Request):
-    from .core import login_throttle
+    from .core import login_throttle, recheck_name
     from .twofa import _check_password, code_error, verify_code
     u = _me(request)
     rp_id, origin = rp_of(request)
@@ -334,11 +334,11 @@ async def register_passkey(p: RegisterIn, request: Request):
     ip = request.client.host if request.client else "?"
     login_throttle.check(ip)                              # wie beim Bestätigen: Fehlversuche bremsen
     if not await db(_check_password, u, p.password):
-        login_throttle.fail(ip, u.get("name") or "")
+        login_throttle.fail(ip, recheck_name(u))
         raise HTTPException(422, i18n.t("err.totp.password"))
     state = await db(verify_code, u["id"], p.code, u["name"])   # Passkey nur mit Passwort UND Code
     if state != "ok":
-        login_throttle.fail(ip, u.get("name") or "")
+        login_throttle.fail(ip, recheck_name(u))
         raise code_error(state)
     res = await db(register, u["id"], p.name, rp_id, origin, ch, p.client_data, p.attestation)
     await db(lb.audit, rt.store, u["name"], "passkey_add", name=res["name"])

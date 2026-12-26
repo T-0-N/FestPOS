@@ -8,6 +8,18 @@ import { editDialog } from "./dlg.js";
 const ROLE_KEY = { service: "admin.staff.role_service", storno: "admin.staff.role_storno", gate: "admin.staff.role_gate", lead: "admin.staff.role_lead" };
 const STATE_KEY = { active: "admin.staff.state_active", pending: "admin.staff.state_pending", blocked: "admin.staff.state_blocked" };
 const isAdmin = () => can("admin");
+// Start-Code für die erste PIN (R56): nur in dieser Antwort sichtbar, der Pi speichert ihn nicht lesbar
+function showCode(name, code) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "dlg";
+  dlg.innerHTML = `<form method="dialog" class="dlg-form"><h3>${th("admin.staff.code_for", { name })}</h3>
+    <p class="kr-key">${esc(String(code).replace(/^(\d{3})/, "$1 "))}</p>
+    <p class="hint">${th("admin.staff.code_hint")}</p>
+    <div class="form dlg-foot"><button type="submit" class="btn pri">${th("admin.common.close")}</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+}
 const roleSel = (sel) => `<select name="role">${Object.keys(ROLE_KEY).filter((r) => r !== "lead" || isAdmin() || sel === "lead")
   .map((r) => `<option value="${r}" ${r === sel ? "selected" : ""}>${th(ROLE_KEY[r])}</option>`).join("")}</select>`;
 
@@ -30,7 +42,9 @@ RENDER.staff = async () => {
         <th class="num">${th("admin.staff.tabs")}</th><th></th></tr></thead><tbody>
         ${rest.map((p) => `<tr data-sid="${p.id}" class="${p.state === "blocked" ? "inactive" : ""}"><td><b>${esc(p.name)}</b>${p.label !== p.name ? ` <span class="hint">· ${th("admin.staff.on_bon", { label: p.label })}</span>` : ""}</td>
           <td>${esc(p.short)}</td><td>${th(ROLE_KEY[p.role])}</td>
-          <td>${th(STATE_KEY[p.state])}${p.has_pin ? "" : ` · <span class="hint">${th("admin.staff.no_pin")}</span>`}</td>
+          <td>${th(STATE_KEY[p.state])}${p.has_pin ? "" : ` · <span class="hint">${th("admin.staff.no_pin")}${p.start_until
+            ? ` · ${th("admin.staff.code_until", { when: fmtTime(p.start_until) })}` : ""}</span>
+            <button type="button" class="btn sm s-code">${th("admin.staff.code_new")}</button>`}</td>
           <td>${p.last_login ? `${esc(fmtTime(p.last_login))}${p.last_device ? ` · ${esc(p.last_device)}` : ""}` : "–"}</td>
           <td class="num">${p.tabs || ""}</td>
           <td class="acts"><button class="btn sm s-edit">${th("admin.common.edit")}</button></td></tr>`).join("")}</tbody></table></div>`
@@ -54,6 +68,7 @@ RENDER.staff = async () => {
       if (f.pin.value) body.pin = f.pin.value;
       const ok = await guard(() => api("POST", "/staff", body), t("admin.staff.added", { name: body.name }));
       if (ok) RENDER.staff();
+      if (ok?.start_code) showCode(`${body.name} · ${body.short.toUpperCase()}`, ok.start_code);
       return !!ok;
     },
   }));
@@ -66,6 +81,10 @@ RENDER.staff = async () => {
     const act = (body, msg) => guard(() => api("PUT", `/staff/${p.id}`, body), msg);
     tr.querySelector(".s-approve")?.addEventListener("click", async () => {
       if (await act({ action: "approve" }, t("admin.staff.approved", { name: p.name }))) RENDER.staff();
+    });
+    tr.querySelector(".s-code")?.addEventListener("click", async () => {
+      const j = await guard(() => api("POST", `/staff/${p.id}/start-code`));
+      if (j?.start_code) { RENDER.staff(); showCode(`${p.name} · ${p.short}`, j.start_code); }
     });
     tr.querySelector(".s-reject")?.addEventListener("click", async () => {
       if (confirm(t("admin.staff.reject_q", { name: p.name })) && await act({ action: "reject" }, t("admin.staff.rejected"))) RENDER.staff();
@@ -94,8 +113,8 @@ RENDER.staff = async () => {
         else if (wantBlocked !== (p.state === "blocked")) body.action = wantBlocked ? "block" : "unblock";
         if (!Object.keys(body).length) return true;
         const ok = await act(body, t("admin.common.saved"));
-        if (!ok) RENDER.staff();                          // Stand neu zeigen (z.B. inzwischen anderswo geändert)
-        if (ok) RENDER.staff();
+        RENDER.staff();                                   // Stand neu zeigen (auch nach Fehler: inzwischen anderswo geändert)
+        if (ok?.start_code) showCode(`${p.name} · ${p.short}`, ok.start_code);
         return !!ok;
       },
     }));

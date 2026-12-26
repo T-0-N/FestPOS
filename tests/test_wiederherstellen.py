@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -262,3 +263,31 @@ def test_restore_on_new_pi_writes_keys(client, helper_dirs, tmp_path):
     r = client.post("/api/admin/restore/keys", auth=AUTH, files={"file": ("s.festpos", data)},
                     data={"password": "Sicherung-123"})
     assert r.json() == {"restart": True} and len(list(helper_dirs["jobs"].iterdir())) == 1
+
+
+def test_job_with_unexpected_shape_does_not_stop_the_others(pi):
+    """R35: Ein Auftrag mit unerwartetem Aufbau (Zahl statt Liste, Liste statt Objekt) bekommt eine Antwort, und die
+    Aufträge danach laufen weiter (vorher brach der ganze Lauf ab, die App wartete bis zum Timeout)."""
+    jobs = [("1111111111111111", {"kind": "kartenpaket", "letters": 5}),          # TypeError im Auftrag
+            ("2222222222222222", ["kind", "keys"]),                                # kein Objekt
+            ("3333333333333333", {"kind": "kartenpaket", "letters": ["b"], "readme": "x"})]
+    for n, (job, body) in enumerate(jobs):
+        p = pi["jobs"] / f"auftrag-{job}.json"
+        p.write_text(json.dumps(body))
+        os.utime(p, (1000 + n, 1000 + n))                                           # Reihenfolge wie geschrieben
+    r = subprocess.run([sys.executable, "-I", str(HELPER), "--anfrage"], env=pi["env"], capture_output=True, text=True,
+                       timeout=60)
+    assert r.returncode == 2
+    res = {job: json.loads((pi["out"] / f"{job}.json").read_text()) for job, _ in jobs}
+    assert res["1111111111111111"] == {"ok": False, "code": "internal"}
+    assert res["2222222222222222"] == {"ok": False, "code": "job"}
+    assert res["3333333333333333"]["ok"] is True
+
+
+def test_kartenpaket_removed_after_download(client, helper_dirs):
+    """R59: Das Kartenpaket (alle Schlüssel) bleibt nach dem Abholen nicht im Arbeitsspeicher liegen."""
+    r = client.post("/api/admin/cluster/kartenpaket", auth=AUTH, json={"letters": ["b"]})
+    assert r.status_code == 200
+    subprocess.run([sys.executable, "-I", str(HELPER), "--anfrage"], env=helper_dirs["env"], capture_output=True,
+                   timeout=60)                                   # Auftrag «abgeholt» (auf dem Pi startet ihn systemd)
+    assert not list(helper_dirs["out"].glob("*.zip"))

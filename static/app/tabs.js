@@ -252,11 +252,19 @@ async function settleTabNow() {
   if (!d) { toast(t("app.tab.need_net"), true); return; }
   const rest = !h.payment || h.payment === "cash" ? d.open_cash : d.open;
   const tipOfH = (k) => tipsOf(h).find((x) => x.k === k)?.a || 0;
-  const partTips = h.paid.reduce((s, p, n) => s + (p.payrexx ? 0 : tipOfH(`p${n + 1}`)), 0);
+  const partTips = h.paid.reduce((s, p, n) => s + (p.payrexx ? 0 : tipOfH(p.tk || (p.person ? `s${p.person}` : `p${n + 1}`))), 0);
+  // ohne Payrexx-Trinkgeld (steht dort im Betrag); schon mit der Schlusszahlung gebucht (danach scheiterte nur «close»)
+  const tipLeft = h.tipBooked ? 0 : Math.max(0, tipSum(h, false) - partTips);
+  if (rest <= 0 && tipLeft > 0) {
+    // Trinkgeld geht nur mit einer Zahlung an den Server: ist alles bezahlt, fehlte es still im Kassensturz (R83)
+    toast(t("app.tab.tip_no_open", { amount: chf(tipLeft) }), true);
+    return;
+  }
   if (rest > 0) {
     const ok = await tabPost(h.tab, "pay", { key: tabKey(), amount_cents: rest, payment: h.payment || null,
-      tip_cents: Math.max(0, tipSum(h, false) - partTips) });   // ohne Payrexx-Trinkgeld (steht dort im Betrag)
+      tip_cents: tipLeft });
     if (!ok) return;
+    h.tipBooked = true;
   }
   const done = await tabPost(h.tab, "close");
   if (!done) return;

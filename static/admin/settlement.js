@@ -1,11 +1,12 @@
-/* FestPOS – Verwaltung: Abrechnung von Karte und TWINT einlesen (T61). Im Kassensturz: CSV-Datei des Anbieters wählen,
+/* FestPOS – Verwaltung: Abrechnung von Karte, TWINT und Payrexx einlesen (T61, Payrexx: Review 2026-12, R2). Im Kassensturz: CSV-Datei des Anbieters wählen,
    der Server erkennt die Spalten und vergleicht den offenen Zeitraum mit der Kasse; «Übernehmen» trägt den Betrag ins
    Feld Karte bzw. TWINT ein. Gespeichert wird nichts ausser dem Protokolleintrag. */
 import { $, api, chf, esc, fmtDate, fmtTime, guard } from "./core.js";
 
-const KIND = { card: "ledger.pdf.card", twint: "ledger.pdf.twint" };
+const KIND = { card: "ledger.pdf.card", twint: "ledger.pdf.twint", payrexx: "ledger.pay.payrexx" };
 const COLS = { date: "admin.settle.c_date", amount: "admin.settle.c_amount", status: "admin.settle.c_status",
-  type: "admin.settle.c_type", tip: "admin.settle.c_tip", currency: "admin.settle.c_currency" };
+  type: "admin.settle.c_type", tip: "admin.settle.c_tip", currency: "admin.settle.c_currency", ref: "admin.settle.c_ref",
+  tx: "admin.settle.c_tx" };
 const SKIP = { unreadable: "admin.settle.s_unreadable", status: "admin.settle.s_status", currency: "admin.settle.s_currency",
   zero: "admin.settle.s_zero" };
 
@@ -36,8 +37,9 @@ function kindBox(k, x, from) {
       ${p.before ? `<p class="hint">${th("admin.settle.before", { count: p.before })}</p>` : ""}
       ${x.diff ? `<p class="hint">${th("admin.settle.diff_hint")}</p>` : ""}
       ${x.match ? matchBox(x.match) : ""}
-      <div class="form">${p.tip ? `<label class="check"><input type="checkbox" data-stl-tip="${k}"> ${th("admin.settle.add_tip", { amount: chf(p.tip) })}</label>` : ""}
-        <button type="button" class="btn sm" data-stl-use="${k}" data-cents="${p.cents}" data-tip="${p.tip}">${th("admin.settle.use")}</button></div>`
+      ${k === "payrexx" ? `<p class="hint">${th("admin.settle.payrexx_hint")}</p>` /* kein Feld im Kassensturz */
+        : `<div class="form">${p.tip ? `<label class="check"><input type="checkbox" data-stl-tip="${k}"> ${th("admin.settle.add_tip", { amount: chf(p.tip) })}</label>` : ""}
+        <button type="button" class="btn sm" data-stl-use="${k}" data-cents="${p.cents}" data-tip="${p.tip}">${th("admin.settle.use")}</button></div>`}`
       : `<p class="hint">${th("admin.settle.no_period")}</p>`}
   </div>`;
 }
@@ -46,14 +48,14 @@ function kindBox(k, x, from) {
 function matchList(list, n, key, title) {
   if (!n) return "";
   const rows = list.map((p) => `<tr><td>${esc(fmtTime(p.at))}</td><td class="num">${chf(p.cents)}</td>
-    <td>${p.ref ? esc(p.ref) : p.refund ? th("admin.settle.refund") : ""}</td></tr>`).join("");
+    <td>${p.ref ? esc(p.ref) : p.refund ? th("admin.settle.refund") : ""}${p.tx ? ` · ${esc(p.tx)}` : ""}${p.manual ? ` <b class="bad">${th("admin.settle.manual")}</b>` : ""}</td></tr>`).join("");
   return `<details data-stl-only="${key}"><summary>${title}</summary>
     <div class="scroll"><table class="tbl" style="max-width:420px"><tbody>${rows}</tbody></table></div>
     ${n > list.length ? `<p class="hint">${th("admin.settle.more", { count: n - list.length })}</p>` : ""}</details>`;
 }
 
 function matchBox(m) {
-  return `<p class="hint" data-stl-match>${th("admin.settle.match", { count: m.matched, min: m.min })}</p>
+  return `<p class="hint" data-stl-match>${th("admin.settle.match", { count: m.matched, min: m.min })}${m.keyed ? ` ${th("admin.settle.keyed", { count: m.keyed })}` : ""}</p>
     ${matchList(m.only_file, m.only_file_n, "file", th("admin.settle.only_file", { count: m.only_file_n }))}
     ${matchList(m.only_kasse, m.only_kasse_n, "kasse", th("admin.settle.only_kasse", { count: m.only_kasse_n }))}
     ${m.only_file_n || m.only_kasse_n ? `<p class="hint">${th("admin.settle.match_hint")}</p>` : ""}`;

@@ -11,6 +11,7 @@ import io
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from . import pdf_font  # noqa: F401  (Schrift für alle Zeichen in den PDFs, R67)
 from . import ledger_base as lb
 from .core import APP_VERSION, admin, current_user, db, rt
 from .i18n import t

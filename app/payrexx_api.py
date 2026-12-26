@@ -34,6 +34,10 @@ BASE = os.environ.get("FESTPOS_PAYREXX_BASE", "https://api.payrexx.com/v1.0")
 TIMEOUT = 10.0
 PAID = ("confirmed",)                       # Payrexx: nur das gilt als bezahlt
 FAILED = ("declined", "cancelled", "expired", "error")
+# R8: Transaktion bezahlt, aber (teilweise) zurückerstattet bzw. zurückgebucht – ausserhalb von FestPOS, z.B. im
+# Payrexx-Konto. Nie als bezahlt werten (sonst eine Bestellung für Geld, das wieder weg ist), aber im Protokoll zeigen
+REFUNDED = ("refunded", "partially-refunded", "refund_pending", "refundpending", "chargeback")   # refund_pending: SDK
+PENDING = ("authorized", "reserved", "uncaptured")   # Karte belastet, Buchung folgt: weder bezahlt noch abbrechen
 
 
 class PayrexxError(Exception):
@@ -152,17 +156,26 @@ def create_gateway(instance: str, key: str, *, amount: int, reference: str, purp
 
 
 def gateway_status(instance: str, key: str, gid: int) -> dict:
-    """-> {status, transaction (id), method}. Bezahlt nur bei status «confirmed»."""
+    """-> {status, transaction (id), method}. Der Stand kommt von den Transaktionen (R8): «confirmed» nur mit einer
+    bestätigten Transaktion; sonst «refunded» (zurückerstattet/zurückgebucht), «authorized» (Buchung folgt) oder der
+    Stand der Zahlungsseite (waiting, declined …). Eine Seite «confirmed» ohne bestätigte Transaktion gilt nie als bezahlt."""
     g = _first(_call("GET", f"Gateway/{int(gid)}/", instance, key)["data"]) or {}
-    tx = None
-    method = None
+    found: dict[str, tuple] = {}
     for inv in g.get("invoices") or []:
         for t in inv.get("transactions") or []:
-            if str(t.get("status")) in PAID:
-                tx = t.get("id") or t.get("uuid")
-                method = (t.get("payment") or {}).get("brand") or t.get("pspId")
-    return {"status": str(g.get("status") or ""), "transaction": str(tx) if tx is not None else None,
-            "method": str(method) if method else None}
+            st = str(t.get("status") or "")
+            kind = "confirmed" if st in PAID else "refunded" if st in REFUNDED else "authorized" if st in PENDING else ""
+            if kind:
+                found[kind] = (t.get("id") or t.get("uuid"), (t.get("payment") or {}).get("brand") or t.get("pspId"))
+    status = str(g.get("status") or "")
+    for kind in ("confirmed", "refunded", "authorized"):
+        if kind in found:
+            tx, method = found[kind]
+            return {"status": kind, "transaction": str(tx) if tx is not None else None,
+                    "method": str(method) if method else None}
+    if status in PAID or status in PENDING:          # Seite bezahlt bzw. reserviert, aber keine Transaktion dazu
+        status = "authorized"
+    return {"status": status, "transaction": None, "method": None}
 
 
 def delete_gateway(instance: str, key: str, gid: int) -> None:

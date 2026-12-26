@@ -9,6 +9,7 @@ pytest.importorskip("playwright.sync_api")
 
 from tests.fake_router import PASSWORD, USER, FakeRouter  # noqa: E402
 from tests.test_browser_p4 import AUTH, browser, _save, _start, _watch  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_receipt import _until  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +59,7 @@ def test_admin_sets_up_router_and_status_shows_signal(server, router, browser): 
     assert "/ip service set www-ssl" in page.text_content(".up-setup pre")  # Einrichtung zum Kopieren (zugeklappt)
     page.once("dialog", lambda d: d.accept())
     page.click("#up-trust")
-    page.wait_for_function("() => document.querySelector('#up-result').textContent.includes('Swisscom')")
+    _until(page, "document.querySelector('#up-result').textContent.includes('Swisscom')", 30000)
     res = page.inner_text("#up-result")
     assert "Verbunden" in res and "RSRP −92 dBm" in res and "mittel (2 von 4)" in res and "LTE B3+B20" in res
     assert "Zertifikat übernommen am" in res and router.authorized
@@ -87,21 +88,21 @@ def test_admin_sets_up_router_and_status_shows_signal(server, router, browser): 
 
     router.values.update(rsrp="-106", sinr="2")                           # Empfang schwach: gelb, Hinweis oben
     c.post("/api/admin/uplink/check", auth=AUTH)
-    page.wait_for_function("() => document.getElementById('uplink').classList.contains('wait')")
+    _until(page, "document.getElementById('uplink').classList.contains('wait')", 30000)
     assert "Empfang schwach (−106 dBm)" in page.inner_text("#detail")
     assert page.locator("#uplink .sig i.on").count() == 1
 
     router.values.update(rsrp="-92", sinr="14")
     router.mode = "rights"                                                # keine Verbindung, nicht gebraucht: gelb
     c.post("/api/admin/uplink/check", auth=AUTH)
-    page.wait_for_function("() => document.getElementById('uplink').classList.contains('wait')")
+    _until(page, "document.getElementById('uplink').classList.contains('wait')", 30000)
     c.put("/api/admin/payrexx", auth=AUTH, json={"enabled": True, "method": "", "show_result": False})   # gebraucht: rot
-    page.wait_for_function("() => document.getElementById('uplink').classList.contains('bad')")
+    _until(page, "document.getElementById('uplink').classList.contains('bad')", 30000)
     assert "Mobilfunk ohne Verbindung" in page.inner_text("#detail") and "bad" in page.get_attribute("#pill", "class")
     assert "zu wenige Rechte" in page.inner_text("#uplink")
     router.mode = "https"
     c.post("/api/admin/uplink/check", auth=AUTH)
-    page.wait_for_function("() => document.getElementById('uplink').classList.contains('ok')")
+    _until(page, "document.getElementById('uplink').classList.contains('ok')", 30000)
     c.put("/api/admin/payrexx", auth=AUTH, json={"enabled": False, "method": "", "show_result": False})
     assert not errs, errs
     ctx.close()
@@ -118,7 +119,7 @@ def test_without_sim_is_an_alarm_not_connected(server, router, browser):  # noqa
         page = ctx.new_page()
         errs = _watch(page)
         page.goto(base + "/status.html")
-        page.wait_for_function("() => document.getElementById('uplink').classList.contains('bad')")
+        _until(page, "document.getElementById('uplink').classList.contains('bad')", 30000)
         assert "keine SIM-Karte" in page.inner_text("#uplink") and page.locator("#uplink .sig i.on").count() == 0
         assert "Mobilfunk: keine SIM-Karte" in page.inner_text("#detail") and "bad" in page.get_attribute("#pill", "class")
         page.click("#uplink")

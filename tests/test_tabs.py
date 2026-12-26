@@ -333,3 +333,32 @@ def test_same_key_on_other_table_is_not_lost_silently(srv):
     assert r.status_code == 409, r.text
     tabs = {t["table"]: t for t in _tabs(c)}
     assert tabs["21"]["paid"] == 200 and tabs["22"]["paid"] == 0
+
+
+def test_strict_tables_open_tab_survives_table_delete(srv):
+    """R105: «Nur erfasste Tische» – wird ein Tisch gelöscht oder ersetzt, während an ihm ein offener Tisch läuft,
+    darf dort weiter nachbestellt werden (auch aus dem Ausgang); ein anderer, nicht erfasster Tisch bleibt gesperrt."""
+    c = srv
+    _reset(c)
+    try:
+        assert c.post("/api/admin/tables", auth=AUTH, json={"labels": ["T61", "T62"], "replace": True}).status_code == 200
+        c.put("/api/admin/settings", auth=AUTH, json={"tables_mode": "strict"})
+        _order(c, "T61", "XCover 1", [("Bier 5dl", 1)])
+        assert any(t["table"] == "T61" for t in _tabs(c))
+        assert c.post("/api/admin/tables", auth=AUTH, json={"labels": ["T70"], "replace": True}).status_code == 200
+        _order(c, "t61", "XCover 1", [("Bier 5dl", 1)])                    # offener Tisch: weiter erlaubt
+        p = _products(c)
+        r = c.post("/api/orders", headers=H("XCover 1"), json={"client_uuid": str(uuid.uuid4()), "table": "T62",
+                                                               "device": "XCover", "lines": [{"product_id": p["Bier 5dl"], "qty": 1}]})
+        assert r.status_code == 422 and "T62" in r.text, r.text
+        c.put("/api/admin/settings", auth=AUTH, json={"test_enabled": True, "test_pin": "1357"})
+        _order(c, "T70", "XCover 1", [("Bier 5dl", 1)], test=True)         # Übung an einem erfassten Tisch …
+        assert c.post("/api/admin/tables", auth=AUTH, json={"labels": ["T71"], "replace": True}).status_code == 200
+        r = c.post("/api/orders", headers=H("XCover 1"), json={"client_uuid": str(uuid.uuid4()), "table": "T70",
+                                                               "device": "XCover", "lines": [{"product_id": p["Bier 5dl"], "qty": 1}]})
+        assert r.status_code == 422 and "T70" in r.text, r.text           # … öffnet ihn nicht für echte Bestellungen
+        _order(c, "T70", "XCover 1", [("Bier 5dl", 1)], test=True)         # Übung darf dort weiter
+    finally:
+        c.put("/api/admin/settings", auth=AUTH, json={"tables_mode": "free", "test_enabled": False})
+        c.post("/api/admin/tables", auth=AUTH, json={"labels": [], "replace": True})
+        _reset(c)

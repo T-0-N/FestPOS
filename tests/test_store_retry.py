@@ -23,6 +23,7 @@ class FakeRqlite:
         self.connections = 0
         self.drop_next_write = False  # ausführen, dann ohne Antwort schliessen
         self.close_after_query = False  # nach der Antwort still schliessen
+        self.write_answer: tuple[int, dict] | None = None   # Schreibbefehl ausführen, dann diese Antwort (Status, JSON)
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -35,9 +36,9 @@ class FakeRqlite:
             def log_message(self, *a):
                 pass
 
-            def _answer(self, obj):
+            def _answer(self, obj, status=200):
                 raw = json.dumps(obj).encode()
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -52,6 +53,10 @@ class FakeRqlite:
                         fake.drop_next_write = False
                         self.close_connection = True
                         return                               # ausgeführt, aber keine Antwort
+                    if fake.write_answer:
+                        status, obj = fake.write_answer
+                        self._answer(obj, status)
+                        return
                     self._answer({"results": [{"rows_affected": 1} for _ in stmts]})
                 else:
                     fake.queries += 1
@@ -118,3 +123,29 @@ def test_refused_connection_is_retried_once(fake, monkeypatch):
     monkeypatch.setattr(http.client.HTTPConnection, "connect", flaky)
     st.execute("UPDATE t SET a=1")                           # nichts gesendet -> zweiter Versuch ist sicher
     assert fake.executed == 1 and calls["n"] == 2
+
+
+@pytest.mark.parametrize("answer", [(200, {"error": "leadership lost while committing log"}), (200, {}),
+                                    (503, {"error": "not leader"})])
+def test_cluster_error_after_write_is_unclear(fake, answer):
+    """Fehler auf oberster Ebene oder 5xx auf einen Schreibbefehl: er kann übernommen sein -> unklar, nicht «nicht
+    erreichbar». Beim Lesen bleibt es «nicht erreichbar» (nochmals lesen schadet nicht)."""
+    st = RqliteStore("127.0.0.1", fake.port)
+    fake.write_answer = answer
+    with pytest.raises(StoreUnclear):
+        st.execute("UPDATE t SET a=a+1")
+    assert fake.executed == 1
+    assert st.query("SELECT 1") == [{"x": 1}]
+
+
+def test_unclear_answer_to_phone_and_admin(client, monkeypatch):
+    """Die App bekommt 503 (Handy: nochmals mit demselben Schlüssel), mit eigenem Text und unclear=true."""
+    from app import main
+    from tests.test_api import AUTH
+
+    def boom(*a, **k):
+        raise StoreUnclear("rqlite: leadership lost while committing log")
+    monkeypatch.setattr(main.store, "batch", boom)
+    r = client.post("/api/admin/categories", auth=AUTH, json={"name": "Unklar"})
+    assert r.status_code == 503 and r.json()["unclear"] is True
+    assert "unklar, ob gespeichert" in r.json()["detail"]

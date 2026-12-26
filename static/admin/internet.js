@@ -18,7 +18,7 @@ function shareLine(sh) {
       <button type="button" class="btn sm" id="share-off">${th("admin.fully.share_off")}</button></p>`;
   }
   const via = shareVia(sh);
-  return `<p class="hint">${via ? th("admin.internet.share_via", { via: esc(via) }) : th("admin.fully.share_setup")}</p>`;
+  return `<p class="hint">${via ? th("admin.internet.share_via", { via }) : th("admin.fully.share_setup")}</p>`;
 }
 // (c) Dauerhaft verbunden: Stand dieses Pi (verbunden seit, über welchen Pi, Payrexx/Tunnel)
 const KEEP_STATE = { failed: "admin.internet.keep_failed", no_way: "admin.internet.keep_no_way" };
@@ -51,7 +51,7 @@ function keepLine(k) {
     return `<p><span class="status bad">${th("admin.internet.keep_offline")}</span>${why ? ` <small id="keep-why">${why}</small>` : ""}</p>${keepWhen(k)}`;
   }
   const parts = [th("admin.internet.keep_since", { time: hm(k.since) })];
-  if (k.peer) parts.push(th("admin.internet.keep_via_pi", { pi: esc(String(k.peer).toUpperCase()) }));
+  if (k.peer) parts.push(th("admin.internet.keep_via_pi", { pi: String(k.peer).toUpperCase() }));
   if (k.share) parts.push(th("admin.internet.keep_shared"));
   parts.push(th(k.online ? "admin.internet.keep_online" : "admin.internet.keep_offline"));
   if (k.tunnel != null) parts.push(th(k.tunnel ? "admin.internet.keep_tunnel_on" : "admin.internet.keep_tunnel_off"));
@@ -74,7 +74,7 @@ function fwCard(fw, system) {
     <p class="hint">${th("admin.fw.hint")}</p>
     <div class="choice" id="fw-modes">${Object.entries(FW_MODES).map(([m, k]) => `<label><input type="radio" name="fwmode" value="${m}" ${fw.mode === m ? "checked" : ""}>
       <b>${th(k[0])}</b><span>${th(k[1], { hours: fw.max_hours })}</span></label>`).join("")}</div>
-    ${fw.mode !== "strict" && until ? `<p class="warnbox">${th("admin.fw.until", { time: esc(until) })}</p>` : ""}
+    ${fw.mode !== "strict" && until ? `<p class="warnbox">${th("admin.fw.until", { time: until })}</p>` : ""}
     ${nodes.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>${th("admin.sec.pi")}</th><th>${th("admin.fw.applied")}</th>
       <th class="num">${th("admin.fw.unknown")}</th><th>${th("admin.fw.last")}</th></tr></thead><tbody>${nodes.map(row).join("")}</tbody></table></div>` : ""}
     <details><summary>${th("admin.fw.allowed")}</summary><ul class="hint">${fw.hosts.map((h) => `<li><code translate="no">${esc(h.name)}</code> – ${th(h.what)}</li>`).join("")}
@@ -101,7 +101,7 @@ RENDER.internet = async () => {
         <div><b>${th("admin.internet.keep")}</b><p class="hint">${th("admin.internet.keep_hint")}</p>${keepLine(net.keep)}</div></div>
     </div>`;
   const connCard = !adm || mode === "ohne" ? "" : mode === "fest"
-    ? `<div class="card" id="conncard"><h3>${th("admin.internet.conn_title")}</h3><p>${th("admin.gw.conn_fest", { gw: esc(fixedGw) })}</p></div>`
+    ? `<div class="card" id="conncard"><h3>${th("admin.internet.conn_title")}</h3><p>${th("admin.gw.conn_fest", { gw: fixedGw })}</p></div>`
     : `<div class="card" id="conncard"><h3>${th("admin.internet.conn_title")}</h3><p class="hint">${th("admin.internet.conn_hint")}</p>${netConnForm(net)}</div>`;
   $("#main").innerHTML = `${pageHead()}
     ${adm ? `${gwCard(gw)}${useCard}${connCard}${fwCard(fw, system)}` : ""}

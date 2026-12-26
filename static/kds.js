@@ -225,12 +225,16 @@ function tick() {
     if ((fresh.get(Number(el.dataset.order)) || 0) <= Date.now()) el.classList.remove("new");
   });
 }
+let startTimer = null;
+// R91: Pi kurz weg oder noch keine Station – später nochmals, statt für immer «offline» (nur ein Versuch zugleich)
+function startLater(ms) { if (!startTimer) startTimer = setTimeout(() => { startTimer = null; start(); }, ms); }
 async function start() {
   if (!station) {                                     // ohne Station: die erste nehmen
     const r = await fetch("/api/kds/stations", { headers: headers() }).catch(() => null);
-    if (!r || !r.ok) { show(t(r && (r.status === 401 || r.status === 403) ? "status.kds.login" : "status.kds.offline")); return; }
-    const s = (await r.json()).stations || [];
-    if (!s.length) { show(t("status.kds.no_station")); return; }
+    const login = r && (r.status === 401 || r.status === 403);
+    if (!r || !r.ok) { show(t(login ? "status.kds.login" : "status.kds.offline")); if (!login) startLater(3000); return; }
+    const s = (await r.json().catch(() => ({}))).stations || [];
+    if (!s.length) { show(t("status.kds.no_station")); startLater(10000); return; }
     station = s[0].id;
     setUrl();
   }

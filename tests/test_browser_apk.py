@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.test_browser_p4 import AUTH, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import AUTH, _confirm, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 from tests.test_fully_apk import apk_bytes, axml  # noqa: E402
 
@@ -91,6 +91,7 @@ def test_upload_asks_to_distribute(server, browser, tmp_path):  # noqa: F811
     apk = tmp_path / "Fully-Kiosk-Browser-v1.61.2-emm.apk"
     apk.write_bytes(apk_bytes(axml(), filler=60_000))
     page.set_input_files("#fapk-file", str(apk))
+    _confirm(page)                                                      # kritische Aktion: Passwort nochmals (R34)
     _until(page, "document.querySelector('.toast')?.textContent.includes('gespeichert')")
     _until(page, "!!document.querySelector('#fapk')")
     assert asked and "1.61.2-emm" in asked[0] and "2 Handhelds" in asked[0]
@@ -151,4 +152,39 @@ def test_festpos_tap_per_handheld_in_device_view(server, browser, width):  # noq
     assert "Apps" in card and "Prüfen" in card and "Zertifikate" in card and "Installationssperren" in card
     assert not _wide(page)
     assert not [e for e in errs if "Failed to load resource" not in e], errs
+    ctx.close()
+
+
+def test_tap_apk_with_other_certificate_asks_first(server, browser, tmp_path):  # noqa: F811
+    """R34: «FestPOS Tap» mit anderem Zertifikat als bisher – Rückfrage mit beiden Fingerabdrücken; nur mit Ja übernommen."""
+    import hashlib
+
+    from tests.test_fully_apk import OTHER_CERT
+    base, c = server
+    tap = lambda cert, n: apk_bytes(axml("ch.festpos.tap", "1.5.0", n), signers={0x7109871A: [cert]})  # noqa: E731
+    alt = b"0\x82TAP-ALT" * 9                                               # Modul-Server: vorheriges Tap evtl. anders signiert
+    assert c.post("/api/admin/payrexx/apk", auth=AUTH, params={"signer": hashlib.sha256(alt).hexdigest()},
+                  files={"file": ("festpos-tap.apk", tap(alt, 15))}).status_code == 200
+    ctx, page, errs = _login(browser, base, "pos/kasse")
+    page.wait_for_selector("#kpage .k-card")
+    page.click('[data-card="payrexx"] > summary')
+    assert "Zertifikat:" in page.inner_text("#prx-apk")
+    asked = []
+    answer = {"ok": False}
+    page.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer["ok"] else d.dismiss()))
+    f = tmp_path / "festpos-tap.apk"
+    f.write_bytes(tap(OTHER_CERT, 16))
+    page.set_input_files("#prx-file", str(f))
+    _confirm(page)                                                      # kritische Aktion: Passwort nochmals
+    for _ in range(60):                                                 # Rückfrage abwarten
+        if asked:
+            break
+        page.wait_for_timeout(100)
+    assert asked and "anderen Zertifikat" in asked[0] and "Bisher:" in asked[0]          # Nein: nichts übernommen
+    assert c.get("/api/admin/payrexx", auth=AUTH).json()["apk"]["signer"] != hashlib.sha256(OTHER_CERT).hexdigest()
+    answer["ok"] = True
+    page.set_input_files("#prx-file", str(f))
+    _until(page, f"(document.getElementById('prx-apk').textContent || '').includes('{hashlib.sha256(OTHER_CERT).hexdigest()[:4].upper()}')")
+    assert c.get("/api/admin/payrexx", auth=AUTH).json()["apk"]["signer"] == hashlib.sha256(OTHER_CERT).hexdigest()
+    assert not [e for e in errs if "status of 409" not in e], errs
     ctx.close()

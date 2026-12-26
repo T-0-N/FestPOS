@@ -11,18 +11,17 @@ from urllib.parse import unquote
 import pytest
 
 from tests.test_api import AUTH, setup_shop
+from tests.test_fully_apk import OTHER_CERT, apk_bytes
 
 ROOT = __import__('pathlib').Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
 def pay(client, monkeypatch):
-    from app import devices, payrexx
+    from app import payrexx
     monkeypatch.setattr(payrexx, "SIM_S", 0.2)
-    monkeypatch.setattr(devices, "phone_only", lambda request=None: None)
-    for r in client.app.router.routes:                     # Handy-Port im Test: ohne Zertifikat
-        if getattr(r, "path", "").startswith("/api/phone/payrexx"):
-            r.dependant.dependencies.clear()
+    # Review 2026-12, R133: die Prüfung des Geräts (devices.phone_only) bleibt an den Routen – im Test ohne Handy-Port
+    # (Config.phone_port leer) lässt sie die Anfrage durch, mit Handy-Port prüft test_payrexx_routes_need_phone_port
     setup_shop(client)
     yield
 
@@ -199,6 +198,9 @@ def test_off_and_settings(client, pay):
     assert x["method"] == "CONTACTLESS" and x["show"] == "1"
 
 
+TAP_CERT = b"0\x82\x01\x00" + b"Zertifikat FestPOS Tap" * 6
+
+
 def test_apk_upload_and_install(client, pay, monkeypatch, tmp_path):
     from app import fully, fully_apk
     monkeypatch.setattr(fully, "APK_DIR", tmp_path)
@@ -208,9 +210,10 @@ def test_apk_upload_and_install(client, pay, monkeypatch, tmp_path):
     r = client.post("/api/admin/payrexx/apk", auth=AUTH, files={"file": ("x.apk", b"PK\x03\x04fremd")})
     assert r.status_code == 422 and not (tmp_path / "festpos-tap.apk").exists()               # fremdes Paket
     info.update(package="ch.festpos.tap", version_name="1.2.0", version_code=3)
-    r = client.post("/api/admin/payrexx/apk", auth=AUTH, files={"file": ("festpos-tap.apk", b"PK\x03\x04tap")})
+    tap = apk_bytes(None, 100, {0x7109871A: [TAP_CERT]})
+    r = client.post("/api/admin/payrexx/apk", auth=AUTH, files={"file": ("festpos-tap.apk", tap)})
     assert r.status_code == 200 and r.json()["version"] == "1.2.0"
-    assert (tmp_path / "festpos-tap.apk").read_bytes() == b"PK\x03\x04tap"
+    assert (tmp_path / "festpos-tap.apk").read_bytes() == tap
     assert client.get("/api/admin/payrexx", auth=AUTH).json()["apk"]["version"] == "1.2.0"
     sent = []
     result = {"state": "installed", "locks": ["disableApkInstall"]}
@@ -244,7 +247,7 @@ def test_apk_upload_and_install(client, pay, monkeypatch, tmp_path):
     audit = json.dumps(client.get("/api/admin/audit", auth=AUTH).json())
     assert "payrexx_tap_apk" in audit and "payrexx_tap_install" in audit
     info.update(version_name="1.3.0", version_code=4)
-    client.post("/api/admin/payrexx/apk", auth=AUTH, files={"file": ("festpos-tap.apk", b"PK\x03\x04tap2")})
+    client.post("/api/admin/payrexx/apk", auth=AUTH, files={"file": ("festpos-tap.apk", apk_bytes(None, 200, {0x7109871A: [TAP_CERT]}))})
     result.update(state="unreachable", locks=[])
     r = client.post("/api/admin/payrexx/apk/install", auth=AUTH, json={"ip": "192.168.55.101"})
     assert r.status_code == 200
@@ -271,3 +274,78 @@ def test_result_reaches_admin_port(client, pay, monkeypatch):
     r = client.post("/api/tap/result", json={"id": int(x["id"]), "token": x["token"], "ok": True,
                                              "result": _result(x["amount"], x["ref"])})
     assert r.status_code == 200 and r.json()["status"] == "confirmed"
+
+
+
+def test_payrexx_routes_need_phone_port(client, monkeypatch):
+    """R133: Jede Payrexx-Route der Handhelds prüft das Gerät (devices.phone_only) – entfernt oder ändert jemand die
+    Prüfung an einer Route, fällt es hier auf. Über einen anderen Port als den der Handhelds: nie erreichbar."""
+    from app import devices, payrexx
+    from app.core import Config
+    routes = [r for r in payrexx.router.routes if r.path.startswith("/api/phone/payrexx")]
+    assert len(routes) >= 4
+    for r in routes:
+        assert any(d.call is devices.phone_only for d in r.dependant.dependencies), r.path
+    monkeypatch.setattr(Config, "phone_port", 1)            # diese Anfrage kommt nicht über den Handy-Port
+    for r in routes:
+        for method in r.methods:
+            res = client.request(method, r.path.replace("{pid}", "1"), json={})
+            assert res.status_code in (403, 404), (method, r.path, res.status_code)
+
+
+def test_tap_apk_must_be_signed_and_keeps_its_signer(client, pay, monkeypatch, tmp_path):
+    """R34: «FestPOS Tap» nur signiert; ein anderes Zertifikat als bisher nur, wenn die Verwaltung genau dieses übernimmt."""
+    import hashlib
+    from app import fully, fully_apk
+    monkeypatch.setattr(fully, "APK_DIR", tmp_path)
+    monkeypatch.setattr(fully_apk, "apk_manifest", lambda path, name="": {"package": "ch.festpos.tap", "version_name": "1.0"})
+    up = lambda data, q="": client.post(f"/api/admin/payrexx/apk{q}", auth=AUTH, files={"file": ("festpos-tap.apk", data)})  # noqa: E731
+    assert up(apk_bytes(None, 100, {})).status_code == 422                                   # unsigniert
+    assert up(apk_bytes(None, 100, {0x7109871A: [TAP_CERT, OTHER_CERT]})).status_code == 422  # zwei Unterzeichner
+    r = up(apk_bytes(None, 100, {0x7109871A: [TAP_CERT]}))
+    first = hashlib.sha256(TAP_CERT).hexdigest()
+    assert r.status_code == 200 and r.json()["signer"] == first                              # das erste gilt
+    other = apk_bytes(None, 300, {0x7109871A: [OTHER_CERT]})
+    r = up(other)
+    new = hashlib.sha256(OTHER_CERT).hexdigest()
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "apk_signer"
+    assert r.json()["detail"]["old"] == first and r.json()["detail"]["new"] == new
+    assert (tmp_path / "festpos-tap.apk").read_bytes() != other                              # nichts ersetzt
+    assert up(other, "?signer=" + first).status_code == 409                                  # nur genau das neue
+    r = up(other, "?signer=" + new)
+    assert r.status_code == 200 and r.json()["signer"] == new and (tmp_path / "festpos-tap.apk").read_bytes() == other
+    audit = [e for e in client.get("/api/admin/audit", auth=AUTH).json()["entries"] if e["action"] == "payrexx_tap_apk"]
+    assert "signer_old" in json.dumps(audit[0])
+
+
+def test_tap_signer_from_older_apk_and_one_upload_at_a_time(client, pay, monkeypatch, tmp_path):
+    """CodeRabbit #143: Liegt eine APK von vor R34 da (ohne gespeichertes Zertifikat), gilt deren Zertifikat – ein
+    anderes braucht die Rückfrage. Ein zweiter Upload gleichzeitig wird abgewiesen."""
+    import hashlib
+    from app import fully, fully_apk, payrexx
+    from app.core import rt
+    monkeypatch.setattr(fully, "APK_DIR", tmp_path)
+    monkeypatch.setattr(fully_apk, "apk_manifest", lambda path, name="": {"package": "ch.festpos.tap", "version_name": "1.0"})
+    up = lambda data, q="": client.post(f"/api/admin/payrexx/apk{q}", auth=AUTH, files={"file": ("festpos-tap.apk", data)})  # noqa: E731
+    rt.store.batch([("DELETE FROM settings WHERE key='payrexx_tap_signer'", ())])
+    payrexx.tap_apk_path().write_bytes(apk_bytes(None, 100, {0x7109871A: [TAP_CERT]}))   # Stand vor dem Update
+    assert payrexx.tap_signer() == hashlib.sha256(TAP_CERT).hexdigest()
+    r = up(apk_bytes(None, 300, {0x7109871A: [OTHER_CERT]}))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "apk_signer"
+    assert payrexx._tap_apk_lock.acquire(blocking=False)
+    try:
+        r = up(apk_bytes(None, 100, {0x7109871A: [TAP_CERT]}))
+        assert r.status_code == 409 and "gerade schon" in r.json()["detail"]
+    finally:
+        payrexx._tap_apk_lock.release()
+    assert not list(tmp_path.glob(".festpos-tap.*"))                                       # nichts liegen gelassen
+    assert up(apk_bytes(None, 100, {0x7109871A: [TAP_CERT]})).status_code == 200
+    # alte APK ohne eindeutig lesbares Zertifikat (unsigniert oder zwei Unterzeichner): jede neue nur mit Rückfrage
+    for legacy in (apk_bytes(None, 100, {}), apk_bytes(None, 100, {0x7109871A: [TAP_CERT, OTHER_CERT]})):
+        rt.store.batch([("DELETE FROM settings WHERE key='payrexx_tap_signer'", ())])
+        payrexx.tap_apk_path().write_bytes(legacy)
+        assert payrexx.tap_signer() == "?"
+        r = up(apk_bytes(None, 100, {0x7109871A: [TAP_CERT]}))
+        assert r.status_code == 409 and r.json()["detail"]["old"] == "?"
+        assert payrexx.tap_apk_path().read_bytes() == legacy
+        assert up(apk_bytes(None, 100, {0x7109871A: [TAP_CERT]}), "?signer=" + hashlib.sha256(TAP_CERT).hexdigest()).status_code == 200

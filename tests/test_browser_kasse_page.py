@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 
 from tests.test_api import AUTH  # noqa: E402
-from tests.test_browser_p4 import _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_p4 import _confirm, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
 from tests.test_browser_receipt import _until  # noqa: E402
 
 
@@ -273,6 +273,7 @@ def test_gast_tunnel_token_status_and_remove(server, browser):  # noqa: F811
     page.fill('[data-k="tunnel"]', TOK)
     assert "Tunnel-Token" in page.inner_text("#savebar-what")
     page.click("#save-go")
+    _confirm(page)                                                           # Tunnel: kritisch (Review 2026-12, R71)
     _until(page, "!!document.getElementById('gast-tunnel-off')")
     assert c.get("/api/admin/gast", auth=AUTH).json()["tunnel"]["set"] is True
     assert page.input_value('[data-k="tunnel"]') == "" and "6ff42ae2" in page.get_attribute('[data-k="tunnel"]', "placeholder")

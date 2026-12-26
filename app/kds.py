@@ -84,6 +84,16 @@ def note_seen(store: Store, station: int) -> None:
                   "SET seen_at=excluded.seen_at", (station, now_iso()))
 
 
+def is_monitor(request: Request) -> bool:
+    """R29: Zählt diese Abfrage als offener Monitor? Nur der Bildschirm am Pi und Geräte mit Gerätezertifikat ohne
+    Anmeldung (Tablet in der Küche) – nicht die Verwaltung, die eine Station kurz ansieht."""
+    if request.headers.get("authorization"):              # angemeldet (auch am Pi): Verwaltung, kein Monitor
+        return False
+    if request.client and request.client.host in LOCAL_HOSTS:
+        return True
+    return _device_viewer(request)
+
+
 def monitor_alive(store: Store, station: int) -> bool:
     """E4: Hat ein Monitor dieser Station in den letzten ALIVE_S Sekunden abgefragt?"""
     since = (datetime.now() - timedelta(seconds=ALIVE_S)).strftime("%Y-%m-%dT%H:%M:%S")
@@ -208,7 +218,7 @@ def _may_mark(request: Request) -> str:
 async def kds_board(request: Request, station: int = Query(ge=1), ansicht: str = Query("", max_length=12)):
     def run():
         out = board(rt.store, station)
-        if ansicht != "abholen":                         # E4: Monitor (nicht Abholanzeige) offen
+        if ansicht != "abholen" and is_monitor(request):  # E4: Monitor (nicht Abholanzeige, nicht Verwaltung)
             note_seen(rt.store, station)
         out["screen"] = screen(rt.store, request)
         return out
@@ -227,7 +237,7 @@ class DoneIn(BaseModel):
 
 @router.post("/api/kds/done")
 async def kds_done(d: DoneIn, request: Request):
-    who = _may_mark(request)
+    who = await db(_may_mark, request)
 
     def run():
         if not rt.store.query_one("SELECT id FROM orders WHERE id=?", (d.order_id,)):
@@ -243,7 +253,7 @@ async def kds_done(d: DoneIn, request: Request):
 
 @router.post("/api/kds/undo")
 async def kds_undo(d: DoneIn, request: Request):
-    _may_mark(request)
+    await db(_may_mark, request)
     res = await db(rt.store.execute, "DELETE FROM kds_done WHERE order_id=? AND station_id=?", (d.order_id, d.station))
     if not res.rows_affected:
         raise HTTPException(404, i18n.t("err.kds.order"))
@@ -259,7 +269,7 @@ class ItemIn(BaseModel):
 @router.post("/api/kds/item")
 async def kds_item(d: ItemIn, request: Request):
     """Eine Position abhaken bzw. wieder offen (T65 E6) – nur am Monitor, die Bestellung ändert sich nicht."""
-    who = _may_mark(request)
+    who = await db(_may_mark, request)
 
     def run():
         if not rt.store.query_one("SELECT 1 FROM order_items WHERE id=? AND printer_id=?", (d.item_id, d.station)):
@@ -268,7 +278,7 @@ async def kds_item(d: ItemIn, request: Request):
             rt.store.execute("INSERT OR IGNORE INTO kds_item_done(item_id, station_id, done_at, by_who) VALUES (?,?,?,?)",
                              (d.item_id, d.station, now_iso(), who[:80]))
         else:
-            rt.store.execute("DELETE FROM kds_item_done WHERE item_id=?", (d.item_id,))
+            rt.store.execute("DELETE FROM kds_item_done WHERE item_id=? AND station_id=?", (d.item_id, d.station))
     await db(run)
     return {"ok": True}
 

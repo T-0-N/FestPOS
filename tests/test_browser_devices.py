@@ -141,6 +141,30 @@ def test_admin_deletes_device_and_revokes(server, browser):  # noqa: F811
     ctx.close()
 
 
+def test_delete_phone_removes_only_its_entry(server, browser):  # noqa: F811
+    """R75: Ein Handy (feste IP, ohne Zertifikat) löschen nimmt nur diesen Eintrag weg (PUT /devices/phone mit leerer
+    IP) – die Verwaltung schreibt nicht mehr die ganze Liste zurück."""
+    import json
+    base, c = server
+    for name, ip in (("Weg Handy", "192.168.55.171"), ("Bleib Handy", "192.168.55.172")):
+        assert c.put("/api/admin/devices/phone", auth=AUTH, json={"name": name, "ip": ip}).status_code == 200
+    ctx, page, errs = _login(browser, base)
+    sent: list[str] = []
+    page.on("request", lambda r: sent.append(f"{r.method} {r.url.split('/api/admin')[-1]}") if "/api/admin" in r.url else None)
+    _row(page, "Weg Handy").locator("[data-open]").first.click()
+    page.wait_for_selector("#dev-delete")
+    page.click("#dev-delete")
+    page.wait_for_selector("dialog.dlg[open]")
+    page.click("dialog.dlg button.danger")
+    _until(page, "!document.querySelector('#main').innerText.includes('Weg Handy')")
+    mon = json.loads(c.get("/api/admin/settings", auth=AUTH).json()["monitor_devices"])
+    names = [d["name"] for d in mon if d.get("kind") == "phone"]
+    assert "Weg Handy" not in names and "Bleib Handy" in names
+    assert "PUT /devices/phone" in sent and "PUT /settings" not in sent
+    assert not errs, errs
+    ctx.close()
+
+
 def test_delete_dialog_cancel_and_without_revoke(server, browser):  # noqa: F811
     """T3: Abbrechen lässt alles, wie es ist; ohne Häkchen bleibt das gültige Zertifikat (und das Gerät in der Liste)."""
     base, c = server

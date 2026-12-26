@@ -25,6 +25,8 @@ import time
 import urllib.request
 from urllib.parse import urlsplit
 
+from . import i18n
+
 log = logging.getLogger("festpos.time")
 THRESHOLD_S = 120               # ab dieser Abweichung (Browser, Handy) gilt eine Uhr als falsch
 CLUSTER_SPREAD_S = 5            # so weit dürfen die Pi untereinander auseinander liegen
@@ -243,7 +245,7 @@ def set_local(epoch_ms: int, wait_s: float = 10.0, source: str = "") -> tuple[bo
     """Auftrag an den root-Dienst festpos-settime.path (kein sudo, die App läuft mit NoNewPrivileges).
     Jeder Auftrag hat eine eigene Datei und eine eigene Antwort – gleichzeitige Aufträge gehen nicht verloren."""
     if not os.path.isdir(ZEIT_DIR) or not os.path.isdir(ZEIT_NEU):
-        return False, "Zeit-Dienst fehlt (festpos-settime.path) – update.sh ausführen bzw. Pi neu starten"
+        return False, i18n.t("srv.time.service_missing")
     auftrag = secrets.token_hex(8)
     tmp = os.path.join(ZEIT_NEU, auftrag)
     src = f" {source}" if SOURCE_RE.fullmatch(source or "") else ""
@@ -252,7 +254,7 @@ def set_local(epoch_ms: int, wait_s: float = 10.0, source: str = "") -> tuple[bo
             f.write(f"{auftrag} {int(epoch_ms) // 1000}{src}\n")
         os.replace(tmp, os.path.join(ZEIT_DIR, f"anfrage-{auftrag}"))
     except OSError as e:
-        return False, f"Auftrag nicht ablegbar: {e}"
+        return False, i18n.t("srv.time.write_failed", error=str(e))
     antwort = os.path.join(ZEIT_ERGEBNIS, auftrag)
     ende = time.monotonic() + wait_s
     while time.monotonic() < ende:
@@ -262,7 +264,7 @@ def set_local(epoch_ms: int, wait_s: float = 10.0, source: str = "") -> tuple[bo
             return teile[0] == "ok", teile[1] if len(teile) > 1 else ""
         except OSError:
             time.sleep(0.2)
-    return False, "Zeit-Dienst antwortet nicht"
+    return False, i18n.t("srv.time.no_answer")
 
 
 def _others(peers: list[str], self_ip: str) -> list[str]:
@@ -284,11 +286,11 @@ def broadcast(peers: list[str], epoch_ms: int, secret: str, cafile: str | None, 
     out: dict[str, str] = {}
     if others and not secret_usable(secret):
         for base in others:
-            out[base] = "übersprungen: CLUSTER_SECRET nicht gesetzt (chrony gleicht die Pi an)"
+            out[base] = i18n.t("srv.time.skipped_secret")
         others = []
     if others and not cafile:                          # Geheimnis nur an ein geprüftes Zertifikat
         for base in others:
-            out[base] = "übersprungen: FESTPOS_CA fehlt, Zertifikat nicht prüfbar (chrony gleicht die Pi an)"
+            out[base] = i18n.t("srv.time.skipped_ca")
         others = []
     ctx = ssl.create_default_context(cafile=cafile) if others else None
     for base in others:
@@ -301,9 +303,9 @@ def broadcast(peers: list[str], epoch_ms: int, secret: str, cafile: str | None, 
             with urllib.request.urlopen(req, timeout=3, context=ctx) as resp:
                 out[base] = f"ok ({resp.status})"
         except Exception as e:  # noqa: BLE001 – Peer evtl. aus, das ist ok
-            out[base] = f"fehlgeschlagen: {e}"
+            out[base] = i18n.t("srv.time.failed", error=str(e))
     ok, msg = set_local(now_ms(), source=source)
-    out["lokal"] = "ok" if ok else (msg or "fehlgeschlagen")
+    out["lokal"] = "ok" if ok else (msg or i18n.t("srv.time.failed_plain"))
     return out
 
 

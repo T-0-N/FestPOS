@@ -11,8 +11,33 @@ async function api(path, opts = {}) {
       "X-Festpos-Version": APP_VERSION, "X-Festpos-Lang": I18n.lang, "X-Festpos-Test": S.test ? "1" : "0" };
     if (staffOn() && S.staff?.token) hb["X-Festpos-Staff"] = S.staff.token;      // persönliche Anmeldung (staff.js)
     if (BAT.level != null) Object.assign(hb, { "X-Festpos-Battery": String(BAT.level), "X-Festpos-Charging": BAT.charging ? "1" : "0" });
-    return await fetch(path, { ...opts, signal: ctrl.signal, headers: { "Content-Type": "application/json", ...hb, ...(opts.headers || {}) } });
+    let r;
+    try {
+      r = await fetch(path, { ...opts, signal: ctrl.signal, headers: { "Content-Type": "application/json", ...hb, ...(opts.headers || {}) } });
+    } catch (e) {
+      // Pi antwortet nicht mehr: die Sperre gilt nur, solange er antwortet – wieder «Offline», die WLAN-Hilfe darf
+      // helfen (ihre 20 Sekunden Wartezeit beginnen neu).
+      if (S.blocked) { S.blocked = 0; if (S.net === "off") NETFIX.offSince = Date.now(); refreshStatus(); }
+      throw e;
+    }
+    if (r.status === 401 && staffOn()) staffRejected(r.clone(), hb["X-Festpos-Staff"]);   // Ausweis ungültig (staff.js)
+    if (r.status === 503 && r.headers.get("X-Festpos-Blocked") === "phone_certs_missing") certsMissing();
+    else if (r.ok && S.blocked && !path.startsWith("/api/health")) { S.blocked = 0; refreshStatus(); }
+    return r;
   } finally { clearTimeout(timer); }
+}
+
+// Pi ohne device-ca.crt (R52): er sperrt das Bestellen. Der Status oben rechts zeigt «Bestellen gesperrt» statt
+// «Offline» (das WLAN ist in Ordnung, netFix lässt es darum in Ruhe); die Meldung kommt höchstens einmal pro Minute.
+// Bestellungen warten im Ausgang, bis die Gerätezertifikate wieder gehen.
+let certsMissingAt = 0;
+function certsMissing() {
+  const first = !S.blocked;
+  S.blocked = Date.now();
+  if (first) refreshStatus();
+  if (Date.now() - certsMissingAt < 60000) return;
+  certsMissingAt = Date.now();
+  toast(t("app.err.phone_certs_missing"), true);
 }
 
 // Rolle «Nur Statusanzeige» (Verwaltung › Handhelds): dieses Gerät zeigt nur die Statusanzeige. Die
@@ -70,6 +95,7 @@ function setNet(s) {
 // Geräteinhaber (Provisioning) eingerichtet ist – sonst passiert dabei nichts, das häufigere Senden bleibt.
 const NETFIX = { offSince: 0, lastKick: 0, kicks: 0 };
 function netFix() {
+  if (S.blocked) return;                                   // Pi antwortet, sperrt nur das Bestellen: WLAN ist gut
   if (!outbox.length || S.net !== "off" || !NETFIX.offSince) { if (S.net !== "off") NETFIX.kicks = 0; return; }
   const f = window.fully;
   if (typeof f?.enableWifi !== "function") return;
@@ -133,6 +159,7 @@ function notePaperLow() {
 function statusInfo() {
   const list = PST.printers || [], down = list.filter((p) => p.state === "down"), moved = list.filter((p) => p.state === "rerouted");
   const waiting = outbox.length ? t("app.status.srv_wait", { count: outbox.length }) : "";
+  if (S.blocked) return { s: "bad", a: t("app.status.blocked"), b: waiting || t("app.status.blocked_why") };
   if (S.net === "off") return { s: "bad", a: t("app.status.srv_off"), b: waiting || t("app.status.no_server") };
   const who = (l) => (l.length > 1 ? t("app.status.prn_n", { count: l.length }) : l[0].name);
   if (down.length) return { s: "bad", a: who(down), b: t("app.status.prn_down") };
@@ -378,8 +405,9 @@ const PRN_WHY = { unreachable: "app.status.why_unreachable", paper_out: "app.sta
 function statusSheetBody() {
   const rows = [];
   const row = (s, label, text) => `<div class="strow" data-s="${s}"><b>${esc(label)}</b><span>${text}</span></div>`;
-  rows.push(row(S.net === "off" ? "bad" : outbox.length ? "warn" : "ok", t("app.status.srv"),
-    S.net === "off" ? th(outbox.length ? "app.status.d_srv_off_wait" : "app.status.d_srv_off", { count: outbox.length })
+  rows.push(row(S.blocked || S.net === "off" ? "bad" : outbox.length ? "warn" : "ok", t("app.status.srv"),
+    S.blocked ? th("app.status.d_srv_blocked", { count: outbox.length })
+    : S.net === "off" ? th(outbox.length ? "app.status.d_srv_off_wait" : "app.status.d_srv_off", { count: outbox.length })
       : outbox.length ? th("app.status.d_srv_wait", { count: outbox.length }) : th("app.status.d_srv", { host: location.host })));
   const prn = PST.printers == null ? [th("app.status.d_prn_unknown")]
     : !PST.printers.length ? [th("app.status.d_prn_none")]
@@ -414,7 +442,7 @@ async function flush() {
       const o = outbox[0];
       const sentPay = o.payment;
       let r;
-      try { r = await api("/api/orders", { method: "POST", body: JSON.stringify({ ...o, _fails: undefined }) }); }
+      try { r = await api("/api/orders", { method: "POST", body: JSON.stringify({ ...o, _fails: undefined, client_sent: Date.now() }) }); }
       catch { setNet("off"); break; }
       if (r.ok) {
         const j = await r.json();
@@ -451,7 +479,8 @@ async function flush() {
         } catch { /* egal */ }
         updateHist(o.client_uuid, { status: "rejected", error: msg, stock });
         // T42: nie wegschneiden – jede steht hier, bis jemand sie korrigiert oder verwirft
-        rejected = [{ id: o.client_uuid, table: o.table, lines: o.lines, error: msg, ts: Date.now(), test: !!o.test, stock }, ...rejected];
+        rejected = [{ id: o.client_uuid, table: o.table, lines: o.lines, error: msg, ts: Date.now(), test: !!o.test, stock,
+          ...(o.depot_back ? { depot_back: o.depot_back } : {}) }, ...rejected];   // R80: Depot-Rückgabe mit
         store.set("rejected", rejected);
         outbox.shift(); store.set("outbox", outbox);
         toast(t("app.rejected.toast", { word: isPick(o.table) ? "" : W().one, table: isPick(o.table) ? tableTitle(o.table) : o.table || "?", msg }).trim(), true);

@@ -827,6 +827,13 @@ const Detail = (() => {
     }
   });
 })();
+// Normaler Ausfall-Text (ersetzt den Hinweis «Anmeldung gesperrt» nach einer Sperre)
+function downAlert() {
+  $("alert-title").textContent = t("status.down.title");
+  $("alert-sub").textContent = t("status.down.text");
+  $("alert-link").hidden = true;
+}
+
 async function poll() {
   if (polling) return;                               // nie zwei Abfragen gleichzeitig (sonst überholen sie sich)
   polling = true;
@@ -845,6 +852,10 @@ async function poll() {
       $("alert-title").textContent = t(r.status === 429 ? "status.login.locked" : "status.login.not_logged_in");
       $("alert-sub").textContent = t("status.login.hint");
       $("alert-link").hidden = false;                 // zur Anmeldung (nicht am Pi: dort braucht es keine)
+      if (r.status === 429) {                         // R90: gesperrt nur auf Zeit – danach wieder fragen (401 bleibt endgültig)
+        const wait = Math.min(3600, Math.max(5, parseInt(r.headers.get("Retry-After"), 10) || 60));
+        setTimeout(() => { clearInterval(pollTimer); pollTimer = setInterval(poll, 3000); poll(); }, wait * 1000);
+      }
       return;
     }
     if (!r.ok) throw new Error(r.status);
@@ -853,6 +864,7 @@ async function poll() {
     if (version && s.version !== version) { location.reload(); return; }   // neue Version eingespielt
     version = s.version;
     fails = 0;
+    downAlert();                                     // nach einer Sperre (429): wieder der normale Ausfall-Text
     document.body.classList.remove("offline");
     // Bildschirm am Pi: Küchen-Monitor oder Abholanzeige statt Statusanzeige (T65, Verwaltung › Pi › Bildschirm)
     if (s.viewer === "kiosk" && s.screen && s.screen !== "status") {
@@ -865,7 +877,10 @@ async function poll() {
     Detail.refresh();
     applyKiosk(s.kiosk);
   } catch {
-    if (++fails >= 2) document.body.classList.add("offline");             // einmal ruckeln ist kein Ausfall
+    if (++fails >= 2 || document.body.classList.contains("offline")) {    // einmal ruckeln ist kein Ausfall
+      downAlert();                                   // auch nach einer Sperre: jetzt ist der Pi nicht erreichbar
+      document.body.classList.add("offline");
+    }
   } finally {
     polling = false;
     tickClock();

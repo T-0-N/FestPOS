@@ -51,7 +51,7 @@ def test_every_rule_matches_a_route_and_defaults_are_safe():
     roles = {(m, p): auth.required_role(m, p) for m, p in concrete}
     # Anzeige darf fast nur lesen
     view_writes = {(m, p) for (m, p), r in roles.items() if r == "view" and m != "GET"}
-    assert view_writes == {("POST", "/api/admin/me/password"), ("POST", "/api/admin/me/logout-all"),
+    assert view_writes == {("POST", "/api/admin/me/password"), ("POST", "/api/admin/me/logout"), ("POST", "/api/admin/me/logout-all"),
                            ("POST", "/api/admin/me/refresh"), ("POST", "/api/admin/me/confirm"),
                            *(("POST", f"/api/admin/me/totp/{x}") for x in ("start", "confirm", "later", "off", "codes")),
                            # eigene Passkeys (S5): wie der eigene zweite Faktor

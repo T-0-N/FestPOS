@@ -16,7 +16,7 @@ const I18n = (() => {
   let rules = null;
   // «Platz» statt «Tisch» (Verwaltung, Anlass › Bezeichnung): in den Texten zu Tischen, Tischplan und
   // offenen Tischen das Wort ersetzen – pro Sprache (Geschlecht gleich: Tisch/Platz, table/place, tavolo/posto …)
-  const WORD_KEYS = /^admin\.(tables\.|plan\.|tabs\.|opentabs\.|nav\.tables$|nav\.opentabs$)/;
+  const WORD_KEYS = /^admin\.(tables\.|plan\.|tabs\.|opentabs\.|nav\.tables$|nav\.opentabs$|invoice\.cancelled_tab$)/;
   const SEAT = {
     de: [[/Tischen\b/g, "Plätzen"], [/Tische\b/g, "Plätze"], [/Tisch(e?s)\b/g, "Platzes"], [/Tisch/g, "Platz"]],
     en: [[/\bTables\b/g, "Seats"], [/\btables\b/g, "seats"], [/\bTable\b/g, "Seat"], [/\btable\b/g, "seat"]],

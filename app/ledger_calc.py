@@ -68,15 +68,29 @@ def _alloc_orders(nets: list[int], alloc: dict[str, int]) -> list[list[tuple[str
     return out
 
 
+# R18 (Entscheid): ein Storno nach der Zahlung geht zuerst gegen Bargeld, dann gegen Karte usw.; ein eingelöster
+# Gutschein zuletzt – sein Anteil bleibt verbraucht, solange der Rest der Bestellung ihn deckt
+STORNO_ORDER = ("cash", "card", "payrexx", "twint", "other", "invoice", "selfuse", "none", "voucher")
+
+
 def _tab_split(net: int, pays: list[tuple[str, int]]) -> list[tuple[str, int]]:
-    """Betrag einer Bestellung eines offenen Tisches nach den Zahlungen des Tisches aufteilen (Zahlart, Rappen).
-    Summe stimmt exakt (grösster Rest); was noch nicht bezahlt ist, bleibt «none»."""
+    """Betrag einer Bestellung (bzw. eines offenen Tisches) nach ihren Zahlungen aufteilen (Zahlart, Rappen). Summe
+    stimmt exakt; was noch nicht bezahlt ist, bleibt «none». Ist nach einem Storno weniger offen als bezahlt, sinkt
+    zuerst das Bargeld, dann die Karte usw. (STORNO_ORDER) – der Gutschein zuletzt."""
     total = sum(a for _, a in pays)
     if total <= 0 or net == 0:
         return [("none", net)]
     by: dict[str, int] = defaultdict(int)
     for k, a in pays:
         by[k] += a
+    if 0 < net < total:
+        cut = total - net
+        rank = {k: n for n, k in enumerate(STORNO_ORDER)}
+        for k in sorted(by, key=lambda k: (rank.get(k, len(STORNO_ORDER) - 1.5), k)):
+            take = min(by[k], cut)
+            by[k] -= take
+            cut -= take
+        return [(k, v) for k, v in by.items() if v] or [("none", 0)]
     base = min(net, total) if net > 0 else net
     raw = {k: base * a / total for k, a in by.items()}
     out = {k: int(v) for k, v in raw.items()}

@@ -373,10 +373,12 @@ function pickAll() {
 }
 function partPay() {
   const P = S.part;
-  const { amount } = partSel();                     // höchstens, was noch offen ist (eigene Beträge schon abgezogen)
+  // höchstens, was noch offen ist (eigene Beträge schon abgezogen). Payrexx belastet den genauen Betrag: so buchen,
+  // sonst weicht das Kassenbuch um bis zu 2 Rappen ab (R84) – auf 5 Rappen gerundet wird nur, was bar geht
+  const sel = partSel(), amount = S.personKind === "payrexx" ? sel.exact : sel.amount;
   if (amount <= 0) return;
   if (payModeCfg() === "required" && !S.personKind) { needKind(); return; }
-  P.paid.push({ amount, items: { ...P.sel }, payment: S.personKind || null, tk: `p${P.paid.length + 1}` });
+  P.paid.push({ amount, items: { ...P.sel }, payment: S.personKind || null, tk: partTk(P.paid) });
   P.sel = {}; P.given = ""; P.step = "pick"; S.personKind = null;
   savePaid();
   buzz(30);

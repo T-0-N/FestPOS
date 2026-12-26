@@ -308,10 +308,13 @@ def test_storno_sheet_takes_payments_of_other_handhelds(server, browser):  # noq
       const d = { id: h.tab, net: 1300, items: [{ id: 1, pid: 1, name: 'Bier 5dl', opt: '', price: 650, qty: 2, cancelled: 0 }],
         payments: [{ key: 'anderes-0001', amount_cents: 200, items: {} }, { key: 'other-hh-000001', amount_cents: 500, items: {} }] };
       tabRefresh(d);
-      return { keys: S.pay.paid.map((p) => p.key), tips: S.pay.tips.map((x) => x.k + ':' + x.a).sort(), same: S.part.paid === S.pay.paid };
+      return { keys: S.pay.paid.map((p) => p.key), tips: S.pay.tips.map((x) => x.k + ':' + x.a).sort(), same: S.part.paid === S.pay.paid,
+        tk: S.pay.paid[2].tk, next: partTk() };
     })()""")
     assert got["keys"] == ["anderes-0001", "other-hh-000001", "unterwegs-0001"] and got["same"]
-    assert got["tips"] == ["p3:100", "p4:50"]
+    # Trinkgeld zieht mit (R81: fester Schlüssel der Zahlung statt ihrer Position): «unterwegs» behält p2, die nächste
+    # Person p3 – auch wenn die Zahlung jetzt an dritter Stelle steht
+    assert got["tips"] == ["p2:100", "p3:50"] and got["tk"] == "p2" and got["next"] == "p3"
     # CodeRabbit PR 72: Antwort auf die Zahlung geht verloren, ein Abgleich hat sie inzwischen schon gesehen – kein
     # «undo» daraus, und der nächste Abgleich bringt sie zurück
     lost = page.evaluate("""(async () => {
@@ -478,3 +481,26 @@ def test_settle_table_split_per_person(server, browser):  # noqa: F811
     assert d["closed_at"] and d["open"] == 0
     assert errs == [], errs
     ctx.close()
+
+
+def test_no_voucher_or_selfuse_when_settling_open_table(server, browser):  # noqa: F811
+    """R85: beim Abrechnen eines offenen Tisches gibt es «Mehr» (Gutschein, Eigenverbrauch) nicht – der Server lehnt
+    beides am Tisch ab. Bei einer gewöhnlichen Bestellung bleibt der Knopf."""
+    base, c = server
+    assert c.put("/api/admin/settings", auth=AUTH, json={"vouchers_enabled": True}).status_code == 200
+    try:
+        ctx, page, errs = _phone(browser, base)
+        _open_table(page, "33")
+        _send(page, (0,))
+        page.click('[data-act="tab-pay-table"]')
+        page.wait_for_selector('#paystate[data-s="sent"]')
+        page.wait_for_timeout(700)
+        assert page.locator('[data-act="pay-more"]').count() == 0
+        page.click('[data-act="pay-kind"][data-v="card"]')
+        page.click('[data-act="done"]')
+        page.wait_for_selector('[data-act="digit"]')
+        assert "33" not in _open_tabs(c)
+        assert errs == [], errs
+        ctx.close()
+    finally:
+        c.put("/api/admin/settings", auth=AUTH, json={"vouchers_enabled": False})

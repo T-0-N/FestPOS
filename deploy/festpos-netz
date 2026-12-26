@@ -181,6 +181,30 @@ def check_certs(ca_pem: bytes, srv_pem: bytes, new_net: str) -> None:
         raise Fehler("tls")
 
 
+def plan_ok(new: dict, old_net: ipaddress.IPv4Network) -> bool:
+    """Verteidigung in der Tiefe (R51): Die App prüft den Plan (netz.plan_errors); root prüft hier nochmals, was es in
+    festpos.conf schreibt – Netz, VIP, die angegebenen Pi und den DHCP-Bereich. Fehlende Pi (Einzelbetrieb) leitet
+    new_conf ab; sie werden hier nicht verlangt."""
+    n = netz.parse(str(new.get("net") or ""))
+    if not n or not netz.MIN_CIDR <= n.prefixlen <= netz.MAX_CIDR or not any(n.subnet_of(x) for x in netz.RFC1918):
+        return False
+    if n.overlaps(old_net) or n.overlaps(ipaddress.IPv4Network(netz.PRINTER_NET)):
+        return False
+    try:
+        ips = [ipaddress.IPv4Address(str(new.get("vip") or ""))]
+        ips += [ipaddress.IPv4Address(str(new[k])) for k in ("a", "b", "c") if new.get(k)]
+        lo = ipaddress.IPv4Address(str(new["dhcp_from"])) if new.get("dhcp_from") else None
+        hi = ipaddress.IPv4Address(str(new["dhcp_to"])) if new.get("dhcp_to") else None
+    except ValueError:
+        return False
+    usable = lambda x: x in n and x not in (n.network_address, n.broadcast_address)  # noqa: E731
+    if len(ips) < 2 or not all(usable(x) for x in ips) or len(set(ips)) != len(ips):
+        return False
+    if lo and hi and (not (usable(lo) and usable(hi)) or lo > hi or any(lo <= x <= hi for x in ips)):
+        return False
+    return True
+
+
 # -- Aufträge -----------------------------------------------------------------------------------------------------
 def vorbereiten(job: dict) -> dict:
     try:
@@ -192,6 +216,8 @@ def vorbereiten(job: dict) -> dict:
     nn = netz.parse(new.get("net", ""))
     if not nn or not netz.parse(old.get("net", "")) or nn.overlaps(ipaddress.IPv4Network(old["net"])):
         raise Fehler("net")
+    if not plan_ok(new, ipaddress.IPv4Network(old["net"])):
+        raise Fehler("plan")
     st = state()
     if st.get("phase") in ("wechsel", "umgestellt"):
         raise Fehler("running")

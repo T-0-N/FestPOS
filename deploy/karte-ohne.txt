@@ -38,6 +38,7 @@
 /var/lib/festpos-ereignisse/*         # Sicherheitsereignisse (Journal-Stand, Prüfsummen der Boot-Partition)
 /var/lib/festpos-netz/*               # laufender Netz-Umzug dieses Pi (#2)
 /var/lib/festpos-krypt/*              # verschlüsselte Daten dieses Pi (#3) – die neue Karte verschlüsselt sich selbst
+/var/lib/festpos/archiv/*             # Saison-Archiv mit Gastdaten gehört nur auf diesen Pi
 
 # Pro Gerät: entsteht beim ersten Start neu (systemd, festpos-node)
 /etc/machine-id                       # leere Datei: systemd erzeugt eine neue

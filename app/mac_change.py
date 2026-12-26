@@ -29,6 +29,7 @@ import time
 
 from . import device_ids, devices, dhcp, ledger_base as lb
 from .core import rt
+from .store import StoreError, setting_cas
 
 log = logging.getLogger("festpos.mac")
 
@@ -62,17 +63,27 @@ def minutes() -> int:
         return DEFAULT_MINUTES
 
 
-def load_state() -> dict[str, dict]:
+class State(dict):
+    """Zustand mit dem gelesenen Text (raw): geschrieben wird nur, wenn ihn inzwischen kein anderer Pi und keine
+    Entscheidung in der Verwaltung geändert hat (R75) – sonst ginge z. B. «Alte MAC behalten» verloren."""
+    raw: str = ""
+
+
+def load_state() -> State:
+    raw = rt.store.setting(STATE, "") or ""
+    out = State()
+    out.raw = raw
     try:
-        v = json.loads(rt.store.setting(STATE, "{}") or "{}")
+        v = json.loads(raw or "{}")
     except ValueError:
-        return {}
-    return {k: x for k, x in v.items() if isinstance(x, dict) and x.get("state")} if isinstance(v, dict) else {}
+        return out
+    if isinstance(v, dict):
+        out.update({k: x for k, x in v.items() if isinstance(x, dict) and x.get("state")})
+    return out
 
 
 def _state_stmt(state: dict[str, dict]) -> tuple[str, tuple]:
-    return ("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (STATE, json.dumps(state, sort_keys=True)))
+    return setting_cas(STATE, json.dumps(state, sort_keys=True), getattr(state, "raw", None))
 
 
 def _last(did: str, m: str | None) -> float:
@@ -193,14 +204,19 @@ def tick(now: float | None = None) -> None:
         _put(state, did, st)
     for did in [k for k in state if k not in listed]:      # Handy-Eintrag weg (gelöscht, ohne Zertifikat)
         del state[did]
-    if json.dumps(state, sort_keys=True) != before or audit:
-        rt.store.batch([_state_stmt(state), *audit])
-    for d, st in due:                                      # nach dem Speichern: take liest den Zustand neu
-        answer = ping_mac(str(d.get("ip") or ""))
-        if answer and answer == st["old"]:                 # die feste IP antwortet noch mit der alten MAC
-            _ping.setdefault(d["cert"], {})[answer] = now
-            continue                                       # nächste Runde: gleichzeitig aktiv -> Alarm
-        take(d["cert"], st["new"], via="auto", actor=ACTOR)
+    try:
+        if json.dumps(state, sort_keys=True) != before or audit:
+            rt.store.batch([_state_stmt(state), *audit])
+        for d, st in due:                                  # nach dem Speichern: take liest den Zustand neu
+            answer = ping_mac(str(d.get("ip") or ""))
+            if answer and answer == st["old"]:             # die feste IP antwortet noch mit der alten MAC
+                _ping.setdefault(d["cert"], {})[answer] = now
+                continue                                   # nächste Runde: gleichzeitig aktiv -> Alarm
+            take(d["cert"], st["new"], via="auto", actor=ACTOR)
+    except StoreError as e:                                # inzwischen anderswo geändert: nächste Runde neu
+        if not e.is_setting_changed:
+            raise
+        log.info("MAC-Wechsel: Zustand inzwischen geändert, nächste Runde")
 
 
 def _put(state: dict, did: str, st: dict | None) -> None:

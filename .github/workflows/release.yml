@@ -122,6 +122,10 @@ jobs:
           case "$TAG" in *-rc.*) pre="--prerelease" ;; esac
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --draft $pre --verify-tag --title "FestPOS ${TAG#v}" --notes-file notes.md
+          elif [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ]; then
+            # Eine veröffentlichte Version wird nie verändert (.oeffentlich/RELEASE.md): sonst passen die von Hand
+            # angehängten Signaturen nicht mehr und die Pi lehnen das Update ab (R110)
+            echo "::error::Release $TAG ist schon veröffentlicht – nichts hochgeladen"; exit 1
           fi
           gh release upload "$TAG" out/* --clobber
           echo "::notice::Entwurf $TAG angelegt: festpos.zip herunterladen, signieren, festpos.zip.sig anhängen, dann veröffentlichen"

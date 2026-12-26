@@ -25,11 +25,12 @@ import io
 import json
 import re
 import secrets
-from datetime import date, datetime
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from . import pdf_font  # noqa: F401  (Schrift für alle Zeichen in den PDFs, R67)
 from . import ledger_base as lb
 from .bon_design import DesignError, _block, _flag, _seg, _text, _value
 from .core import admin, current_user, db, rt
@@ -592,7 +593,7 @@ def listing(store: Store) -> dict:
                     "state": state_of(r), "used_at": r["used_at"], "used_by": r["used_by"],
                     "used_show": tickets.show_label(shows[r["used_show"]]) if r["used_show"] in shows else None,
                     "created_at": r["created_at"]})
-    today = date.today().isoformat()
+    today = tickets.festtag()
     return {"passes": out,
             "sum": {"passes": len(out), "entries": sum(x["entries"] for x in out),
                     "used": sum(1 for x in out if x["state"] == "used"),
@@ -778,7 +779,7 @@ async def free_xlsx():
 def current_show(store: Store) -> dict | None:
     """Die Vorstellung, die jetzt läuft oder als nächste heute beginnt (Einlass, Zähler)."""
     from . import tickets
-    today = date.today().isoformat()
+    today = tickets.festtag()
     shows = store.query("SELECT * FROM ticket_shows WHERE day=? AND closed=0 ORDER BY COALESCE(time, '')", (today,))
     if not shows:
         return None
@@ -806,11 +807,13 @@ def check(store: Store, code: str, who: str) -> dict:
         return {"state": "blocked", **info}
     if r["used_at"]:
         return {"state": "used", "used_at": r["used_at"], "used_by": r["used_by"], **info}
-    if show and show["day"] != date.today().isoformat():
+    if show and show["day"] != tickets.festtag():
         return {"state": "wrong_show", **info}
     now = current_show(store)
     if not show and not now:                      # heute keine Vorstellung: nicht entwerten (gälte sonst für keine)
         return {"state": "no_show", **info}
+    if show and now and show["id"] != now["id"]:  # zwei Vorstellungen am Tag: das für 14 Uhr gilt nicht um 20 Uhr
+        return {"state": "wrong_show", **info}
     ts = now_iso()
     res = store.batch([("UPDATE ticket_free SET used_at=?, used_by=?, used_show=?, updated_at=? "
                         "WHERE id=? AND used_at IS NULL AND blocked=0",

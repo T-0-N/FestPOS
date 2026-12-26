@@ -277,3 +277,58 @@ def test_setup_confirm_fails_if_restarted_meanwhile(client, ada, clock, monkeypa
     uid = core.rt.store.scalar("SELECT id FROM users WHERE name='Ada'")
     assert not twofa.data_of(uid).get("on")
     assert core.rt.store.scalar("SELECT COUNT(*) FROM audit_log WHERE action='totp_on'") == 0
+
+
+def test_password_and_code_changes_are_throttled(client, ada, clock):
+    """Review 2026-12, R55: neue Codes, 2FA aus und eigenes Passwort ändern bremsen wie /me/confirm – wer eine offene
+    Sitzung übernimmt, kann Passwort und Code nicht beliebig oft raten."""
+    from app import core
+    hdr = _bearer(ada["token"])
+    secret, _ = _setup(client, hdr, clock)
+    for _ in range(core.LOGIN_MAX_FAILS):
+        r = client.post("/api/admin/me/totp/codes", headers=hdr, json={"password": "falsch-123", "code": "000000"})
+        assert r.status_code == 422, r.text
+    r = client.post("/api/admin/me/totp/codes", headers=hdr, json={"password": PW, "code": _code(secret, clock)})
+    assert r.status_code == 429, r.text                                         # auch richtig: erst nach der Wartezeit
+    assert client.post("/api/admin/me/totp/off", headers=hdr,
+                       json={"password": PW, "code": _code(secret, clock)}).status_code == 429
+    assert client.post("/api/admin/me/password", headers=hdr, json={"old": PW, "new": "neues-pw-123"}).status_code == 429
+    core.login_throttle.clear()
+    for _ in range(core.LOGIN_MAX_FAILS):                                        # falsches altes Passwort zählt auch
+        assert client.post("/api/admin/me/password", headers=hdr, json={"old": "falsch", "new": "neues-pw-123"}).status_code == 422
+    assert client.post("/api/admin/me/password", headers=hdr, json={"old": PW, "new": "neues-pw-123"}).status_code == 429
+    core.login_throttle.clear()
+    # auch «Bestätigen»: eine gewöhnliche Anfrage der Sitzung setzt die Zählung nicht mehr zurück
+    for n in range(core.LOGIN_MAX_FAILS):
+        if n:
+            assert client.get("/api/admin/me", headers=hdr).status_code == 200      # vorher: setzte die Zählung zurück
+        assert client.post("/api/admin/me/confirm", headers=hdr, json={"password": "falsch", "code": ""}).status_code == 422
+    assert client.post("/api/admin/me/confirm", headers=hdr,
+                       json={"password": PW, "code": _code(secret, clock)}).status_code == 429
+    core.login_throttle.clear()
+
+
+def test_guest_payment_target_needs_confirmation(client, ada, monkeypatch):
+    """Review 2026-12, R71: Payrexx-Instanz, -Schlüssel, Adresse und Tunnel nur mit Bestätigung; Ein/Aus und Beträge
+    ohne. Tunnel entfernen ist ebenfalls kritisch."""
+    hdr = _bearer(ada["token"])
+    base = {"open": False, "domain": "", "instance": "", "max_cents": 30000, "refund_min": 10}
+    for change in ({"instance": "fremd"}, {"key": "geheim-123"}, {"domain": "fremd.example.ch"}, {"tunnel": "x" * 60}):
+        r = client.put("/api/admin/gast", headers=hdr, json={**base, **change})
+        assert r.status_code == 428 and r.json()["detail"]["code"] == "confirm_needed", (change, r.text)
+    assert client.put("/api/admin/gast", headers=hdr, json={**base, "max_cents": 20000}).status_code == 200
+    assert client.delete("/api/admin/gast/tunnel", headers=hdr).status_code == 428
+    ok = _bearer(client.post("/api/admin/me/confirm", headers=hdr, json={"password": PW}).json()["token"])
+    r = client.put("/api/admin/gast", headers=ok, json={**base, "instance": "theater", "key": "geheim-123"})
+    assert r.status_code == 200, r.text
+    assert client.put("/api/admin/gast", headers=hdr, json={**base, "instance": "theater", "open": True}).status_code == 200
+    assert client.delete("/api/admin/gast/tunnel", headers=ok).status_code == 200
+    # veralteter Stand ohne Bestätigung: inzwischen bestätigt geändertes Ziel bleibt (nicht zurückgestellt)
+    from app import core, gast
+    assert client.put("/api/admin/gast", headers=ok, json={**base, "instance": "neu"}).status_code == 200
+    stale = gast.config()
+    stale["instance"] = "theater"
+    monkeypatch.setattr(gast, "config", lambda: dict(stale))
+    r = client.put("/api/admin/gast", headers=hdr, json={**base, "instance": "theater", "max_cents": 10000})
+    assert r.status_code == 200, r.text
+    assert core.rt.store.setting("gast_instance") == "neu" and core.rt.store.setting("gast_max_cents") == "10000"

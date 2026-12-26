@@ -1,5 +1,5 @@
 #!/bin/bash
-# FestPOS – Entwicklungsumgebung einrichten (Linux x86_64): Python-Pakete, shellcheck, rqlited, Chromium für die
+# FestPOS – Entwicklungsumgebung einrichten (Linux x86_64): Python-Pakete, shellcheck, nft, rqlited, Chromium für die
 # Browser-Tests. Macht nur, was noch fehlt; mehrmals ausführen schadet nicht.
 #
 #   tools/setup-dev.sh           (vorher venv aktivieren: python3.13 -m venv .venv && . .venv/bin/activate)
@@ -12,16 +12,19 @@ pip_flags=()
 
 echo "==> Python-Pakete"
 python3 -m pip install -q "${pip_flags[@]}" --require-hashes -r requirements.txt
-python3 -m pip install -q "${pip_flags[@]}" -r requirements-dev.txt
+# Test-Werkzeuge mit Prüfsummen (R109); requirements-dev.txt ohne Prüfsummen ist für Windows und macOS
+python3 -m pip install -q "${pip_flags[@]}" --require-hashes --no-deps -r requirements-dev-linux.txt
+python3 -m pip check
 
-echo "==> shellcheck"
-if ! command -v shellcheck >/dev/null; then
+echo "==> shellcheck, nft"
+for prog in shellcheck:shellcheck nft:nftables; do
+  command -v "${prog%%:*}" >/dev/null || PATH="$PATH:/usr/sbin" command -v "${prog%%:*}" >/dev/null && continue
   if [ "$(id -u)" = 0 ]; then
-    apt-get install -y -qq shellcheck >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq shellcheck; }
+    apt-get install -y -qq "${prog#*:}" >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq "${prog#*:}"; }
   else
-    echo "fehlt – bitte installieren: sudo apt install shellcheck"
+    echo "fehlt – bitte installieren: sudo apt install ${prog#*:}"
   fi
-fi
+done
 
 echo "==> rqlited $RQ_VERSION (für die Cluster-Tests)"
 if ! command -v rqlited >/dev/null && [ -z "${RQLITED:-}" ]; then

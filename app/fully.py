@@ -417,10 +417,12 @@ def load_template() -> dict:
     return t if isinstance(t, dict) and isinstance(t.get("settings"), dict) else {}
 
 
-def save_template(settings: dict, source: str) -> dict:
+def save_template(settings: dict, source: str, *extra) -> dict:
+    """Vorlage speichern; extra = weitere Anweisungen im selben Batch (Protokoll, R76)."""
     t = {"settings": settings, "source": source[:60], "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    rt.store.execute("INSERT INTO settings(key,value) VALUES ('fully_template', ?) "
-                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(t, ensure_ascii=False),))
+    rt.store.batch([("INSERT INTO settings(key,value) VALUES ('fully_template', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(t, ensure_ascii=False),)),
+                    *extra], transaction=True)
     return t
 
 
@@ -705,11 +707,7 @@ def config() -> dict:
 
 
 def _devices_raw() -> list[dict]:
-    try:
-        items = json.loads(rt.store.setting("monitor_devices") or "[]")
-    except ValueError:
-        return []
-    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+    return device_ids.phones_raw(rt.store)           # mit dem gelesenen Stand: save_phones vergleicht (R75)
 
 
 def keep_pins(new: list[dict], old: list[dict]) -> list[dict]:
@@ -852,8 +850,12 @@ async def _setting(ip: str, port: int, pin: str, password: str, cmd: str, key: s
     return _command_result(state, raw)
 
 
+def _actor(request: Request) -> str:
+    return (current_user(request) or {}).get("name") or "?"
+
+
 @admin_router.post("/command")
-async def fully_command(c: FullyCommandIn):
+async def fully_command(c: FullyCommandIn, request: Request):
     """Befehl an Fully auf einem Handy (App/Handy neu starten, ausschalten, Bildschirm, Helligkeit, Kiosk, Seite neu
     laden, Cache leeren, in den Vordergrund) – ab Festleitung (Recht «Geräte»)."""
     cfg = await db(config)
@@ -868,6 +870,8 @@ async def fully_command(c: FullyCommandIn):
             raise HTTPException(422, i18n.t("err.fully.no_value"))
         res = await _setting(*args, "setStringSetting", "screenBrightness", str(c.value))
         log.info("Fully-Helligkeit %s an %s (%s): %s", c.value, target["name"], c.ip, res.get("state"))
+        await db(lb.audit, rt.store, _actor(request), "fully_command", cmd=c.cmd, value=c.value, name=target["name"],
+                 ip=c.ip, state=res.get("state"))
         return {"name": target["name"], **res}
     if c.cmd == "lockKiosk":                          # Kiosk-Modus ganz aus? Frisch fragen, nicht dem letzten Stand trauen
         info = await query(*args)
@@ -880,6 +884,8 @@ async def fully_command(c: FullyCommandIn):
         again = await query(*args, COMMAND_TIMEOUT, cmd="loadStartURL")    # danach die App frisch laden
         res["reload"] = again.get("state")                                 # nicht geklappt: die Verwaltung sagt es
     log.info("Fully-Befehl %s an %s (%s): %s", c.cmd, target["name"], c.ip, res.get("state"))
+    await db(lb.audit, rt.store, _actor(request), "fully_command", cmd=c.cmd, name=target["name"], ip=c.ip,
+             state=res.get("state"))                    # R76: wer hat den Kiosk entsperrt, das Handy ausgeschaltet …
     if c.cmd in KIOSK_COMMANDS and res.get("state") in ("ok", "sent"):
         await asyncio.sleep(KIOSK_SETTLE)                 # gleich nachfragen: die Anzeige zeigt den neuen Zustand
         info = await query(c.ip, cfg["port"], target["pin"], cfg["password"])
@@ -1146,27 +1152,31 @@ class PinIn(BaseModel):
 
 
 @admin_router.put("/template/pin")
-async def fully_template_pin(p: PinIn):
+async def fully_template_pin(p: PinIn, request: Request):
     """Kiosk-PIN für alle Handys setzen oder entfernen (leer und ohne clear = unverändert)."""
     if p.pin and not KIOSK_PIN_RE.match(p.pin):
         raise HTTPException(422, i18n.t("err.fully.pin_bad"))
 
     def save():
-        if p.pin or p.clear:
-            _put_setting("fully_kiosk_pin", "" if p.clear else p.pin)
-            _put_setting("fully_kiosk_pin_enc", "")           # neuer PIN: verschlüsselten Wert neu lernen
+        if p.pin or p.clear:                              # Einstellung und Protokoll zusammen (R76)
+            rt.store.batch([_setting_stmt("fully_kiosk_pin", "" if p.clear else p.pin),
+                            _setting_stmt("fully_kiosk_pin_enc", ""),     # neuer PIN: verschlüsselten Wert neu lernen
+                            lb.audit_stmt(_actor(request), "fully_kiosk_pin", cleared=bool(p.clear))],   # ohne den PIN
+                           transaction=True)
     await db(save)
     return {"pin_set": bool(await db(kiosk_pin))}
 
 
 @admin_router.post("/template/from")
-async def fully_template_from(d: FullyDeviceIn):
+async def fully_template_from(d: FullyDeviceIn, request: Request):
     """Vorlage von diesem Handy übernehmen: alle Einstellungen, ohne Geheimes und ohne was pro Handy anders ist."""
     cfg, target = await _ready(d.ip)
     state, current = await read_settings((d.ip, cfg["port"], target["pin"], cfg["password"]))
     if state != "ok":
         return {"state": state}
-    t = await db(save_template, clean_template(current), target["name"])
+    clean = clean_template(current)
+    t = await db(save_template, clean, target["name"],
+                 lb.audit_stmt(_actor(request), "fully_template", count=len(clean), name=target["name"]))
     log.info("Fully-Vorlage von %s (%s) übernommen: %d Einstellungen", target["name"], d.ip, len(t["settings"]))
     return {"state": "ok", "count": len(t["settings"]), "source": t["source"], "at": t["at"]}
 
@@ -1176,12 +1186,13 @@ class TemplateIn(BaseModel):
 
 
 @admin_router.put("/template")
-async def fully_template_put(t: TemplateIn):
+async def fully_template_put(t: TemplateIn, request: Request):
     """Vorlage als JSON (heruntergeladen, bearbeitet, wieder hochgeladen). Was nicht hineingehört, fällt weg."""
     settings = clean_template(t.settings)
     if len(settings) <= len(TEMPLATE_FORCE):
         raise HTTPException(422, i18n.t("err.fully.template_bad"))
-    saved = await db(save_template, settings, i18n.t("admin.fully.template_file"))
+    saved = await db(save_template, settings, i18n.t("admin.fully.template_file"),
+                     lb.audit_stmt(_actor(request), "fully_template", count=len(settings)))
     return {"state": "ok", "count": len(saved["settings"]), "source": saved["source"], "at": saved["at"],
             "dropped": sorted(k for k in t.settings if k not in settings)[:50]}
 
@@ -1207,10 +1218,7 @@ async def fully_settings(d: FullySettingsIn):
     known_enc = await db(rt.store.setting, "fully_kiosk_pin_enc", "")
     enc = str(current.get("kioskPinEnc") or "")
     if pin and (not known_enc or enc != known_enc):
-        if enc and await db(rollout_pin_given, d.ip, pin):
-            await db(_put_setting, "fully_kiosk_pin_enc", enc)   # beim Ausrollen schon gesetzt: nur merken
-        else:
-            diff["kioskPin"] = pin                        # in der Antwort steht nur der Name, nie der PIN
+        diff["kioskPin"] = pin                            # in der Antwort steht nur der Name, nie der PIN
     if not d.apply:
         return {"state": "ok", "different": sorted(diff), "changed": [], "failed": []}
     changed, failed = await apply_settings(args, diff)
@@ -1243,8 +1251,12 @@ BOOT_WAIT = 180.0                             # nach dem Neustart des Handys: so
 
 
 def _put_setting(key: str, value: str) -> None:
+    rt.store.execute(*_setting_stmt(key, value))
+
+
+def _setting_stmt(key: str, value: str):
     from . import secretbox                       # Geheimnisse (Passwörter, PIN, Lizenz) verschlüsselt (#8)
-    rt.store.execute(*secretbox.put_stmt(key, value))
+    return secretbox.put_stmt(key, value)
 
 
 def provision_config() -> dict:
@@ -1288,7 +1300,7 @@ def provision_json(host: str, settings_url: str = "") -> str:
     if c["apk_local"] == "1":                  # massgebliche APK, von diesem oder einem anderen Pi, der sie hat (T6)
         from . import fully_apk
         url = fully_apk.apk_url(host)
-        checksum = (fully_apk.meta() or apk_info() or {})["checksum"]
+        checksum = (fully_apk.meta() or fully_apk.local() or {})["checksum"]
     else:
         url, checksum = c["apk_url"], c["checksum"]
     data = {f"{p}DEVICE_ADMIN_COMPONENT_NAME": PROV_COMPONENT,
@@ -1332,21 +1344,25 @@ class ProvisionIn(BaseModel):
 
 
 @admin_router.put("/provision")
-async def fully_provision_put(p: ProvisionIn):
+async def fully_provision_put(p: ProvisionIn, request: Request):
     if p.apk_local == "0" and not (p.apk_url.strip() and p.checksum.strip()):
         raise HTTPException(422, i18n.t("err.fully.apk_url_needed"))
 
     def save():
+        stmts = []
         for k in PROV_KEYS:
             if k in ("apk_url", "checksum") and not getattr(p, k).strip():
                 continue                                   # APK vom Pi: gespeicherte Adresse bleibt
-            _put_setting(f"fully_prov_{k}", getattr(p, k).strip())
+            stmts.append(_setting_stmt(f"fully_prov_{k}", getattr(p, k).strip()))
         if p.wifi_password:
-            _put_setting("fully_prov_wifi_password", p.wifi_password)
+            stmts.append(_setting_stmt("fully_prov_wifi_password", p.wifi_password))
         if p.volume_key:
-            _put_setting("fully_volume_key", p.volume_key)
+            stmts.append(_setting_stmt("fully_volume_key", p.volume_key))
         elif p.volume_key_clear:
-            _put_setting("fully_volume_key", "")
+            stmts.append(_setting_stmt("fully_volume_key", ""))
+        stmts.append(lb.audit_stmt(_actor(request), "fully_provision", wifi_password=bool(p.wifi_password),
+                                   volume_key="set" if p.volume_key else "cleared" if p.volume_key_clear else "kept"))
+        rt.store.batch(stmts, transaction=True)           # Einstellungen und Protokoll zusammen (R76), ohne Geheimes
     await db(save)
     return await db(provision_config)
 
@@ -1386,8 +1402,16 @@ async def fully_apk_upload(request: Request, apk: UploadFile = File(...)):
         man = await asyncio.to_thread(fa.apk_manifest, tmp, name)
         if man.get("package") and man["package"] != fa.PACKAGE:       # z.B. die Variante aus dem Play Store (T6)
             raise HTTPException(422, i18n.t("err.fully.apk_variant", package=man["package"]))
+        from . import apk_sig                         # R34: nur vom Herausgeber von Fully signiert (Geräteinhaber!)
+        try:
+            certs = await asyncio.to_thread(apk_sig.signer_certs, tmp)
+        except (OSError, ValueError):
+            certs = []
+        if not certs or not all(c in apk_sig.FULLY_CERTS for c in certs):
+            raise HTTPException(422, i18n.t("err.fully.apk_signer"))
         checksum = await asyncio.to_thread(apk_checksum, tmp)
-        info = {"checksum": checksum, "size": n, "name": name, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **man}
+        info = {"checksum": checksum, "size": n, "name": name, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **man,
+                "signer": certs[0]}
         await asyncio.to_thread(fa.write_local, tmp, info)
         await db(fa.save_meta, info, Config.node)               # gilt für alle Pi: die anderen holen sie (fully_apk.py)
         await db(lb.audit, rt.store, (current_user(request) or {}).get("name") or "?", "fully_apk_upload",
@@ -1432,7 +1456,7 @@ def _ensure_phone(ip: str, name: str) -> None:
         if role in lb.DEVICE_ROLES and role != "service":   # Rolle aus «Gerät hinzufügen» (auch ohne QR-Code)
             new["role"] = role
         items.insert(0, new)
-        _put_setting("monitor_devices", json.dumps(items, ensure_ascii=False))
+        rt.store.execute(*device_ids.save_phones(items))
 
 
 @admin_router.post("/bootstrap")
@@ -1556,16 +1580,6 @@ def rollout_pw(ip: str) -> str | None:
     return max(hits, key=lambda v: v.get("at", 0))["temp_pw"] if hits else None
 
 
-def _pin_sha(pin: str) -> str:
-    return hashlib.sha256(pin.encode()).hexdigest()
-
-
-def rollout_pin_given(ip: str, pin: str) -> bool:
-    """Hat dieses Handy beim Ausrollen genau diesen Kiosk-PIN schon mit der Einstellungsdatei bekommen?"""
-    sha = _pin_sha(pin)
-    return any(v.get("ip") == ip and v.get("fetched_at") and v.get("pin_sha") == sha for v in _rollouts().values())
-
-
 # Lesen – ändern – schreiben von fully_rollouts (und der Geräteliste dazu) immer unter dieser Sperre: sonst schriebe
 # ein Abruf der Einstellungsdatei, der kurz vor dem Umstellen begann, das Einmal-Passwort wieder hinein
 _rollout_lock = threading.Lock()
@@ -1649,6 +1663,8 @@ async def fully_rollout(d: RolloutIn, request: Request):
         ipaddress.IPv4Address(d.ip)
     except ValueError:
         raise HTTPException(422, i18n.t("err.fully.bad_ip")) from None
+    if (msg := await db(devices.reserved_ip, d.ip)):            # R74: nicht VIP, Pi, Drucker oder Router
+        raise HTTPException(409, msg)
     cfg = await db(config)
     if not cfg["password"]:
         raise HTTPException(422, i18n.t("err.fully.no_password"))
@@ -1700,9 +1716,6 @@ def _rollout_settings(token: str, client_ip: str) -> dict | None:
         return None
     m = dhcp_mod.mac_for_ip(client_ip)
     entry.update(fetched_at=time.time(), seen_ip=client_ip, mac=m)
-    if kiosk_pin():                                    # Vorlage-Schritt: nicht nochmals setzen (rollout_pin_given)
-        entry["pin_sha"] = _pin_sha(kiosk_pin())
-    _save_rollouts(r)
     items = _devices_raw()
     hit = next((x for x in items if x.get("kind") == "phone" and x.get("ip") == entry["ip"]), None)
     if not hit:
@@ -1719,7 +1732,8 @@ def _rollout_settings(token: str, client_ip: str) -> dict | None:
             if x is not hit and x.get("mac") == m:
                 x.pop("mac", None)
         hit["mac"] = m
-    _put_setting("monitor_devices", json.dumps(items, ensure_ascii=False))
+    rt.store.execute(*device_ids.save_phones(items))
+    _save_rollouts(r)                                  # erst danach «abgeholt»: scheitert die Liste, gilt es nicht
     dhcp_mod.sync()                                    # hier sofort, die anderen Pi beim nächsten Durchlauf
     settings = dict(load_template().get("settings") or {})
     settings.setdefault("startURL", f"https://{entry.get('host') or netz.vip()}")
@@ -1728,11 +1742,8 @@ def _rollout_settings(token: str, client_ip: str) -> dict | None:
     # Einmal-Passwort: das echte setzt FestPOS erst über HTTPS (fully_bootstrap) – es geht nie unverschlüsselt hinaus
     settings.update({"remoteAdminPassword": entry["temp_pw"], "deviceName": entry["name"],
                      "forceManageExternalStoragePermission": True})
-    key = rt.store.setting("fully_volume_key", "") or ""
-    if key:
-        settings["volumeLicenseKey"] = key
-    if kiosk_pin():
-        settings["kioskPin"] = kiosk_pin()
+    # R73: Kiosk-PIN und Volumenlizenz NICHT hier – die Datei geht unverschlüsselt durchs WLAN (http://, Port 80). Beide
+    # setzen die nächsten Schritte über HTTPS mit dem gepinnten Zertifikat: «Vorlage» (kioskPin) und «Lizenz».
     log.info("Ausrollen %s: Einstellungen abgeholt von %s (MAC %s)", entry["name"], client_ip, m or "unbekannt")
     return settings
 
@@ -1794,15 +1805,91 @@ def share_allowed() -> bool:
 
 class ShareIn(BaseModel):
     on: bool
+    run: str | None = Field(default=None, max_length=40)   # Lauf, der eingeschaltet hat (R102)
+    renew: bool = False                                    # nur verlängern, wenn dieser Lauf noch gilt
+
+
+# R102: Die Weitergabe hat eine Frist. Die Verwaltung verlängert sie, solange das Ausrollen läuft; wird der Tab
+# geschlossen oder neu geladen, schaltet der Pi sie nach SHARE_LEASE_S selbst aus (share_expire, im Takt des Monitors).
+# Aus schaltet nur der Lauf, der eingeschaltet hat (ein neuer Lauf übernimmt) – ohne «run» (Knopf «Aus») immer.
+SHARE_LEASE_S = 600
+
+
+def _share_on(dev: str) -> str:
+    run = secrets.token_hex(8)                              # Frist mit der monotonen Uhr: Stellen der Uhr zählt nicht
+    _share.update(on=True, since=int(time.time()), dev=dev, run=run, until=time.monotonic() + SHARE_LEASE_S)
+    return run
+
+
+_share_lock = threading.Lock()        # Ein/Aus/Ablauf nacheinander (kein Aus mitten in ein neues Ein); Ablauf im Thread
+
+
+def _share_end() -> None:
+    """Weitergabe fürs Ausrollen beenden. Nur kurz verbunden: Verbindung ganz ab (_net_down). Dauerhaft verbunden
+    (Schalter c) bleibt die Verbindung, und die Weitergabe geht sofort von «alle Geräte» zurück auf die normale Regel
+    des Dauerbetriebs: nur eingetragene Handhelds und die Pi (update_net._share_follow, _rollout() ist danach aus)."""
+    from . import update_net
+    update_net._net_down()
+    _share.clear()
+    if update_net.keep_on() and update_net._keep.get("state") == "up":
+        update_net._share_follow()
+
+
+def share_expire(now: float | None = None) -> bool:
+    """Frist der Weitergabe abgelaufen (niemand hat verlängert): ausschalten. now: time.monotonic().
+    Läuft gerade ein Ein oder Aus (_share_lock), beim nächsten Takt wieder prüfen."""
+    if not _share.get("on") or not _share.get("until") or (now or time.monotonic()) < _share["until"]:
+        return False
+    if not _share_lock.acquire(blocking=False):
+        return False
+    try:
+        return _expire_locked(now)
+    finally:
+        _share_lock.release()
+
+
+def _expire_locked(now: float | None) -> bool:
+    if not _share.get("on") or not _share.get("until") or (now or time.monotonic()) < _share["until"]:
+        return False
+    try:
+        _share_end()
+    except Exception:  # noqa: BLE001 – Monitor darf nie stehen bleiben; beim nächsten Takt nicht nochmals
+        _share.clear()
+        log.exception("Internet für die Handys: Ausschalten nach Ablauf gescheitert")
+    log.warning("Internet für die Handys aus: Frist abgelaufen (Ausrollen nicht mehr verlängert)")
+    return True
 
 
 @admin_router.post("/internet")
 async def fully_internet(d: ShareIn):
-    """Internet über diesen Pi an die Handys weitergeben (ein/aus)."""
+    """Internet über diesen Pi an die Handys weitergeben (ein/aus). Ein, Aus und Ablauf laufen nacheinander: die
+    Prüfung des Laufs gilt so bis zum Ende des Übergangs."""
+    while not _share_lock.acquire(blocking=False):          # ohne Thread warten: ein Abbruch hält die Sperre nie
+        await asyncio.sleep(0.05)
+    # Der Übergang läuft als eigener Task zu Ende, auch wenn der Request abbricht: die Sperre bleibt, bis der
+    # Abbau oder Aufbau im Thread wirklich fertig ist (sonst könnte ein neuer Lauf dazwischen starten).
+    return await asyncio.shield(asyncio.ensure_future(_internet_locked(d)))
+
+
+async def _internet_locked(d: ShareIn) -> dict:
+    try:
+        return await _internet(d)
+    finally:
+        _share_lock.release()
+
+
+async def _internet(d: ShareIn) -> dict:
     from . import release, update, update_net
+    if d.run and d.run != _share.get("run"):              # anderer (älterer) Lauf: nichts ändern
+        if not d.on or d.renew:
+            return {"state": "on" if _share.get("on") else "off", **share_view()}
+    elif d.on and d.renew and _share.get("on"):            # derselbe Lauf: nur die Frist verlängern
+        _share["until"] = time.monotonic() + SHARE_LEASE_S
+        return {"state": "on", "run": d.run, **share_view()}
+    if d.renew:
+        return {"state": "off", **share_view()}
     if not d.on:
-        await asyncio.to_thread(update_net._net_down)
-        _share.clear()
+        await asyncio.to_thread(_share_end)
         log.info("Internet für die Handys aus")
         return {"state": "off", **share_view()}
     if not await db(share_allowed):
@@ -1812,8 +1899,8 @@ async def fully_internet(d: ShareIn):
         raise HTTPException(409, i18n.t("err.fully.share_no_dhcp"))
     if not is_local(gw):
         if gw == (await db(update_net._raw)).get("gateway") and update_net._keep.get("state") == "up":
-            _share.update(on=True, since=int(time.time()), dev="")      # dauerhaft über den Router: schon im Internet
-            return {"state": "on", **share_view()}
+            run = _share_on("")                                         # dauerhaft über den Router: schon im Internet
+            return {"state": "on", "run": run, **share_view()}
         raise HTTPException(409, i18n.t("err.fully.share_not_gateway", gateway=gw))
     if update_net._task and not update_net._task.done():
         raise HTTPException(409, i18n.t("err.update.net_busy"))
@@ -1824,9 +1911,9 @@ async def fully_internet(d: ShareIn):
         dev = await asyncio.to_thread(update_net._net_up, cfg, psk or "", True)
     except release.ReleaseError as e:
         return {"state": "failed", "text": update.err_text(e.code, e.kw), **share_view()}
-    _share.update(on=True, since=int(time.time()), dev=dev)
+    run = _share_on(dev)
     log.info("Internet für die Handys ein (%s %s)", cfg.get("via"), dev)
-    return {"state": "on", **share_view()}
+    return {"state": "on", "run": run, **share_view()}
 
 
 

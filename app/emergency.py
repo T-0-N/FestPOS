@@ -42,12 +42,18 @@ def check(password: str, stored: str) -> bool:
     return auth.verify_password(password, stored)
 
 
+# ohne Adresse: lokaler Socket («?» bzw. leer, wie main.login es übergibt) oder der Testclient von Starlette
+NO_ADDRESS = (None, "", "?", "testclient")
+
+
 def local_ok(ip: str | None) -> bool:
-    """Notfall-Login von hier erlaubt? FestPOS-Netz oder der Pi selbst."""
+    """Notfall-Login von hier erlaubt? FestPOS-Netz oder der Pi selbst. Eine unlesbare Adresse gilt nicht als lokal."""
+    if ip in NO_ADDRESS:
+        return True
     try:
         a = ipaddress.ip_address(ip or "")
     except ValueError:
-        return True                                  # keine Adresse (lokaler Socket, Testclient): am Pi selbst
+        return False
     if a.is_loopback:
         return True
     from . import printer_net

@@ -164,6 +164,51 @@ def _rot(v: int) -> int:
     return v - 360 if v > 180 else v
 
 
+def _taken(store: Store, aid: int, keep: list[str] | None = None) -> None:
+    """R68: Vorstellungen (noch nicht vorbei) mit diesem Plan und reservierten oder verkauften Plätzen, die es danach
+    nicht mehr gäbe (keep = Beschriftungen, die bleiben; None = der ganze Plan fällt weg) -> 409 mit den Vorstellungen.
+    Plätze, die schon vorher nicht (mehr) im Plan waren, zählen nicht."""
+    from .tickets import festtag
+    rows = store.query("SELECT s.day, s.time, s.title, t.seat FROM ticket_seats t JOIN ticket_shows s ON s.id=t.show_id "
+                       "WHERE s.area_id=? AND s.closed=0 AND s.day>=? ORDER BY s.day, s.time", (aid, festtag()))
+    if not rows:
+        return
+    now = {nocase(x) for x in _plan_labels(store, aid)}
+    kept = {nocase(x) for x in keep or []}
+    shows = []
+    for r in rows:
+        if nocase(r["seat"]) in now and nocase(r["seat"]) not in kept:
+            name = " ".join(x for x in (r["day"], r["time"], r["title"]) if x)
+            if name not in shows:
+                shows.append(name)
+    if shows:
+        raise HTTPException(409, t("err.plan.seats_taken", shows=", ".join(shows)[:200]))
+
+
+def _plan_labels(store: Store, aid: int) -> list[str]:
+    """Beschriftungen, die im Plan dieses Bereichs stehen: Plätze eines eigenen Plans und Tische."""
+    return [r["label"] for r in store.query("SELECT label FROM ticket_plan_seats WHERE area_id=? "
+                                            "UNION ALL SELECT label FROM tables WHERE area_id=?", (aid, aid))]
+
+
+def _tables_leaving(store: Store, aid: int, p: AreaPut) -> None:
+    """R68 auch für Tische: «Aus dem Plan nehmen» (remove) und das Verschieben eines Tisches aus einem anderen Bereich
+    hierher nehmen ihn aus dem bisherigen Plan – nicht, wenn eine kommende Vorstellung dort diesen Platz belegt hat."""
+    moving = [x.id for x in p.tables or []]
+    leaving: dict[int, set[int]] = {}
+    if moving:
+        for r in store.query(f"SELECT id, area_id FROM tables WHERE id IN ({','.join('?' * len(moving))}) "
+                             "AND area_id IS NOT NULL AND area_id<>?", (*moving, aid)):
+            leaving.setdefault(r["area_id"], set()).add(r["id"])
+    if p.remove:
+        leaving.setdefault(aid, set()).update(p.remove)
+    for src, ids in leaving.items():
+        gone = {r["label"] for r in store.query(
+            f"SELECT label FROM tables WHERE area_id=? AND id IN ({','.join('?' * len(ids))})", (src, *ids))}
+        if gone:
+            _taken(store, src, [x for x in _plan_labels(store, src) if x not in gone])
+
+
 def save_area(store: Store, aid: int, p: AreaPut) -> None:
     area = store.query_one("SELECT id, kind FROM plan_areas WHERE id=?", (aid,))
     if not area:
@@ -181,9 +226,12 @@ def save_area(store: Store, aid: int, p: AreaPut) -> None:
         dup = {x for x in folded if folded.count(x) > 1}
         if dup:
             raise HTTPException(422, t("err.plan.seat_dup", seats=", ".join(sorted(dup))[:80]))
+        _taken(store, aid, labels)
         stmts.append(("DELETE FROM ticket_plan_seats WHERE area_id=?", (aid,)))
         stmts += [("INSERT INTO ticket_plan_seats(area_id, label, px, py, pw, ph, rot, shape) VALUES (?,?,?,?,?,?,?,?)",
                    (aid, lab, x.x, x.y, x.w, x.h, _rot(x.rot), x.shape)) for x, lab in zip(p.seats, labels)]
+    if p.tables or p.remove:
+        _tables_leaving(store, aid, p)
     sets, args = [], []
     if p.name is not None:
         name = " ".join(p.name.split())
@@ -217,7 +265,9 @@ async def put_area(aid: int, p: AreaPut):
 
 @admin_router.delete("/areas/{aid}")
 async def delete_area(aid: int):
-    """Bereich weg: seine Tische bleiben (nur nicht mehr im Plan), der Grundriss wird gelöscht."""
+    """Bereich weg: seine Tische bleiben (nur nicht mehr im Plan), der Grundriss wird gelöscht. Nicht, solange eine
+    kommende Vorstellung mit diesem Plan reservierte oder verkaufte Plätze hat (R68)."""
+    await db(_taken, rt.store, aid)
     await db(rt.store.batch, [
         ("UPDATE tables SET area_id=NULL, px=NULL, py=NULL, pw=NULL, ph=NULL, rot=0 WHERE area_id=?", (aid,)),
         ("DELETE FROM ticket_plan_seats WHERE area_id=?", (aid,)),

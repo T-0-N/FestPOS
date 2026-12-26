@@ -18,6 +18,7 @@ import pytest
 sync_api = pytest.importorskip("playwright.sync_api")
 httpx = pytest.importorskip("httpx2")
 
+from tests import js_coverage
 from tests.conftest import free_port  # noqa: E402
 from tests.test_api import AUTH, setup_shop  # noqa: E402
 
@@ -67,8 +68,9 @@ def browser():
             b = p.chromium.launch()
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"Chromium nicht startbar: {e}")
-        yield b
-        b.close()
+        w = js_coverage.wrap(b)                    # R115: JS-Abdeckung nur mit FESTPOS_JS_COVERAGE
+        yield w
+        w.close()                                  # schreibt auch, was ein Test offen liess
 
 
 def _favicon(m) -> bool:

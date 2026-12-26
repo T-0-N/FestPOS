@@ -35,6 +35,16 @@
   --take: #a84300;        /* Mitnehmen (T52): Knopf und Abholnummer, orange */
   --bad: #c8102e;
   --bon: #ffffff;
+  --bon-gone: #767676;    /* Bon: storniert (durchgestrichen) – der Bon bleibt auch dunkel hell, daher gleich */
+  --bon-storno: #9e0c24;  /* Bon: Storno-Text */
+  --bad-press: #9e0c24;   /* roter Knopf gedrückt */
+  --tag-bg: #ffe8a3;      /* Hinweis «später» (Lieferzeit) */
+  --tag-ink: #5c4400;
+  --later: #5c4400;       /* Knopf «später» gewählt (weisse Schrift) */
+  --test: #ffd400;        /* Testmodus und Rundgang: Signalgelb mit Schwarz, hell und dunkel gleich */
+  --test-ink: #000000;
+  --switch-off: #c4cbc6;  /* Schalter aus (Verwaltung) */
+  --hover: rgb(0 0 0 / .05);   /* Zeile bzw. Reiter unter der Maus (Verwaltung) */
   --display: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
   --body: system-ui, -apple-system, Roboto, "Segoe UI", sans-serif;
   --tap: 60px;
@@ -49,6 +59,7 @@
     --bon: #f4f4f4; --hi-text: #5fd47c; --sel: #12361c; --faded: #6e6e6e;
     --ok-ink: #4cd26b; --bad-ink: #ff5a6a; --warn-bg: #5a3300; --warn-ink: #ffd6a3; color-scheme: dark;
     --low-bg: #3f3200; --low-ink: #ffe07a; --plan-img: invert(1) hue-rotate(180deg); --take: #ff9a4d;
+    --tag-bg: #4a3a00; --tag-ink: #ffe08a; --later: #8a6800; --switch-off: #5a605c; --hover: rgb(255 255 255 / .08);
   }
 }
 :root[data-theme="dark"] {
@@ -57,6 +68,7 @@
   --bon: #f4f4f4; --hi-text: #5fd47c; --sel: #12361c; --faded: #6e6e6e;
     --ok-ink: #4cd26b; --bad-ink: #ff5a6a; --warn-bg: #5a3300; --warn-ink: #ffd6a3; color-scheme: dark;
   --low-bg: #3f3200; --low-ink: #ffe07a; --take: #ff9a4d;
+  --tag-bg: #4a3a00; --tag-ink: #ffe08a; --later: #8a6800; --switch-off: #5a605c; --hover: rgb(255 255 255 / .08);
 }
 
 * { box-sizing: border-box; }
@@ -581,14 +593,12 @@ button:disabled { opacity: .35; cursor: default; }
 .link.sm { font-size: 15px; padding: 4px 0; min-height: 0; }
 .bon .line.opt { font-size: 16px; color: #444; padding-left: 1.6em; margin-top: -3px; }
 .sheet .row .nm .link { display: block; width: fit-content; }
-.optg.todo .chip { background: #dff3e3; border-color: var(--hi); }
-:root[data-theme="dark"] .optg.todo .chip { background: #12361c; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .optg.todo .chip { background: #12361c; } }
+.optg.todo .chip { background: var(--sel); border-color: var(--hi); }
 
 /* Lieferzeit (Sofort / Pause / Schluss) */
-.chip.later[aria-pressed="true"] { background: #5c4400; border-color: #5c4400; color: #fff; }
+.chip.later[aria-pressed="true"] { background: var(--later); border-color: var(--later); color: #fff; }
 .bon .lines { max-height: none; }
-.tile .whentag { align-self: flex-start; margin-top: 4px; font: 600 14px/1 var(--body); padding: 4px 8px; border-radius: 10px; background: #ffe8a3; color: #5c4400; }
+.tile .whentag { align-self: flex-start; margin-top: 4px; font: 600 14px/1 var(--body); padding: 4px 8px; border-radius: 10px; background: var(--tag-bg); color: var(--tag-ink); }
 /* Ausverkauft (grau, nicht bestellbar) und knappe Restmenge */
 .tile.soldout { background: var(--surface); color: var(--muted); border-style: dashed; filter: grayscale(1); }
 .tile.soldout .pr { text-decoration: line-through; }
@@ -623,7 +633,7 @@ button:disabled { opacity: .35; cursor: default; }
 .stockq { justify-content: center; margin: 10px 0; }
 .stockq input { width: 120px; height: 56px; text-align: center; font: 700 30px/1 var(--display); border: 2px solid var(--line);
   border-radius: var(--r); background: var(--paper); color: var(--ink); }
-.when-forced { margin: 6px 0 10px; color: #5c4400; background: #ffe8a3; border-radius: 10px; padding: 8px 12px; }
+.when-forced { margin: 6px 0 10px; color: var(--tag-ink); background: var(--tag-bg); border-radius: 10px; padding: 8px 12px; }
 .actions .alt.danger { border-color: var(--bad); color: var(--bad); }
 
 /* abgelehnte Bestellungen */
@@ -669,33 +679,33 @@ b.bad { color: var(--bad); }
 /* ---------- Testmodus (Üben): auf jedem Bildschirm unübersehbar ---------- */
 body.testmode::after {
   content: ""; position: fixed; inset: 0; z-index: 45; pointer-events: none;
-  border: 7px solid transparent; border-image: repeating-linear-gradient(-45deg, #ffd400 0 12px, #000 12px 24px) 7;
+  border: 7px solid transparent; border-image: repeating-linear-gradient(-45deg, var(--test) 0 12px, var(--test-ink) 12px 24px) 7;
 }
 /* Übung: Balken oben, darunter die Kopfzeile wie ohne Übung in EINER Zeile (sonst bricht z.B. «Papier fast leer» um) */
 .top.test { flex-direction: column; align-items: stretch; gap: 4px; padding-top: 0; }
 .top-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; }
 .testbar {
   flex: none; margin: 0 -8px 0 -4px; display: flex; align-items: center; gap: 8px;
-  padding: 6px 8px 6px 10px; background: #ffd400; color: #000; font-size: 15px; line-height: 1.2;
+  padding: 6px 8px 6px 10px; background: var(--test); color: var(--test-ink); font-size: 15px; line-height: 1.2;
 }
 .testbar b { font: 700 20px/1 var(--display); letter-spacing: .04em; }
 .testbar span { flex: 1; min-width: 0; font: 600 17px/1.2 var(--display); }   /* T19: am XCover (360 px) eine Zeile – mitgelieferte Schrift, überall gleich breit */
-.testbar button { flex: none; background: #000; color: #ffd400; border-radius: 8px; padding: 8px 9px; font-weight: 700; }
-.testtag { background: #ffd400; color: #000; font-weight: 700; border-radius: 4px; padding: 0 5px; font-size: 13px; }
+.testbar button { flex: none; background: var(--test-ink); color: var(--test); border-radius: 8px; padding: 8px 9px; font-weight: 700; }
+.testtag { background: var(--test); color: var(--test-ink); font-weight: 700; border-radius: 4px; padding: 0 5px; font-size: 13px; }
 .nbtag { background: var(--warn-bg); color: var(--warn-ink); font-weight: 700; border-radius: 4px; padding: 0 5px; font-size: 13px; }
-.banner.test { border-color: #000; background: #ffd400; color: #000; }
-.banner.test b { color: #000; }
+.banner.test { border-color: var(--test-ink); background: var(--test); color: var(--test-ink); }
+.banner.test b { color: var(--test-ink); }
 .bon.test { background-image: repeating-linear-gradient(-45deg, transparent 0 22px, rgb(255 212 0 / .35) 22px 44px); }
-.alt.testbtn { border-color: #000; background: #ffd400; color: #000; }
+.alt.testbtn { border-color: var(--test-ink); background: var(--test); color: var(--test-ink); }
 
 /* ---------- Einführung (Tutorial) ---------- */
 .tour { position: fixed; inset: 0; z-index: 50; }
 /* Hervorhebung: schwarz-gelb-schwarzer Rahmen (sichtbar auf hellen und dunklen Flächen), dazu ein Ring, der
    sanft nach aussen läuft – nur transform/opacity, damit es auf dem Handy flüssig bleibt */
 .tour-spot { position: fixed; border-radius: 12px; pointer-events: none;
-  box-shadow: 0 0 0 3px #000, 0 0 0 8px #ffd400, 0 0 0 11px #000, 0 0 0 200vmax rgb(0 0 0 / .68);
+  box-shadow: 0 0 0 3px var(--test-ink), 0 0 0 8px var(--test), 0 0 0 11px var(--test-ink), 0 0 0 200vmax rgb(0 0 0 / .68);
   transition: left .2s ease, top .2s ease, width .2s ease, height .2s ease; }
-.tour-spot::after { content: ""; position: absolute; inset: -17px; border: 4px solid #ffd400; border-radius: 24px;
+.tour-spot::after { content: ""; position: absolute; inset: -17px; border: 4px solid var(--test); border-radius: 24px;
   animation: tour-ring 1.6s ease-out infinite; }
 .tour-spot.none { box-shadow: 0 0 0 200vmax rgb(0 0 0 / .68); }
 .tour-spot.none::after { display: none; }
@@ -752,14 +762,14 @@ body:not(.admin) .bigpw { -webkit-user-select: all; user-select: all; }
 /* ---------- Storno (Handys mit Storno-Recht) ---------- */
 .link.danger { color: var(--bad); justify-self: start; }
 .go.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
-.go.danger:active:not(:disabled) { background: #9e0c24; }
+.go.danger:active:not(:disabled) { background: var(--bad-press); }
 .sheet .row.gone { opacity: .45; }
-.bon .round.storno { color: #9e0c24; font-weight: 600; }
+.bon .round.storno { color: var(--bon-storno); font-weight: 600; }
 /* Bon in der Kasse: ganz storniert durchgestrichen und grau, teilweise mit Vermerk darunter (Papier bleibt immer hell) */
-.bon .line.gone span:first-child { color: #767676; text-decoration: line-through 2px; }
-.bon .line.gone span:last-child { font: 600 15px/1.9 var(--body); color: #9e0c24; }
-.bon .line.opt.gone { color: #767676; text-decoration: line-through; }
-.bon .line.cut { font: 600 15px/1.3 var(--body); color: #9e0c24; padding-left: 1.6em; margin: -2px 0 2px; }
+.bon .line.gone span:first-child { color: var(--bon-gone); text-decoration: line-through 2px; }
+.bon .line.gone span:last-child { font: 600 15px/1.9 var(--body); color: var(--bon-storno); }
+.bon .line.opt.gone { color: var(--bon-gone); text-decoration: line-through; }
+.bon .line.cut { font: 600 15px/1.3 var(--body); color: var(--bon-storno); padding-left: 1.6em; margin: -2px 0 2px; }
 .stornotag { background: var(--bad); color: #fff; font-weight: 700; border-radius: 4px; padding: 0 5px; font-size: 13px; }
 .paytag { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 13px; color: var(--muted); }
 
@@ -1087,6 +1097,7 @@ body.kunde main { flex: 1; display: flex; flex-direction: column; min-height: 10
 .tk-glist li span { overflow-wrap: anywhere; }
 .tk-glist .ok { color: var(--ok-ink); } .tk-glist .bad { color: var(--bad-ink); } .tk-glist time { color: var(--muted); }
 .ean-res b.tk-big { font-size: 44px; line-height: 1; }
+.ean-res .btn { justify-self: start; margin-top: 6px; }                       /* R10: «Trotzdem einlassen» */
 .tk-show { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; padding: 12px 14px;
   border: 2px solid var(--line); border-radius: var(--r); background: var(--paper); color: var(--ink); min-height: var(--tap); }
 .tk-show > span:first-child { display: grid; gap: 4px; min-width: 0; }

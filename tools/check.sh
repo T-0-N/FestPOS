@@ -8,7 +8,8 @@
 # Die Tests laufen parallel (pytest-xdist): ohne Angabe 2 Prozesse pro Kern, höchstens 16 – viele Tests warten auf
 # Testserver, Browser oder Cluster, darum mehr Prozesse als Kerne. Mehr Kerne = schneller.
 #
-# Voraussetzungen: pip install --require-hashes -r requirements.txt && pip install -r requirements-dev.txt,
+# Voraussetzungen: pip install --require-hashes -r requirements.txt, dann unter Linux
+# pip install --require-hashes --no-deps -r requirements-dev-linux.txt (sonst pip install -r requirements-dev.txt),
 # ausserdem die Programme shellcheck, node (JS-Syntax) und openssl; rqlited im PATH oder RQLITED=/pfad.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,9 +33,10 @@ case "$prozesse" in ''|*[!0-9]*) echo "-j braucht eine Zahl"; exit 2 ;; esac
 schritt() { echo; echo "==> $*"; }
 
 schritt "ruff"
-ruff check app tests tools deploy/festpos-rqcheck.py deploy/festpos-redirect.py deploy/festpos-display deploy/festpos-settime \
-  deploy/festpos-update deploy/festpos-sicherung deploy/festpos-wiederherstellen deploy/festpos-handy-usb deploy/festpos-karte deploy/pi-gen/os_list.py \
-  deploy/festpos-druckernetz.py deploy/festpos-krypt deploy/festpos-netz || fehler=1
+# Alle Python-Skripte unter deploy/ (am Shebang erkannt): ein neuer Root-Helfer fällt nicht durch die Maschen (R109)
+deploy_py=$(for f in deploy/*; do if [ -f "$f" ] && head -n1 "$f" | grep -q '^#!.*python'; then echo "$f"; fi; done)
+# shellcheck disable=SC2086
+ruff check app tests tools $deploy_py deploy/pi-gen/os_list.py || fehler=1
 
 schritt "mypy (Kassen-Module)"
 if python3 -m mypy --version >/dev/null 2>&1; then
@@ -52,12 +54,21 @@ else
   echo "shellcheck fehlt – übersprungen"; fehler=1
 fi
 
+schritt "Testregeln"
+# Strenge CSP: in Browser-Tests nie page.wait_for_function, sondern _until aus tests/test_browser_receipt.py
+if grep -n '\.wait_for_function(' tests/*.py; then
+  echo "wait_for_function in den Tests: _until(page, js) verwenden"; fehler=1
+fi
+
 schritt "Sprachdateien"
 python3 tools/i18n_check.py || fehler=1
 
+schritt "Doku-Verweise"
+python3 tools/doku_verweise.py || fehler=1     # «siehe …» zeigt auf eine Überschrift, die es gibt
+
 schritt "JavaScript-Syntax"
 if command -v node >/dev/null; then
-  for f in static/*.js static/app/*.js; do node --check "$f" || fehler=1; done
+  for f in static/*.js static/app/*.js static/gast/*.js; do node --check "$f" || fehler=1; done
   # Skripte einer Seite teilen sich die globalen Namen (t, $ …): zusammen prüfen, sonst fällt eine doppelte
   # Deklaration erst im Browser auf
   app_skripte=$(grep -o '<script src="[^"]*"' static/index.html | sed 's/<script src="//; s/"$//' | tr '\n' ' ')

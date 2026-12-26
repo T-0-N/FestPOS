@@ -185,13 +185,16 @@ def test_staff_off_safeguard(client, shop):  # noqa: F811
 
 
 def test_unlock_and_switch(client, shop):  # noqa: F811
-    from tests.test_staff import _add
+    from tests.test_staff import _add, _login
     _on(client)
     a, b = _show(client), _show(client, "21:00")
     assert client.post("/api/tickets/unlock", json={"lead_id": 1, "pin": "2580"}).status_code == 409   # ohne Anmeldung
     client.put("/api/admin/settings", auth=AUTH, json={"staff_login": True, "staff_pin_len": 4})
     lead = _add(client, "Lena", "LE", role="lead", pin="2580")
     serv = _add(client, "Sami", "SA", role="service", pin="3691")
+    # R7: an der Ticketkasse ist mit persönlicher Anmeldung immer jemand angemeldet (sonst 401)
+    assert client.post("/api/tickets/unlock", json={"lead_id": serv, "pin": "3691"}).status_code == 401
+    client.headers["X-Festpos-Staff"] = _login(client, serv, "3691")["token"]
     assert client.post("/api/tickets/unlock", json={"lead_id": serv, "pin": "3691"}).status_code == 403   # keine Festleitung
     assert client.post("/api/tickets/unlock", json={"lead_id": lead, "pin": "1111"}).status_code == 401
     r = client.post("/api/tickets/unlock", json={"lead_id": lead, "pin": "2580"})

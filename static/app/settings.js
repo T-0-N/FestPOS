@@ -290,8 +290,19 @@ function fullyAction(act, d) {
 // Was auf diesem Handheld noch offen ist: nicht gesendete Bestellungen und Zahlungen, abgelehnte Bestellungen, Warenkorb.
 // Es bleibt alles gespeichert und geht nach dem Einschalten weiter – aber bis dahin eben nicht hinaus. Warenkorb: immer
 // der echte, wie gespeichert (auch im Testmodus; der Übungs-Warenkorb fällt beim Neustart ohnehin weg, app.js)
+// R87: alle Warenkörbe zählen – mit persönlicher Anmeldung hat jede Person ihren eigenen (cart.s<id>, app.js cartKey)
+function cartKeys() {
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const m = /^festpos\.(cart(?:\.s\d+)?)$/.exec(localStorage.key(i) || "");
+      if (m) out.push(m[1]);
+    }
+  } catch { return ["cart"]; }
+  return out;
+}
 function openHere() {
-  const cart = Object.values(store.get("cart", {}) || {})
+  const cart = cartKeys().flatMap((k) => Object.values(store.get(k, {}) || {}))
     .reduce((n, v) => n + (typeof v === "number" ? Math.max(0, v) : v?.q > 0 ? v.q : 0), 0);   // auch altes Format
   return [[outbox.length, "app.fully.open_orders"], [payq.length + partq.length + tipq.length, "app.fully.open_pays"],
     [rejected.length, "app.fully.open_rejected"], [cart, "app.fully.open_cart"]]

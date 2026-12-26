@@ -135,3 +135,24 @@ def test_plaintext_starting_with_prefix_and_writes_during_update(client, monkeyp
     assert not secretbox.sealed(legacy) and payrexx_api.unseal_legacy(legacy) == "px"   # ältere Pi lesen es
     monkeypatch.setattr(secretbox, "_may_seal", lambda: True)
     assert secretbox.sealed(secretbox.put_stmt("uplink_password", "geheim-1")[1][1])
+
+
+def test_unreadable_secret_is_reported_not_silent(client, monkeypatch):
+    """Ein Geheimnis, das sich mit diesem CLUSTER_SECRET nicht entschlüsseln lässt (anderer Pi, alte Sicherung), gilt
+    zwar als leer – die Übersicht meldet es aber rot: gleich (auch nach einem Neustart, ohne dass es jemand gelesen
+    hat), bis es neu gespeichert oder gelöscht ist."""
+    from app import core, main, secretbox
+    store = main.store
+    upsert = "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+    assert "secret_unreadable" not in core.security_warnings()
+    store.batch([(upsert, ("fully_password", secretbox.seal("fully_password", "Fully-Pass-2", secret="x" * 32)))])
+    assert "secret_unreadable" in core.security_warnings()                          # noch von niemandem gelesen
+    assert "secret_unreadable" in client.get("/api/admin/stats", auth=AUTH).json()["warnings"]
+    assert store.setting("fully_password", "leer") == "leer"
+    assert client.put("/api/admin/settings", auth=AUTH, json={"fully_password": "Fully-Pass-3"}).status_code == 200
+    assert store.setting("fully_password") == "Fully-Pass-3"
+    assert "secret_unreadable" not in core.security_warnings()                      # neu gespeichert
+    store.batch([(upsert, ("update_net_token", secretbox.seal("update_net_token", "t", secret="x" * 32)))])
+    assert secretbox.unreadable(store) == ["update_net_token"]
+    store.execute("DELETE FROM settings WHERE key='update_net_token'")
+    assert "secret_unreadable" not in core.security_warnings()                      # gelöscht

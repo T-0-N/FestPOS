@@ -112,3 +112,36 @@ def test_mark_status_seen_writes_once(store):
     before = store.scalar("SELECT COUNT(*) FROM printers WHERE status_seen=1")
     mark_status_seen(store, 1)                                      # zweites Mal: kein Treffer (T9)
     assert store.scalar("SELECT COUNT(*) FROM printers WHERE status_seen=1") == before
+
+
+def test_sweep_between_failure_and_reset_keeps_job_pending(store):
+    """Scheitert das Senden ohne gesendete Daten (Drucker schweigt), wird der Job wieder 'pending'. Prüft
+    _sweep_stuck genau zwischen dem Fehler und diesem Zurücksetzen, darf er den Job nicht für hängend halten und
+    'uncertain' machen (der Job steckte bis dahin in _inflight)."""
+    async def t():
+        bar = await FakePrinter().start()
+        kitchen = await FakePrinter().start()
+        seed(store, bar.port, kitchen.port)
+        store.execute("UPDATE printers SET status_seen=1 WHERE id=2")
+        kitchen.silent = True
+        sp = PrintSpooler(store, backoff=(5.0, 5.0), leader_poll=0.05)
+        sp.sweep_every = 10 ** 9                                     # nur der Sweep unten, im richtigen Moment
+        real = sp._db
+        swept = []
+
+        async def db(fn, *args):
+            if args and isinstance(args[0], str) and "SET status='pending'" in args[0] and not swept:
+                swept.append(1)
+                await sp._sweep_stuck()                              # Leader-Takt genau jetzt
+            return await real(fn, *args)
+        sp._db = db
+        await sp.start(); await wait_leader(sp)
+        order(store, sp, "7", [(4, 1)])
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not (swept and store.scalar("SELECT status FROM print_jobs WHERE id=1") != "printing"):
+            await asyncio.sleep(0.02)
+        job = store.query_one("SELECT status, error_code FROM print_jobs WHERE id=1")
+        await sp.stop(); await bar.stop(); await kitchen.stop()
+        return swept, job
+    swept, job = run(t())
+    assert swept == [1] and job == {"status": "pending", "error_code": "no_status"}

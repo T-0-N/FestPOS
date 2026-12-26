@@ -219,23 +219,19 @@ def test_payment_counted_before_closing_is_never_late(client):
     assert core.rt.store.scalar("SELECT COUNT(*) FROM corrections") == 0
 
 
-def test_partial_refund_racing_the_closing_books_a_correction(client, gast, monkeypatch):  # noqa: F811
-    """CodeRabbit PR #67: der Abschluss kommt zwischen Lesen und Schreiben der Teilrückerstattung – sie wird nicht als
-    gewöhnlicher Auftrag geschrieben (fehlte sonst in allen Abschlüssen), sondern als Korrektur."""
-    from app import core, gast as g, ledger
-    _o, gid, oid, beer = _paid_order(client, gast)
-    real, done = g.refund_stmts, []
-
-    def closing_first(*a, **kw):
-        if not done:
-            done.append(ledger.create_closing(core.rt.store, "admin", ledger.ClosingIn()))
-        return real(*a, **kw)
-    monkeypatch.setattr(g, "refund_stmts", closing_first)
+def test_partial_refund_only_after_the_closing(client, gast):  # noqa: F811
+    """Review 2026-12, R44: ein Teilbetrag einer Bestellung, die noch in keinem Abschluss ist, geht nicht (sonst ginge
+    Geld zurück, ohne dass Umsatz und MWST sinken) – kein Auftrag, kein Geld. Nach dem Abschluss: Korrektur."""
+    from app import core, ledger
+    _o, gid, _oid, _beer = _paid_order(client, gast)
+    r = client.post(f"/api/admin/gast/orders/{gid}/refund", auth=AUTH, json={"amount_cents": 500})
+    assert r.status_code == 409, r.text
+    assert gast.refunds == [] and core.rt.store.scalar("SELECT COUNT(*) FROM gast_refunds") == 0
+    ledger.create_closing(core.rt.store, "admin", ledger.ClosingIn())
     r = client.post(f"/api/admin/gast/orders/{gid}/refund", auth=AUTH, json={"amount_cents": 500})
     assert r.status_code == 200, r.text
-    assert done and gast.refunds == [("7001", 500)]
+    assert gast.refunds == [("7001", 500)]
     assert core.rt.store.query("SELECT kind, amount_cents FROM corrections") == [{"kind": "refund", "amount_cents": 500}]
-    assert core.rt.store.scalar("SELECT COUNT(*) FROM gast_refunds") == 1
 
 
 def _second_payment(order_id, amount, part, key):

@@ -24,8 +24,9 @@ def test_every_app_script_is_loaded_in_order():
 def test_service_worker_caches_every_app_script():
     sw = (STATIC / "sw.js").read_text(encoding="utf-8")
     shell = re.findall(r'"(/[^"]*)"', sw[sw.index("const SHELL"):sw.index("];")])
-    app = [s for s in shell if s.endswith(".js")]
+    app = [s for s in shell if s.endswith(".js") and not s.startswith("/vendor/")]
     assert app == ["/" + s for s in _scripts()], "SHELL in sw.js: dieselben Skripte wie index.html, gleiche Reihenfolge"
+    assert "/vendor/jsQR.js" in shell, "QR-Scanner ohne BarcodeDetector braucht jsQR auch offline (R14)"
 
 
 def test_every_app_script_is_strict():

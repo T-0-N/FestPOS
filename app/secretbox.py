@@ -97,6 +97,15 @@ def unseal(purpose: str, value: str | None, secret: str | None = None) -> str | 
         return None
 
 
+def unreadable(store) -> list[str]:
+    """Gespeicherte Geheimnisse (AUTO), die sich mit diesem CLUSTER_SECRET nicht entschlüsseln lassen – Store.setting
+    liefert für sie still den Standardwert. Aus den Zeilen, wie sie jetzt sind: gilt auch nach einem Neustart und nicht
+    mehr, sobald der Wert neu gespeichert oder gelöscht ist (Hinweis secret_unreadable in der Übersicht)."""
+    marks = ",".join("?" * len(AUTO))
+    rows = store.query(f"SELECT key, value FROM settings WHERE key IN ({marks})", tuple(sorted(AUTO)))
+    return sorted(r["key"] for r in rows if unseal(r["key"], r["value"]) is None)
+
+
 def stored(key: str, value: str) -> str:
     """So kommt ein Wert in die Datenbank: ein Geheimnis verschlüsselt – die bisher unverschlüsselten (AUTO) erst, wenn
     alle Pi diese Version haben (bis dahin Klartext wie bisher; migrate() holt es nach)."""

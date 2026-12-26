@@ -265,3 +265,73 @@ def test_takeaway_vat_columns(server, browser):  # noqa: F811
     finally:
         c.put("/api/admin/vat", auth=AUTH, json={"enabled": False, "number": ""})
         c.put("/api/admin/pickup", auth=AUTH, json={"enabled": False, "bon": False})
+
+
+def test_stock_save_updates_row_and_keeps_drafts(server, browser):  # noqa: F811
+    """R97: Nach dem Speichern des Bestands zeigt die Zeile sofort den neuen Stand; eine angefangene neue Kategorie
+    bleibt stehen (nur die Zeile wird nachgeführt, nicht die ganze Seite)."""
+    base, c = server
+    ctx = browser.new_context(viewport={"width": 1300, "height": 900})
+    page = ctx.new_page()
+    errs = _watch(page)
+    page.goto(base + "/admin.html#products")
+    page.fill("#user", "admin")
+    page.fill("#pw", "geheim")
+    page.press("#pw", "Enter")
+    pid = page.get_attribute("#ptable tr[data-id] >> nth=0", "data-id")
+    try:
+        page.click('#main .tabs [data-tab="categories"]')
+        page.fill("#newcat input[name=name]", "Neue Kat")
+        page.click('#main .tabs [data-tab="products"]')
+        page.click(f'#ptable [data-edit="{pid}"]')
+        page.click('dialog[open] [data-more="stock"]')
+        page.wait_for_selector("#stockform")
+        page.check('#stockform input[name="soldout"]')
+        page.click('#stockform button[type="submit"]')
+        page.wait_for_selector("#stockform", state="detached")
+        assert "Ausverkauft" in page.inner_text(f'#ptable tr[data-id="{pid}"] .p-cell')
+        assert page.input_value("#newcat input[name=name]") == "Neue Kat"
+        assert [e for e in errs if "Failed to load resource" not in e] == []
+    finally:
+        c.put(f"/api/admin/products/{pid}/stock", auth=AUTH, json={"soldout": False})
+        ctx.close()
+
+
+def test_stock_save_during_pending_redraw(server, browser):  # noqa: F811
+    """R97: Lädt gerade noch ein älteres Zeichnen der Produktseite, während der Bestand gespeichert wird, zeichnet es
+    nicht mit dem alten Stand über die gespeicherte Zeile (sondern die Seite lädt frisch)."""
+    base, c = server
+    ctx = browser.new_context(viewport={"width": 1300, "height": 900})
+    page = ctx.new_page()
+    errs = _watch(page)
+    page.goto(base + "/admin.html#products")
+    page.fill("#user", "admin")
+    page.fill("#pw", "geheim")
+    page.press("#pw", "Enter")
+    pid = page.get_attribute("#ptable tr[data-id] >> nth=0", "data-id")
+    held: list = []
+    try:
+        page.route("**/api/admin/menus", lambda r: held.append(r))       # Menüs zurückhalten: Zeichnen wartet
+        page.click('.side [data-page="products"]')                      # älteres Zeichnen startet und wartet
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held
+        page.click(f'#ptable [data-edit="{pid}"]')
+        page.click('dialog[open] [data-more="stock"]')
+        page.wait_for_selector("#stockform")
+        page.check('#stockform input[name="soldout"]')
+        page.click('#stockform button[type="submit"]')
+        page.wait_for_selector("#stockform", state="detached")
+        for r in held:
+            r.continue_()
+        page.unroute("**/api/admin/menus")
+        page.wait_for_timeout(500)
+        _until(page, f"document.querySelector('#ptable tr[data-id=\"{pid}\"] .p-cell')?.textContent.includes('Ausverkauft')")
+        page.wait_for_timeout(500)                                      # auch danach nicht mit dem alten Stand übermalt
+        assert "Ausverkauft" in page.inner_text(f'#ptable tr[data-id="{pid}"] .p-cell')
+        assert [e for e in errs if "Failed to load resource" not in e] == []
+    finally:
+        c.put(f"/api/admin/products/{pid}/stock", auth=AUTH, json={"soldout": False})
+        ctx.close()

@@ -119,7 +119,7 @@ HIDDEN_SETTINGS = {"pin_hash", "pin_salt", "pin_len", "require_pairing", "test_p
                    # backup.SECRET_KEYS ein: dann fehlt es hier von selbst (test_settings_secrets.py).
                    *backup_mod.SECRET_KEYS}
 # … und alles, was so beginnt (pro Pi, pro Gerät oder mit Geheimnis im Namen)
-HIDDEN_PREFIXES = ("display_", "update_", "fully_prov_", "device_pin.", "backup_password", "node_info.")
+HIDDEN_PREFIXES = ("display_", "update_", "fully_prov_", "device_pin.", "backup_password", "node_info.", "logout.")
 
 
 @admin_router.get("/settings")
@@ -140,11 +140,40 @@ def _pin_hash(pin: str) -> tuple[str, str]:
     return salt, hashlib.sha256((salt + pin).encode()).hexdigest()
 
 
+def _check_phone_ips(items: list[dict], old: list[dict]) -> None:
+    """R74: neue oder geänderte feste IP eines Handys: nicht doppelt, nicht VIP, Pi, Drucker oder Router. Bestehende
+    Einträge bleiben unberührt, damit ein alter Fehler nicht jedes Speichern sperrt – zugeordnet wie in
+    fully.keep_pins (ID, sonst gleiche IP, sonst gleicher Name): ein umbenanntes Handy mit gleicher IP bleibt bestehend."""
+    from . import devices
+    olds = [o for o in old if o.get("kind") == "phone"]
+    phones = [d for d in items if d.get("kind") == "phone" and str(d.get("ip") or "").strip()]
+    unchanged = []
+    for d in phones:
+        hit = next((o for o in olds if d.get("id") and o.get("id") == d.get("id")), None) or \
+            next((o for o in olds if o.get("ip") == d.get("ip")), None) or \
+            next((o for o in olds if o.get("name") == d.get("name")), None)
+        if hit:
+            olds.remove(hit)
+            if str(hit.get("ip") or "").strip() == str(d["ip"]).strip():
+                unchanged.append(d)
+    for d in phones:
+        ip = str(d["ip"]).strip()
+        if any(d is u for u in unchanged):
+            continue
+        other = next((x for x in phones if x is not d and str(x.get("ip") or "").strip() == ip), None)
+        if other:
+            raise HTTPException(409, t("err.device.ip_taken", ip=ip, name=other.get("name") or ""))
+        if (msg := devices.reserved_ip(ip)):
+            raise HTTPException(409, msg)
+
+
 def _monitor_devices(new: list[dict]) -> list[dict]:
     """Geräteliste speichern: Fully-Zugang, MAC, Geräte-ID behalten (fully.keep_pins); doppelte Namen unter den
     Handys bzw. unter den Netzwerkgeräten abweisen (T1)."""
-    items = fully.keep_pins(new, fully._devices_raw())
+    old = fully._devices_raw()
+    items = fully.keep_pins(new, old)
     lins = device_ids.lineages(rt.store)
+    _check_phone_ips(items, old)
     seen: set[tuple[str, str]] = set()
     for d in items:                             # Handy eines gesperrten Geräts belegt seinen Namen nicht (T1, E3)
         if d.get("kind") == "phone" and not device_ids.holds_name(d, lins):
@@ -154,7 +183,9 @@ def _monitor_devices(new: list[dict]) -> list[dict]:
             raise HTTPException(409, t("err.device.name_taken", name=d.get("name")))
         seen.add(k)
     device_ids.normalize(items, lins)
-    return items
+    out = device_ids.PhoneList(items)
+    out.raw = old.raw if isinstance(old, device_ids.PhoneList) else ""
+    return out
 
 
 @admin_router.put("/settings")
@@ -182,8 +213,11 @@ async def put_settings(s: SettingsIn, request: Request):
         if not parts:
             raise HTTPException(422, t("err.settings.delivery_empty"))
         values["delivery_times"] = ", ".join(parts[:6])
+    devices_stmt = None
     if "monitor_devices" in values:            # eingerichtete Fully-Zertifikate bleiben (gleiche ID, IP oder Name)
-        values["monitor_devices"] = json.dumps(await db(_monitor_devices, values["monitor_devices"]), ensure_ascii=False)
+        items = await db(_monitor_devices, values["monitor_devices"])
+        devices_stmt = device_ids.save_phones(items)            # nur, wenn kein Pi sie inzwischen geändert hat (R75)
+        values["monitor_devices"] = json.dumps(items, ensure_ascii=False)
     if not values.get("fully_password", "x"):
         values.pop("fully_password")
     if "language" in values:
@@ -231,7 +265,8 @@ async def put_settings(s: SettingsIn, request: Request):
         need = values.get("test_pin_required", await db(rt.store.setting, "test_pin_required", "1") != "0")
         if on and need and not await db(rt.store.setting, "test_pin_hash"):
             raise HTTPException(422, t("err.settings.test_pin_first"))
-    stmts = [secretbox.put_stmt(k, ("1" if v else "0") if isinstance(v, bool) else str(v))   # Geheimnisse verschlüsselt
+    stmts = [devices_stmt if k == "monitor_devices" and devices_stmt else
+             secretbox.put_stmt(k, ("1" if v else "0") if isinstance(v, bool) else str(v))   # Geheimnisse verschlüsselt
              for k, v in values.items()]
     # Protokoll: welche Einstellungen; geheime Werte (PIN, Passwörter) nie mit Inhalt
     secret = {"pin_hash": "pin", "test_pin_hash": "test_pin", "fully_password": "fully_password"}

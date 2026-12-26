@@ -14,6 +14,7 @@ import json
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from . import pdf_font  # noqa: F401  (Schrift für alle Zeichen in den PDFs, R67)
 from . import ledger_base as lb
 from .core import APP_VERSION, Config, admin, current_user, db, rt
 from .i18n import t
@@ -102,6 +103,11 @@ ROLES = ("service", "storno", "lead", "gate")
 
 def _role(r: str) -> str:
     return t(f"admin.staff.role_{r}") if r in ROLES else r
+
+
+def _device_role(r: str) -> str:
+    """Rolle eines Geräts (Handheld bzw. Statusanzeige) – andere Texte als die Rollen des Personals (R69)."""
+    return t(f"admin.devices.role_{r}") if r in lb.DEVICE_ROLES else r
 
 
 def _user_role(r: str) -> str:
@@ -193,7 +199,7 @@ def pdf(f: dict) -> bytes:
     if not f["devices"]:
         kv(t("ledger.verfahren.k.devices"), "–")
     for r, names in f["devices"].items():
-        kv(t("ledger.verfahren.k.devices"), f"{_role(r)} ({len(names)}): {', '.join(names)}")
+        kv(t("ledger.verfahren.k.devices"), f"{_device_role(r)} ({len(names)}): {', '.join(names)}")
     for p in f["printers"]:
         kv(t("ledger.verfahren.k.printer"), p["name"] + f" ({p['addr']})" + ("" if p["enabled"] else " – " + t("ledger.verfahren.off"))
            + (" – " + t("ledger.verfahren.receipt_printer") if p["receipt"] else ""))

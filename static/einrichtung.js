@@ -11,10 +11,13 @@
   const WAYS = { neu: ["password", "time", "net", "rtc", "sum"], sicherung: ["file", "pi", "net", "time", "sum"],
     karte: ["zip", "time", "sum"] };
 
+  // R92: Prüffehler (422) kommen als Liste – als Text zeigen statt «[object Object]» (wie static/admin/core.js)
+  const detailText = (d, status) => (typeof d === "string" ? d : typeof d?.text === "string" ? d.text
+    : Array.isArray(d) ? d.map((x) => `${x.loc?.slice(-1)[0]}: ${x.msg}`).join(", ") : t("admin.common.error_status", { status }));
   async function api(path, opts = {}) {
     const r = await fetch(path, { cache: "no-store", ...opts });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.detail || r.status);
+    if (!r.ok) throw new Error(detailText(j.detail, r.status));
     return j;
   }
   const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -106,7 +109,7 @@
           .replace("{pi}", l.toUpperCase())).join("")}</div>` : ""}`,
       t("admin.setup.next"), { nextOff: !W.file || (W.cards && !W.letter) });
     } else if (W.step === "sum") {
-      const rows = W.way === "karte" ? [["admin.setup.sum_way", t("admin.setup.way_cards")], ["admin.setup.sum_pi", `Pi ${W.letter.toUpperCase()}`]]
+      const rows = W.way === "karte" ? [["admin.setup.sum_way", t("admin.setup.way_cards")], ["admin.setup.sum_pi", t("admin.setup.pi_letter", { pi: W.letter.toUpperCase() })]]
         : [["admin.setup.sum_way", t(W.way === "neu" ? "admin.setup.way_neu" : "admin.setup.way_backup")],
           ["admin.setup.sum_pi", W.size === 3 ? t("admin.setup.sum_three", { pi: W.node.toUpperCase() }) : t("admin.setup.pi_one")],
           ["admin.setup.sum_addr", v.vip], ["admin.setup.sum_dhcp", t(v.dhcp ? "admin.setup.yes" : "admin.setup.no")],
@@ -339,6 +342,7 @@
     await I18n.load(want || "auto");
     W.lang = I18n.lang;
     I18n.apply();
+    document.title = t("admin.setup.doc_title");               // R95: Titel in der gewählten Sprache
     try { W.info = await api("/api/einrichtung"); } catch { W.info = null; }
     W.values = { ...(W.info?.defaults || { net: "192.168.55.0/24", vip: "192.168.55.10", a: "192.168.55.11", b: "192.168.55.12",
       c: "192.168.55.13", dhcp_from: "192.168.55.150", dhcp_to: "192.168.55.189", dhcp: true, rtc_akku: false, tz: "Europe/Zurich" }) };
@@ -350,6 +354,7 @@
       await I18n.load(sel.value);
       W.lang = I18n.lang;
       I18n.apply();
+      document.title = t("admin.setup.doc_title");
       draw();
     });
     if (W.info?.done) W.done = W.info.done;

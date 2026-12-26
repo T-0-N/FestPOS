@@ -417,3 +417,27 @@ def test_tap_order_opens_its_details(server, browser, width, ansicht):  # noqa: 
     assert "Bestellungen seit dem Tagesabschluss" in page.inner_text("#detail-sheet .head")
     assert not errs, errs
     ctx.close()
+
+
+def test_failed_retry_after_lock_shows_outage(server, browser):  # noqa: F811
+    """R90: Nach einer Sperre (429) fragt die Anzeige wieder. Ist der Pi dann nicht erreichbar, steht der Ausfall-Text
+    statt weiter «Anmeldung gesperrt» mit Link zur Anmeldung."""
+    base, _c = server
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    calls = []
+
+    def answer(route):
+        calls.append(1)
+        if len(calls) == 1:
+            route.fulfill(status=429, headers={"Retry-After": "5"}, body="{}")
+        else:
+            route.abort()
+    page.route("**/api/status", answer)
+    page.goto(f"{base}/status.html")
+    _until(page, "document.body.classList.contains('offline') && !document.getElementById('alert-link').hidden")
+    locked = page.text_content("#alert-title")
+    _until(page, "document.getElementById('alert-link').hidden", timeout_ms=15000)
+    assert page.evaluate("document.body.classList.contains('offline')")
+    assert page.text_content("#alert-title") != locked
+    ctx.close()

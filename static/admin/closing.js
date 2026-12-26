@@ -1,5 +1,5 @@
 /* FestPOS – Verwaltung › Seite «Tagesabschluss»: Kassensturz, PDF/CSV, Prüfung, Protokoll. */
-import { $, api, can, chf, download, esc, fmtTime, guard, parsePrice, toast } from "./core.js";
+import { $, api, can, chf, download, esc, fmtTime, guard, localDay, parsePrice, toast } from "./core.js";
 import { watchForm } from "./savebar.js";
 import { PAY_OPTS, payName, pct, vatName, whoName } from "./ledger.js";
 import { page, RENDER, show } from "./shell.js";
@@ -356,7 +356,7 @@ function bindMwst() {
 }
 // T48: Paket für die Steuerprüfung – alle Aufzeichnungen eines Zeitraums als ZIP (nur Admin)
 function pruefCard() {
-  const today = new Date().toISOString().slice(0, 10), jan = `${today.slice(0, 4)}-01-01`;
+  const today = localDay(), jan = `${today.slice(0, 4)}-01-01`;
   return `<div class="card" id="pruefcard"><h3>${th("admin.pruefung.title")}</h3>
     <p class="hint">${th("admin.pruefung.hint")}</p>
     <div class="form"><label>${th("admin.pruefung.from")}<input name="von" type="date" value="${jan}"></label>
@@ -387,9 +387,9 @@ function bindPruef() {
     $("#sigkey-dl").addEventListener("click", () => download("/closings/signing-key?fmt=pem", "festpos-pruefschluessel.pem"));
   });
   $("#pruefliste-dl").addEventListener("click", () =>
-    download("/export/pruefliste.pdf", `festpos-pruefliste-${new Date().toISOString().slice(0, 10)}.pdf`));
+    download("/export/pruefliste.pdf", `festpos-pruefliste-${localDay()}.pdf`));
   $("#verfahren-dl").addEventListener("click", () =>
-    download("/export/verfahren.pdf", `festpos-verfahren-${new Date().toISOString().slice(0, 10)}.pdf`));
+    download("/export/verfahren.pdf", `festpos-verfahren-${localDay()}.pdf`));
 }
 function bindAcct() {
   const card = $("#acctcard");
@@ -476,13 +476,16 @@ const AUDIT_ACTIONS = {
   net_move_start: "admin.audit.a_net_move_start", net_move_switch: "admin.audit.a_net_move_switch",
   net_move_aborted: "admin.audit.a_net_move_aborted", net_move_back: "admin.audit.a_net_move_back",
   net_move_back_requested: "admin.audit.a_net_move_back_requested", net_move_done: "admin.audit.a_net_move_done",
-  net_move_ca_key: "admin.audit.a_net_move_ca_key", net_restore_moved: "admin.audit.a_net_restore_moved",
+  net_move_ca_key: "admin.audit.a_net_move_ca_key", net_move_ca_key_dropped: "admin.audit.a_net_move_ca_key_dropped", net_restore_moved: "admin.audit.a_net_restore_moved",
   net_gateway: "admin.audit.a_net_gateway",
+  system_power: "admin.audit.a_system_power", system_power_cancel: "admin.audit.a_system_power_cancel",
+  fully_command: "admin.audit.a_fully_command", fully_kiosk_pin: "admin.audit.a_fully_kiosk_pin",
+  fully_template: "admin.audit.a_fully_template", fully_provision: "admin.audit.a_fully_provision",
   card_write: "admin.audit.a_card_write", card_written: "admin.audit.a_card_written", card_failed: "admin.audit.a_card_failed",
   card_cancelled: "admin.audit.a_card_cancelled", device_pin: "admin.audit.a_device_pin",
   staff_add: "admin.audit.a_staff_add", staff_enrol: "admin.audit.a_staff_enrol", staff_approve: "admin.audit.a_staff_approve",
   staff_reject: "admin.audit.a_staff_reject", staff_login: "admin.audit.a_staff_login", staff_logout: "admin.audit.a_staff_logout",
-  staff_pin: "admin.audit.a_staff_pin", staff_block: "admin.audit.a_staff_block", staff_blocked: "admin.audit.a_staff_blocked",
+  staff_pin: "admin.audit.a_staff_pin", staff_code: "admin.audit.a_staff_code", staff_block: "admin.audit.a_staff_block", staff_blocked: "admin.audit.a_staff_blocked",
   staff_role: "admin.audit.a_staff_role", staff_edit: "admin.audit.a_staff_edit", staff_delete: "admin.audit.a_staff_delete",
   staff_delete_all: "admin.audit.a_staff_delete_all", staff_login_off: "admin.audit.a_staff_login_off",
   payrexx_paid: "admin.audit.a_payrexx_paid", payrexx_settings: "admin.audit.a_payrexx_settings",
@@ -492,14 +495,14 @@ const AUDIT_ACTIONS = {
   payrexx_late_open: "admin.audit.a_payrexx_late_open", payrexx_late_refund: "admin.audit.a_payrexx_late_refund",
   payrexx_late_book: "admin.audit.a_payrexx_late_book",
   payrexx_unclear: "admin.audit.a_payrexx_unclear",
-  payrexx_double: "admin.audit.a_payrexx_double",
+  payrexx_double: "admin.audit.a_payrexx_double", payrexx_tx_reused: "admin.audit.a_payrexx_tx_reused",
   payrexx_tap_install: "admin.audit.a_payrexx_tap_install",
   gast_paid: "admin.audit.a_gast_paid", gast_refund: "admin.audit.a_gast_refund",
   gast_refund_failed: "admin.audit.a_gast_refund_failed", gast_settings: "admin.audit.a_gast_settings",
   gast_refund_unclear: "admin.audit.a_gast_refund_unclear", gast_refund_retry: "admin.audit.a_gast_refund_retry",
   gast_refund_done: "admin.audit.a_gast_refund_done", gast_paid_late: "admin.audit.a_gast_paid_late",
   payrexx_cancel_admin: "admin.audit.a_payrexx_cancel_admin",
-  gast_unresolved: "admin.audit.a_gast_unresolved", order_rejected: "admin.audit.a_order_rejected",
+  gast_unresolved: "admin.audit.a_gast_unresolved", gast_refunded_ext: "admin.audit.a_gast_refunded_ext", order_rejected: "admin.audit.a_order_rejected",
   apk_from_stick: "admin.audit.a_apk_from_stick", fully_apk_upload: "admin.audit.a_fully_apk_upload",
   fully_apk_push: "admin.audit.a_fully_apk_push", fully_apk_push_one: "admin.audit.a_fully_apk_push_one",
   fully_apk_ok: "admin.audit.a_fully_apk_ok",
@@ -524,6 +527,21 @@ const AUDIT_ACTIONS = {
   sec_ssh: "admin.sec.k_ssh", sec_sudo: "admin.sec.k_sudo", sec_sudo_failed: "admin.sec.k_sudo_failed",
   sec_reboot: "admin.sec.k_reboot", sec_boot_changed: "admin.sec.k_boot_changed", sec_update_foreign: "admin.sec.k_update_foreign",
   sec_lockout: "admin.sec.k_lockout", firewall: "admin.audit.a_firewall",
+  // R99: Tickets, Freibillette, offene Tische, Gerätefunktionen u.a. – jede Aktion des Servers hat einen Text
+  bon_design: "admin.audit.a_bon_design", customer_display: "admin.audit.a_customer_display",
+  device_functions: "admin.audit.a_device_functions", free_block: "admin.audit.a_free_block", free_unblock: "admin.audit.a_free_unblock",
+  free_check: "admin.audit.a_free_check", free_create: "admin.audit.a_free_create", free_design: "admin.audit.a_free_design",
+  gast_tunnel_off: "admin.audit.a_gast_tunnel_off", invoice_reminder: "admin.audit.a_invoice_reminder",
+  logout_all: "admin.audit.a_logout_all", pickup: "admin.audit.a_pickup", tab_close: "admin.audit.a_tab_close",
+  tab_pay: "admin.audit.a_tab_pay", tab_pay_undo: "admin.audit.a_tab_pay_undo", tab_transfer: "admin.audit.a_tab_transfer",
+  tab_unpaid: "admin.audit.a_tab_unpaid", ticket_check: "admin.audit.a_ticket_check", ticket_cleanup: "admin.audit.a_ticket_cleanup",
+  ticket_import: "admin.audit.a_ticket_import", ticket_lock_auto: "admin.audit.a_ticket_lock_auto",
+  ticket_lock_note_ack: "admin.audit.a_ticket_lock_note_ack", ticket_release: "admin.audit.a_ticket_release",
+  ticket_res: "admin.audit.a_ticket_res", ticket_res_add: "admin.audit.a_ticket_res_add",
+  ticket_res_delete: "admin.audit.a_ticket_res_delete", ticket_show: "admin.audit.a_ticket_show",
+  ticket_show_add: "admin.audit.a_ticket_show_add", ticket_show_delete: "admin.audit.a_ticket_show_delete",
+  ticket_switch: "admin.audit.a_ticket_switch", ticket_template: "admin.audit.a_ticket_template", tickets: "admin.audit.a_tickets",
+  web_settings: "admin.audit.a_web_settings",
   season_archive: "admin.audit.a_season_archive", season_close: "admin.audit.a_season_close",
   kds_config: "admin.audit.a_kds_config", notice_ack: "admin.audit.a_notice_ack", pruefung_export: "admin.audit.a_pruefung_export",
   verfahren_pdf: "admin.audit.a_verfahren_pdf", vat_report: "admin.audit.a_vat_report",

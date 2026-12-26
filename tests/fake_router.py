@@ -39,7 +39,16 @@ NOSIM = {                         # echte Antwort eines LtAP mini LTE kit (2024)
 }
 
 
-def make_cert(cn: str = "festpos-router") -> tuple[str, str, str]:
+def load_pem(ctx: ssl.SSLContext, cert_pem: bytes, key_pem: bytes) -> None:
+    """Zertifikat und Schlüssel (PEM) in den SSL-Kontext laden. ssl braucht Dateien: nur kurz in einem eigenen
+    Temp-Ordner, der gleich wieder verschwindet (Review 2026-12, R132)."""
+    with tempfile.TemporaryDirectory(prefix="festpos-test-") as d:
+        (Path(d) / "c.pem").write_bytes(cert_pem)
+        (Path(d) / "k.pem").write_bytes(key_pem)
+        ctx.load_cert_chain(str(Path(d) / "c.pem"), str(Path(d) / "k.pem"))
+
+
+def make_cert(cn: str = "festpos-router") -> tuple[bytes, bytes, str]:
     """Selbst signiertes Zertifikat wie «/certificate sign» auf dem Router -> (cert.pem, key.pem, Fingerabdruck)."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
@@ -51,12 +60,10 @@ def make_cert(cn: str = "festpos-router") -> tuple[str, str, str]:
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now)
             .not_valid_after(now + dt.timedelta(days=3650)).sign(key, hashes.SHA256()))
-    d = Path(tempfile.mkdtemp())
-    (d / "c.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    (d / "k.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                                serialization.NoEncryption()))
     pin = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
-    return str(d / "c.pem"), str(d / "k.pem"), pin
+    return (cert.public_bytes(serialization.Encoding.PEM),
+            key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()),
+            pin)
 
 
 class FakeRouter:
@@ -79,7 +86,7 @@ class FakeRouter:
     def new_cert(self) -> None:
         """Router bekommt ein neues Zertifikat (oder ein anderes Gerät antwortet unter derselben Adresse)."""
         self.cert, self.key, self.pin = make_cert("anderes-geraet")
-        self.ctx.load_cert_chain(self.cert, self.key)
+        load_pem(self.ctx, self.cert, self.key)
 
     @property
     def authorized(self) -> list[bytes]:
@@ -138,7 +145,7 @@ class FakeRouter:
         self.ctx = None
         if self.mode != "http":
             self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            self.ctx.load_cert_chain(self.cert, self.key)
+            load_pem(self.ctx, self.cert, self.key)
         self.srv = self.loop.run_until_complete(asyncio.start_server(self._handle, self.host, self._port, ssl=self.ctx))
         self.port = self.srv.sockets[0].getsockname()[1]
         self.ready.set()

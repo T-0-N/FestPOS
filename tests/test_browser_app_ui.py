@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 
 from tests.test_browser_p4 import AUTH, _open_table, _phone, _start, _watch, browser  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_receipt import _until  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +45,7 @@ def test_tap_outside_options_follows_setting(server, browser):  # noqa: F811
     # nichts tun: nur «Abbrechen» schliesst
     c.put("/api/admin/settings", auth=AUTH, json={"options_outside": "ignore"})
     page.evaluate("loadBoot()")
-    page.wait_for_function("() => S.boot.options_outside === 'ignore'")
+    _until(page, "S.boot.options_outside === 'ignore'", 30000)
     _kaffee(page)
     _outside(page)
     _outside(page)
@@ -57,7 +58,7 @@ def test_tap_outside_options_follows_setting(server, browser):  # noqa: F811
     # schliessen wie bisher
     c.put("/api/admin/settings", auth=AUTH, json={"options_outside": "close"})
     page.evaluate("loadBoot()")
-    page.wait_for_function("() => S.boot.options_outside === 'close'")
+    _until(page, "S.boot.options_outside === 'close'", 30000)
     _kaffee(page)
     _outside(page)
     page.wait_for_selector(".sheet", state="detached")

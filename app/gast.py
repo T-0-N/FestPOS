@@ -307,12 +307,27 @@ def check(row: dict, force: bool = False) -> dict:
             _late_paid(row, st["transaction"], st["method"])
         else:
             paid(row, st["transaction"], st["method"])
+    elif st["status"] == "refunded":
+        _refunded_outside(row, st)
     elif st["status"] in px.FAILED:
         rt.store.execute("UPDATE gast_orders SET status='cancelled', reason=? WHERE id=? AND status='waiting'",
                          (st["status"], row["id"]))
-    elif row["reason"] == "guest":
+    elif row["reason"] == "guest" and st["status"] != "authorized":   # Buchung folgt: nicht abbrechen (R8)
         _cancel_now(row, "guest")
     return _row_token(row["token"])
+
+
+def _refunded_outside(row: dict, st: dict) -> None:
+    """R8: Payrexx meldet die Zahlung als zurückerstattet bzw. zurückgebucht, bevor FestPOS sie als bezahlt sah (z.B.
+    im Payrexx-Konto erstattet): keine Bestellung, abbrechen und im Protokoll zeigen – nachprüfen im Payrexx-Konto."""
+    # Transaktion merken (Geld floss: cleanup lässt die Zeile stehen); Abbruch und Protokoll gehen zusammen durch
+    rt.store.batch([
+        ("UPDATE gast_orders SET status='cancelled', reason='refunded_ext', cancelled_at=?, "
+         "transaction_id=COALESCE(transaction_id, ?) "
+         "WHERE id=? AND status IN ('waiting','cancelled') AND COALESCE(reason,'')<>'refunded_ext'",
+         (now_iso(), st.get("transaction") or None, row["id"])),
+        lb.audit_if_changed_stmt("online", "gast_refunded_ext", gast=row["id"], table=row["table_label"],
+                                 amount=row["amount_cents"], transaction=st.get("transaction"))], transaction=True)
 
 
 def _cancel_now(row: dict, reason: str) -> None:
@@ -594,7 +609,8 @@ def cleanup(now: float | None = None) -> int:
     t0 = datetime.fromtimestamp(time.time() if now is None else now)
     dead = (t0 - timedelta(seconds=KEEP_DEAD_S)).strftime("%Y-%m-%dT%H:%M:%S")
     cancelled = (t0 - timedelta(seconds=KEEP_CANCELLED_S)).strftime("%Y-%m-%dT%H:%M:%S")
-    where = ("transaction_id IS NULL AND order_id IS NULL AND ((status IN ('new','error') AND created_at < ?) OR "
+    where = ("transaction_id IS NULL AND order_id IS NULL AND COALESCE(reason,'')<>'refunded_ext' AND "
+             "((status IN ('new','error') AND created_at < ?) OR "
              "(status='cancelled' AND COALESCE(cancelled_at, created_at) < ?)) AND NOT EXISTS (SELECT 1 FROM gast_refunds r WHERE "
              "r.gast_id=gast_orders.id)")
     if not rt.store.scalar(f"SELECT COUNT(*) FROM gast_orders WHERE {where}", (dead, cancelled)):
@@ -631,6 +647,10 @@ def tick() -> None:
                                 lb.audit_stmt("online", "gast_unresolved", gast=r["id"], amount=r["amount_cents"])])
         elif st["status"] in px.PAID:
             (_late_paid if r["reason"] == "guest" else paid)(r, st["transaction"], st["method"])
+        elif st["status"] == "refunded":
+            _refunded_outside(r, st)
+        elif st["status"] == "authorized" and age < LATE_S:     # R8: Karte belastet, Buchung folgt – weiter warten
+            continue
         else:
             _cancel_now(r, "guest" if r["reason"] == "guest" else "expired")
     # von FestPOS abgebrochen (Gast, Ablauf), aber doch noch bezahlt? (Gast zahlte im letzten Moment). Hat Payrexx
@@ -643,6 +663,8 @@ def tick() -> None:
         st = _ask(r)
         if st and st["status"] in px.PAID:
             _late_paid(r, st["transaction"], st["method"])
+        elif st and st["status"] == "refunded":          # doch bezahlt und schon wieder erstattet: nur zeigen (R8)
+            _refunded_outside(r, st)
     for r in rt.store.query("SELECT * FROM gast_orders WHERE status='paid'"):
         if now - (_epoch(r["paid_at"]) or now) <= 120:
             continue
@@ -787,8 +809,18 @@ async def get_settings():
 
 @admin_router.put("/gast")
 async def put_settings(b: SettingsIn, request: Request):
-    vals = {"gast_open": "1" if b.open else "0", "gast_domain": b.domain.strip().lower(),
-            "gast_max_cents": str(b.max_cents), "gast_refund_min": str(b.refund_min), "gast_instance": b.instance}
+    # Review 2026-12, R71: wohin die Gäste bezahlen (Payrexx-Instanz, -Schlüssel, Adresse) und über welchen Tunnel die
+    # Seite erreichbar ist, nur mit frischer Bestätigung – eine offen gelassene Verwaltung genügt sonst, um Zahlungen
+    # auf ein fremdes Konto zu lenken. Nur Ein/Aus und Beträge ändern: ohne Bestätigung.
+    from .core import current_user, session_confirmed
+    cur = await db(config)
+    moved = bool(b.key) or bool(b.tunnel) or b.instance != cur["instance"] or b.domain.strip().lower() != cur["domain"]
+    confirmed = session_confirmed(request, current_user(request) or {})
+    if moved and not confirmed:
+        raise HTTPException(428, {"code": "confirm_needed", "text": t("err.login.confirm_needed")})
+    vals = {"gast_open": "1" if b.open else "0", "gast_max_cents": str(b.max_cents), "gast_refund_min": str(b.refund_min)}
+    if confirmed:       # ohne Bestätigung Ziel nicht schreiben: sonst stellte ein veralteter Stand ein neueres Ziel zurück
+        vals |= {"gast_domain": b.domain.strip().lower(), "gast_instance": b.instance}
     if b.key:
         vals["gast_key_enc"] = px.seal(b.key.strip())
     if b.tunnel:
@@ -890,12 +922,21 @@ async def refund_order(gid: int, b: RefundIn, request: Request):
         waiting = rt.store.scalar("SELECT COUNT(*) FROM gast_refunds WHERE gast_id=? AND status='open'", (gid,))
         if row["amount_cents"] - _reserved(gid) <= 0 and not failed and not waiting:
             raise HTTPException(409, t("err.gast.refunded"))
+        closed = row["order_id"] and rt.store.scalar("SELECT closing_id FROM orders WHERE id=?", (row["order_id"],))
+        amount = b.amount_cents
+        if amount is not None and amount >= row["amount_cents"] - _reserved(gid):
+            amount = None                                                # so viel wie noch offen: alles zurück
+        # Review 2026-12, R44: Teilbetrag einer Bestellung, die noch in keinem Abschluss ist, nur über ein Storno der
+        # Positionen (das erstattet selbst zurück) – sonst ginge Geld zurück, ohne dass Umsatz und MWST sinken. Nach
+        # dem Abschluss bucht late_refund_stmts eine Korrektur. Online-Bestellung ohne Bestellung: nichts zu buchen.
+        # Vor dem Wiederholen gescheiterter Aufträge: eine abgelehnte Anfrage ändert nichts.
+        if row["order_id"] and amount is not None and not closed:
+            raise HTTPException(409, t("err.gast.partial_open"))
         if failed:
             rt.store.batch([("UPDATE gast_refunds SET status='open', error=NULL WHERE gast_id=? AND status='failed'",
                              (gid,)), *sync_stmts(gid),
                             lb.audit_stmt(actor, "gast_refund_retry", gast=gid)])
-        closed = row["order_id"] and rt.store.scalar("SELECT closing_id FROM orders WHERE id=?", (row["order_id"],))
-        if row["order_id"] and b.amount_cents is None and not closed:
+        if row["order_id"] and amount is None and not closed:
             try:                                                         # legt den Auftrag im selben Batch an (T37)
                 ledger.cancel(rt.store, order_id=row["order_id"], lines=None, reason="other",
                               note=t("srv.gast.refund_note"), by_user=actor, client_uuid=f"gast-rf-{gid}")
@@ -903,7 +944,7 @@ async def refund_order(gid: int, b: RefundIn, request: Request):
                 if str(e) != t("err.ledger.nothing_left"):              # nur «schon ganz storniert» ist in Ordnung
                     raise HTTPException(409, str(e)) from None
         left = row["amount_cents"] - _reserved(gid)
-        want = left if b.amount_cents is None else min(b.amount_cents, left)
+        want = left if amount is None else min(amount, left)
         if want > 0:
             key = f"admin:{secrets.token_hex(8)}"
             if not closed:

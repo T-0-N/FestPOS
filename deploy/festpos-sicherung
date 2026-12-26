@@ -40,7 +40,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True                         # nichts als root in /opt/festpos schreiben
 DEST = Path(os.environ.get("FESTPOS_DEST", "/opt/festpos"))
 sys.path.insert(0, os.environ.get("FESTPOS_RELEASE_LIB", str(DEST)))
-from app import backup, secretbox  # noqa: E402  (gehört root wie dieses Programm)
+from app import apk_sig, backup, secretbox, usbstick  # noqa: E402  (gehört root wie dieses Programm)
 from app.version import APP_VERSION  # noqa: E402
 
 QUELLE = os.environ.get("FESTPOS_SICHERUNG_QUELLE", "http://127.0.0.1:4001/db/backup")   # rqlite (nur lokal)
@@ -251,6 +251,9 @@ def apk_from(folder: Path) -> bool:
     info = apk_info(folder)
     if not info or apk_checksum(folder / "fully.apk") != info.get("checksum"):
         return False
+    if not apk_sig.signed_by(folder / "fully.apk", apk_sig.FULLY_CERTS):     # R34: nur vom Herausgeber von Fully
+        print("Fully-APK auf dem Stick ist nicht vom Herausgeber von Fully signiert – nicht geholt", file=sys.stderr)
+        return False
     try:
         with als_dienst():
             APK_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -277,13 +280,14 @@ def write_into(folder: Path, data: bytes, now: float, password: str | None = Non
         tmp.unlink(missing_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
         try:
-            os.write(fd, data)
+            usbstick.write_all(fd, data)
             os.fsync(fd)
         finally:
             os.close(fd)
-        if password is not None:
+        if password is not None:                         # R33: vom Stick zurücklesen, nicht aus dem Zwischenspeicher
             try:
-                ok = tmp.read_bytes() == data and "festpos.sqlite" in backup.unpack(data, password)
+                back = usbstick.read_back(tmp)
+                ok = back == data and "festpos.sqlite" in backup.unpack(back, password)
             except (OSError, ValueError):
                 ok = False
             if not ok:
@@ -330,8 +334,9 @@ def mounts() -> list[tuple[str, str]]:
         return []
 
 
-def on_stick(fn) -> dict | None:
-    """Ersten Stick mit dem Ordner suchen, einbinden, fn(Ordner) aufrufen -> dessen Ergebnis (None: kein Stick)."""
+def on_stick(fn, writes: bool = True) -> dict | None:
+    """Ersten Stick mit dem Ordner suchen, einbinden, fn(Ordner) aufrufen -> dessen Ergebnis (None: kein Stick).
+    writes: Lässt sich der Stick danach nicht leeren oder aushängen, gilt die Sicherung nicht (Fehler, R33)."""
     for dev in candidates():
         fs = subprocess.run(["blkid", "-o", "value", "-s", "TYPE", f"/dev/{dev}"], capture_output=True, text=True,
                             timeout=20).stdout.strip()
@@ -344,19 +349,20 @@ def on_stick(fn) -> dict | None:
         if r.returncode != 0:
             mnt.rmdir()
             continue
+        done = False
         try:
             folder = mnt / backup.STICK_DIR
             if not folder.is_dir() or folder.is_symlink():
                 continue
             res = fn(folder)
-            if res is not None:
+            done = res is not None
+            if done:
                 return {**res, "device": dev}
         finally:
-            subprocess.run(["umount", str(mnt)], capture_output=True, timeout=60)
             try:
-                mnt.rmdir()
-            except OSError:
-                subprocess.run(["umount", "-l", str(mnt)], capture_output=True, timeout=20)
+                usbstick.detach(mnt, report=writes and done)
+            except usbstick.StickError as e:
+                raise Fehler("write" if e.step == "sync" else "mount", str(e)) from None
     return None
 
 
@@ -378,7 +384,7 @@ def apk_holen(target) -> int:
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        res = on_stick(lambda folder: {} if apk_from(folder) else None)
+        res = on_stick(lambda folder: {} if apk_from(folder) else None, writes=False)
     print("Fully-APK vom Stick geholt" if res is not None else "Keine gültige fully.apk auf einem Stick gefunden")
     return 0 if res is not None else 3
 

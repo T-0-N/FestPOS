@@ -1,7 +1,7 @@
 /* FestPOS – Verwaltung › Wartung › Sicherung (T8): Prüfliste nach dem Einspielen, Sicherungs-Passwort (anzeigen,
    drucken A4 und Bon), Sicherung herunterladen und einspielen – immer verschlüsselt. Server: app/maintenance.py,
    app/restore_check.py. Die Prüfliste wird alle 15 s neu gerechnet, solange die Seite offen ist. */
-import { $, api, errLabel, esc, guard, piName, toast } from "./core.js";
+import { $, api, boxBusy, errLabel, esc, guard, piName, toast } from "./core.js";
 import { page } from "./shell.js";
 
 let BK = { pw: null, check: null, printers: [], file: null, needPw: false };
@@ -21,7 +21,12 @@ export async function backupInit() {
     if (page !== "maint" || !$("#bk-check") || document.hidden) { if (page !== "maint") clearInterval(timer); return; }
     BK.check = await api("GET", "/restore-check").catch(() => BK.check);
     const box = $("#bk-check");
-    if (box && BK.check?.active) box.outerHTML = checkCard(BK.check);
+    if (!box || !BK.check?.active || boxBusy(box, false)) return;       // R103: Text und Datei bleiben stehen
+    const ticked = [...box.querySelectorAll("[data-bk-man]")].filter((x) => x.checked).map((x) => x.dataset.bkMan);
+    const focus = box.contains(document.activeElement) ? document.activeElement.dataset?.bkMan : undefined;
+    box.outerHTML = checkCard(BK.check);                                  // abgehakte Punkte und Fokus wieder setzen
+    ticked.forEach((id) => { const x = $(`#bk-check [data-bk-man="${id}"]`); if (x) x.checked = true; });
+    if (focus !== undefined) $(`#bk-check [data-bk-man="${focus}"]`)?.focus();
   }, 15000);
 }
 
@@ -110,6 +115,7 @@ const MANUAL = {
     `${th("admin.restore.m_test_sub")} <a href="#pos/app" data-page="pos/app">${th("admin.restore.m_test_link")}</a>`],
   m_orders: (m) => [t("admin.restore.m_orders", { at: m.backup_at ? I18n.fmtTime(m.backup_at * 1000) : "–" }), th("admin.restore.m_orders_sub")],
   m_try: () => [t("admin.restore.m_try"), ""],
+  m_payrexx: (m) => [t("admin.restore.m_payrexx", { at: m.backup_at ? I18n.fmtTime(m.backup_at * 1000) : "–" }), th("admin.restore.m_payrexx_sub")],
   m_new: () => [t("admin.restore.m_new"), th("admin.restore.m_new_sub")],
 };
 

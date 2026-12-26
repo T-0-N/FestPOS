@@ -8,6 +8,279 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+## [1.3.0]
+
+### Beim Update beachten
+- **Geräte-CA muss da sein:** Fehlt `device-ca.crt` auf einem Pi, nimmt er nach dem Update keine Bestellungen mehr an
+  (bisher bestellte dann jedes Gerät im WLAN). Vor dem Fest in der Übersicht prüfen, dass «Bestellen gesperrt» nicht
+  rot steht; wer bewusst ohne Gerätezertifikate arbeitet, setzt `PHONE_CERTS=0` in `festpos.conf`.
+- **Personen ohne PIN** brauchen für die erste PIN einen Start-Code aus der Verwaltung (Personal) oder vom Handheld
+  der Festleitung.
+- **Persönliche Anmeldung:** Ist die Anmeldung am Handheld nicht mehr gültig, fragt es bei offenen Tischen,
+  Ticketkasse, Storno, Kartenzahlung usw. zuerst wieder nach der PIN.
+
+### Neu
+- **Abrechnung von Payrexx einlesen:** Im Kassensturz lässt sich neben Karte und TWINT auch der Payrexx-Export (CSV)
+  einlesen. Zugeordnet wird zuerst über Transaktionsnummer oder Referenz «FestPOS-…», dann nach Betrag und Zeit; eine
+  Kartenzahlung, die nur in der Kasse steht (auch «von Hand bestätigt»), fällt so auf. Status «bestätigt» bzw.
+  «confirmed» zählt jetzt als erfolgreich.
+- **Fingerabdruck des Projekt-Schlüssels:** `tools/image_pruefen.py` zeigt den Fingerabdruck des Schlüssels, mit dem
+  es prüft; README, SECURITY.md und jeder Release-Text nennen ihn, damit er sich auf einem zweiten Weg vergleichen lässt.
+- **Kurzanleitung neu:** mit Bildern der aktuellen Bestell-App und Verwaltung (Tisch, Kasse mit Teilen und Einzeln,
+  offener Tisch, Verlauf und Storno; Übersicht, Produkte, Tagesabschluss).
+
+### Geändert
+- **Bausteine aktualisiert:** Webserver (FastAPI, Starlette, Uvicorn), PDF-Erzeugung (ReportLab) und Test-Werkzeuge.
+- **Code:** Bestellung anlegen, Storno und Bondruck in kleinere Schritte aufgeteilt, ohne geändertes Verhalten.
+- **Geräte-CA fehlt:** Fehlt `device-ca.crt`, sperrt der Pi das Bestellen, statt es ohne Gerätezertifikat jedem Gerät
+  im WLAN zu erlauben. Verwaltung und Statusanzeige laufen weiter und zeigen den Grund; auf den Handhelds steht oben
+  rechts rot «Gesperrt» statt «Offline» (die WLAN-Hilfe verbindet dann nicht neu), die Bestellungen bleiben im
+  Ausgang. Bewusst ohne Gerätezertifikate: `PHONE_CERTS=0` in `festpos.conf`.
+- **Test-Werkzeuge mit Prüfsummen:** Unter Linux und in der CI kommen pytest, ruff, mypy, Playwright usw. aus
+  `requirements-dev-linux.txt` (mit Prüfsummen, `tools/pin-requirements.py --dev`); Windows und macOS weiter mit
+  `requirements-dev.txt`.
+- **Testabdeckung:** `tools/abdeckung.py` misst auf Wunsch Python mit den Root-Helfern (die Tests starten sie über
+  `sys.executable`) und das JavaScript aus den Browser-Tests (Chromium) und zeigt pro Datei, was nie lief.
+  `festpos-zuruecksetzen` hat Tests (Testwurzel statt root).
+- **Doku:** Querverweise auf Abschnitte werden in `tools/check.sh` geprüft («Doku-Verweise»); die Projektstruktur im
+  README nennt jede Datei in `app/` und `deploy/`. `docs/backup-restore.md` passt zu den heutigen Menüs, zur
+  Verschlüsselung mit Schlüssel im Chip und zum Abgleich der Payrexx-Zahlungen nach dem Einspielen. Hinweise, wo die
+  Doku mehr versprach als die Anlage hält (Gerätezertifikat fehlt, Storno am offenen Tisch, Ticket-Tageswahl,
+  Zurücksetzen), sind präzisiert.
+- **Preisliste-Vorlage:** Es gibt nur noch `static/preisliste-vorlage.csv` (Verwaltung › Produkte › Import & Export);
+  das Beispiel im README zeigt alle Spalten.
+- **SD-Karte messen:** `sd-messung.py` wird mit dem Update installiert (`/opt/festpos/deploy/sd-messung.py`).
+- **Alles zurücksetzen:** `festpos-zuruecksetzen` liegt mit `make-certs.sh` in der installierten Version
+  (`sudo bash /opt/festpos/deploy/festpos-zuruecksetzen`, auch nach einer Image-Installation); die neuen Zertifikate
+  entstehen in `~/festpos-tls/`. Router, DNS, Zeitserver, Zeitzone, DHCP- und Internet-Einstellungen bleiben erhalten;
+  Tunnel-Token und `PHONE_CERTS` bewusst nicht – das sagt jetzt auch der Hinweis vor dem Bestätigen.
+- **Betriebssystem «Mit Internet holen»:** Verwaltung und ANLEITUNG sagen, dass von Raspberry Pi auch Funktions-Updates
+  (Chromium, Firmware, Kernel) kommen – darum nicht kurz vor einem Anlass.
+- **Härtung:** rqlite läuft mit denselben systemd-Schutzeinstellungen wie FestPOS; der Browser der Statusanzeige am Pi
+  erreicht rqlite nicht mehr (Firewall). `setup.sh --image` gibt es nur noch im Image-Bau (pi-gen).
+- **Prüfungen:** `tools/check.sh` prüft alle Python-Skripte unter `deploy/` (am Shebang erkannt) und das JavaScript
+  der Gästeseite; der Android-Bau läuft nur noch bei Pull Requests und auf `main`; der Release-Workflow verändert
+  einen schon veröffentlichten Release nie.
+
+### Behoben
+- **USB-Stick:** Lässt sich der Stick nach dem Schreiben nicht fertig schreiben oder nicht aushängen, gilt die
+  automatische Sicherung als gescheitert, das Saison-Archiv nicht als bestätigt und `ca.key` nicht als gespeichert.
+  Bisher blieb ein solcher Fehler still.
+- **Zeitpreise ohne Netz:** Eine Bestellung, die ohne Verbindung erfasst und später gesendet wurde, bekommt den Preis
+  zur Zeit der Erfassung (bis 2 Stunden zurück), nicht den beim Nachsenden – eine Happy Hour gilt also, wenn sie beim
+  Bestellen galt. Die Verzögerung misst das Handy selbst; eine falsch gestellte Handy-Uhr ändert den Preis nicht.
+- **Papier leer:** Meldet ein Drucker «Papier leer», werden die Bons, die er in den 30 Sekunden davor bekam, «unklar»
+  (Verwaltung › Druckaufträge: nachdrucken oder erledigt) – sie können halb gedruckt sein. Quittungen nicht.
+- **Gemeinsame Einstellungen:** Geräteliste, Stand des MAC-Wechsels und Verteilung der Fully-APK werden nur noch
+  geschrieben, wenn sie seit dem Lesen niemand geändert hat – zwei Pi oder Pi und Verwaltung überschreiben sich nicht
+  mehr (z. B. ging ein «Alte MAC behalten» verloren). Die Verwaltung meldet dann «Inzwischen hat jemand anderes hier
+  etwas geändert». Ein Handy löschen nimmt nur noch seinen Eintrag weg.
+- **PDFs:** «č», «ş», «ł», «ő» in Namen erscheinen in allen PDFs (auch im Kassenbuch) statt als schwarzes Kästchen.
+  Die QR-Rechnung bleibt bei der vorgeschriebenen Helvetica und schreibt solche Zeichen um («Čapek» → «Capek»).
+- **Weniger Schreiblast:** Die Gästeanzeige speichert den Warenkorb höchstens alle 2 Sekunden (Bezahlen und Rückgeld
+  sofort); beim Start schreibt FestPOS das Datenbankschema nur, wenn sich die Version geändert hat.
+- **Drucker-Netz:** Haben zwei Pi im FestPOS-Netz dieselbe letzte Zahl (Netz grösser als /24, z.B. 10.0.1.11 und
+  10.0.2.11), lässt sich das Drucker-Netz nicht einschalten – sonst bekämen sie dort dieselbe Adresse.
+- **Saison-Archiv:** Die Verwaltung zeigt, auf welchem Pi ein offenes Archiv liegt, wenn sie inzwischen auf einem
+  anderen Pi läuft; ein dort neu erstelltes Archiv ersetzt es, und der erste Pi löscht seines selbst. «SD-Karte
+  schreiben» kopiert das Archiv nicht mehr mit.
+- **Netz umziehen:** Der neue `ca.key` wird mit «Zurück ins alte Netz» gleich gelöscht, nach einem Abbruch durch die
+  Pi beim nächsten Durchlauf, ohne Herunterladen 30 Tage nach der Übergangszeit (die Verwaltung nennt das Datum).
+  Sicherungen nehmen ihn nicht mehr mit. Nach einem Abbruch sagt die Verwaltung, dass die neue CA auf den Handhelds
+  bleibt, ohne Schlüssel aber nichts mehr unterschreiben kann.
+- **Auswertung:** Der Festtag beginnt wie überall um 6 Uhr – ein Abschluss nach Mitternacht zählt zum Vorabend, «pro
+  Festtag» und der Einkaufsvorschlag stimmen wieder. Produktnamen im Einkaufs-CSV mit Formel-Schutz.
+- **Saalplan fürs Ticketing:** Reservierte oder verkaufte Plätze einer kommenden Vorstellung lassen sich nicht mehr
+  entfernen, der Plan nicht löschen (Meldung mit den Vorstellungen) – auch Tische nicht aus dem Plan nehmen oder in
+  einen anderen Bereich verschieben.
+- **Protokoll:** Herunterfahren und Neustart (auch Abbrechen), Befehle an die Handhelds (Kiosk entsperren …),
+  Kiosk-PIN, Fully-Vorlage und Einstellungen fürs Einrichten stehen im Protokoll – ohne die geheimen Werte.
+- **Uhr von einem anderen Pi:** Lässt sie sich nicht stellen, versucht der Pi es mit wachsender Pause (bis 1 Stunde)
+  und protokolliert nur den ersten Fehlschlag, nicht jede Minute.
+- **Prüfliste nach dem Einspielen:** Mit Payrexx erinnert sie an den Abgleich seit dem Sicherungszeitpunkt.
+- **FestPOS Tap:** Als lokale Adresse gilt nur noch eine private IPv4-Adresse in Ziffern oder `festpos.local`
+  (`https://10.example.com` galt vorher auch). Ein ungültiger Aufruf und ein nicht gemeldetes Ergebnis schliessen die
+  App nicht mehr still, sondern sagen, dass die Zahlung in FestPOS zu prüfen ist. Neu auf Rumantsch.
+- **Kartenpaket:** Das ZIP mit allen Schlüsseln wird nach dem Herunterladen gleich gelöscht, nicht erst Minuten später.
+- **Root-Helfer:** Ein Auftrag mit unerwartetem Aufbau bekommt eine Antwort, und die übrigen laufen weiter
+  (`festpos-wiederherstellen`). `festpos-netz` prüft beim Netz-Umzug VIP, Pi und DHCP-Bereich nochmals selbst.
+  `festpos-krypt` bleibt beim Umstellen nicht mehr an einer FIFO unter `/var/lib/festpos` hängen.
+- **Sicherung einspielen:** Anzahl und Gesamtgrösse der Einträge sind begrenzt (nicht nur jede Datei).
+- **Gästeseite:** Ein kurzer WLAN-Aussetzer beim Warten auf die Zahlung lässt den Stand stehen (mit Hinweis) und
+  fragt weiter, statt «offline» zu zeigen und aufzuhören.
+- **Küchenmonitor ohne Station in der Adresse** und **Statusanzeige am PC nach einer Sperre:** fragen wieder nach,
+  sobald der Pi erreichbar bzw. die Sperre vorbei ist.
+- **Handheld neu starten:** die Warnung zählt auch die Warenkörbe der angemeldeten Personen.
+- **Ticketing:** der Festtag beginnt wie auf dem Server um 6 Uhr – die gewählte Vorstellung gilt über Mitternacht weiter.
+- **Ersteinrichtung:** Prüffehler erscheinen als Text statt «[object Object]»; Titel und Zusammenfassung in der
+  gewählten Sprache.
+- **Texte in der gewählten Sprache** statt fest auf Deutsch: Beispieldaten der Bon-Vorschau, Tisch-QR-PDF ohne
+  Tische, Meldungen beim Stellen der Uhr, beim Holen des Updates und beim Kopieren der Fully-APK, Geräterolle
+  «Statusanzeige» in der Verfahrensdokumentation, Sprache der einfachen Statusanzeige.
+- **Dunkle Darstellung:** Hinweis «später», Schalter und Hover in der Verwaltung haben eine dunkle Variante.
+- **Abmelden in der Verwaltung:** sperrt die Anmeldung auch auf dem Server – ein kopiertes Token gilt danach nicht mehr.
+- **Anfragen über Cloudflare:** werden vor jeder Anmeldung abgewiesen.
+- **Monitor-Takt:** scheitert ein Schritt (z.B. Datenbank kurz weg), laufen die übrigen trotzdem – auch der Netz-Umzug.
+- **Notfall-Login:** eine unlesbare Absender-Adresse gilt nicht mehr als lokal.
+- **Küchenmonitor:** «Wieder offen» löscht nur das Häkchen der eigenen Station.
+- **Gerätezertifikate:** gelten ab Beginn der CA – lief die Uhr beim Ausstellen vor, gehen sie nach dem Zurückstellen
+  trotzdem.
+- **Handy umbenennen:** geht auch, wenn seine unveränderte IP inzwischen als reserviert gilt.
+- **Rechnungen:** kein Gutschein mehr auf eine Bestellung, die schon auf Rechnung ist (sonst doppelt verrechnet);
+  ändert sich die Bestellung beim Erstellen (Storno, Teilzahlung), entsteht keine Rechnung mit altem Betrag; Zeichen,
+  die nicht in den QR-Code passen (Emojis, andere Schriften), werden beim Erfassen abgewiesen. Der Abgleich mit
+  camt.054 zählt Teilzahlungen auf dieselbe Referenz zusammen und doppelte Buchungen nur einmal.
+- **Abrechnung Karte/TWINT:** Spalten wie «Amount paid» gelten als Betrag; grosse Dateien halten den Server nicht mehr auf.
+- **Freibillett für eine Vorstellung:** gilt an einem Tag mit zwei Vorstellungen nur für die eigene.
+- **Offener Tisch:** Trinkgeld, wenn schon alles bezahlt ist, geht nicht mehr still verloren (Hinweis); «Mehr»
+  (Gutschein, Eigenverbrauch) erscheint beim Abrechnen nicht mehr, weil beides am Tisch nicht geht. «Einzeln» mit
+  Karte über Payrexx bucht den belasteten Betrag (nicht auf 5 Rappen gerundet).
+- **Verlauf am Handy:** eine Bestellung mit Total 0 ohne Storno gilt nicht mehr als «storniert».
+- **Online-Bestellung (Payrexx):** Eine Zahlung, die bei Payrexx schon (teilweise) zurückerstattet oder zurückgebucht
+  war, galt als bezahlt und ergab eine Bestellung. Jetzt zählt nur eine bestätigte Transaktion; eine zurückerstattete
+  steht im Protokoll, eine erst reservierte (authorized) wird nicht abgebrochen.
+- **USB-Stick:** Saison-Archiv und automatische Sicherung werden vom Stick zurückgelesen, nicht aus dem
+  Zwischenspeicher des Pi; Schreibfehler beim Leeren auf den Stick gelten als Fehler.
+- **Anlage übergeben:** löscht auch Kundenanzeige, Storno-Codes der Tickets, den Stand der Küchenmonitore und ein
+  nicht bestätigtes Saison-Archiv auf dem Pi; das Sicherungs-Passwort ist danach neu. Protokoll und Anleitung erinnern
+  an den USB-Stick mit den Sicherungen des bisherigen Veranstalters.
+- **Einlass – Ticket für einen anderen Tag:** wird nicht mehr still entwertet. Das Handheld zeigt «nicht entwertet»
+  und lässt erst mit **Trotzdem einlassen** ein.
+- **Uhr stellen:** vor die letzte Bestellung oder mehr als einen Tag Sprung nur mit Bestätigung.
+- **Feste IP eines Handys:** Adressen ausserhalb des FestPOS-Netzes, des Servers (VIP), eines Pi, Druckers oder
+  Routers und doppelte werden abgewiesen – ein Tippfehler nahm sonst allen Handys den Server.
+- **Menüs:** Auswahl mit Produktnamen über 30 Zeichen findet ihren Bestandteil wieder (sonst fehlte der Bon für die
+  Küche). Optionen werden beim Speichern nicht mehr still gekürzt, sondern mit Meldung abgelehnt (höchstens 8 Gruppen,
+  16 Auswahlen, 40 Zeichen); ein Produkt-Import ohne Spalte «optionen» lässt die Auswahl eines Menüs stehen.
+- **Uploads über 1 MB:** Saison-Archiv prüfen, Logo, Bilder der Gästeseite und des Freibilletts sowie der Ticket-Import
+  scheiterten mit «zu gross».
+- **Küchenmonitor:** Erledigt/Zurück hielt bei der Anmeldeprüfung kurz den ganzen Server auf.
+- **Fully-APK nur vom Herausgeber:** Der Pi nimmt eine Fully-APK nur noch an, wenn sie mit dem Zertifikat des
+  Herausgebers von Fully Kiosk signiert ist – beim Hochladen, beim Kopieren von einem anderen Pi und vom Stick.
+  Vorher genügte der Paketname; eine fremde App mit diesem Namen wäre beim Einrichten als Geräteinhaber auf jedes
+  Handheld gekommen. Die Karte Fully-App zeigt die Signatur.
+- **«FestPOS Tap» nur signiert:** Die APK muss signiert sein; das Zertifikat der ersten gilt danach. Eine APK mit
+  anderem Zertifikat übernimmt die Verwaltung nur nach Rückfrage (beide Fingerabdrücke). Hochladen von Fully-APK und
+  «FestPOS Tap» verlangt jetzt die Bestätigung mit Passwort.
+- **Kiosk-PIN und Volumenlizenz nicht mehr unverschlüsselt:** Beim Einrichten mit QR-Code stehen sie nicht mehr in der
+  Einstellungsdatei (die unverschlüsselt durchs WLAN geht); die Schritte «Vorlage» und «Lizenz» setzen sie über
+  HTTPS.
+- **Schlüssel für `cloudflared`:** Der Schlüssel der Paketquelle von Cloudflare kommt jetzt mit dem signierten
+  Update-Paket, und der Pi prüft seinen Fingerabdruck – auch, wenn er ihn ausnahmsweise von Cloudflare holt.
+- **Storno nach der Zahlung:** Ein Teil-Storno einer Bestellung mit mehreren Zahlarten zählt im Abschluss zuerst gegen
+  das Bargeld, dann gegen Karte usw.; ein eingelöster Gutschein zuletzt (bisher anteilig – der Gutschein war verbraucht,
+  der Abschluss rechnete trotzdem einen Teil davon zurück).
+- **Depot-Rückgabe stornieren:** Eine verrechnete Depot-Rückgabe allein (negativer Storno) oder nur die Produkte
+  daneben (Total negativ) lassen sich nicht mehr stornieren – nur alles zusammen.
+- **Storno am Handheld bei offenen Tischen:** Eine Bestellung eines offenen Tisches lässt sich nur noch am Tisch
+  stornieren (dort gelten «Einzeln» bezahlt und «nie mehr als offen»), nach dem Abrechnen nur in der Verwaltung.
+- **Sammelrechnung stornieren:** Die Zahlung «Rechnung» blieb am geschlossenen Tisch stehen – eine Forderung ohne
+  Rechnung, und der Tisch liess sich nicht neu verrechnen. Jetzt wird sie zurückgenommen und der Tisch wieder geöffnet
+  (solange er in keinem Abschluss ist).
+- **Übungsbestellungen löschen:** Ihre Kartenzahlungen (Payrexx) sowie die Verknüpfung zu Online-Bestellung und
+  Rechnung werden mitgelöscht; sonst landeten sie an der nächsten echten Bestellung mit derselben Nummer.
+- **Trinkgeld bei «Einzeln»:** Wurde eine frühere Person rückgängig gemacht, zeigte die nächste das Trinkgeld einer
+  anderen Person («inkl. Trinkgeld») oder überschrieb es. Jetzt behält jede Zahlung ihr eigenes Trinkgeld.
+- **Internet beim Einrichten eines Handhelds:** Wurde die Verwaltung während des Einrichtens geschlossen, blieb die
+  Weitergabe an alle Geräte ohne Frist an. Jetzt schaltet der Pi sie nach 10 Minuten ohne Verlängerung selbst ab (im
+  Dauerbetrieb zurück auf die eingetragenen Geräte), und ein abgebrochener Lauf schaltet das Internet eines neuen
+  Laufs nicht mehr aus.
+- **Verwaltung:** Ein Minus in einem Betrag wird abgewiesen statt still entfernt (aus «-5» wurde CHF 5.00), auch im
+  Kassensturz; ein unlesbarer Depot-Betrag wird nicht mehr als CHF 0.00 gespeichert. Gutscheine und neue
+  Wiederherstellungs-Codes entstehen bei einem Doppelklick nur einmal. Das Protokoll zeigt für alle Aktionen einen
+  Text (vorher u.a. für Tickets, Freibillette und offene Tische nur den Code). Beim Wechsel der Sprache fragt die
+  Verwaltung nach ungespeicherten Eingaben. Bestand, Lieferzeit und Optionen erscheinen nach dem Speichern sofort in
+  der Produktliste. Die Seite Wartung löscht beim Auffrischen keine Eingaben mehr und lässt ein geöffnetes
+  Fehlerprotokoll offen. Gerätenamen wie «Café» gehen. Das Datum der Prüfkarte stimmt kurz nach Mitternacht. Ein «&»
+  in Namen erscheint nicht mehr als «&amp;amp;». Das Bestätigungswort der Übergabe gilt in jeder Sprache.
+- **Tisch löschen:** Ein Tisch wurde ohne Rückfrage gelöscht; mit «Nur erfasste Tische» liess sich danach an einem
+  noch offenen Tisch nichts mehr nachbestellen, auch nicht aus dem Ausgang. Jetzt kommt eine Rückfrage, und an einem
+  offenen Tisch geht das Nachbestellen weiter.
+- **Bon fälschlich «unklar»:** Schwieg ein Drucker (z.B. Papier leer), konnte die Aufräumprüfung des Druckdienstes
+  den Bon genau in diesem Moment für hängend halten und als «unklar» markieren, statt ihn warten zu lassen.
+- **Ausgeschalteter Drucker:** Seine Bons warteten still. Jetzt gehen sie sofort an den Drucker unter «Wenn nicht
+  erreichbar: Bons umleiten auf …»; leitet er nicht um, meldet das Handheld bei der Bestellung, dass der Bon wartet.
+- **Station «nur Monitor»:** Sah die Verwaltung die Station kurz an, galt der Monitor als offen, und Bons kamen
+  nicht auf den Ersatzdrucker. Jetzt zählen nur der Bildschirm am Pi und Geräte mit Gerätezertifikat.
+- **Nachdruck einer Quittung:** Ob Original oder KOPIE, wird jetzt im selben Schritt festgelegt wie der Auftrag,
+  zusammen mit der Zählung der Kopien und dem Protokoll. Vorher konnte ein nie gedrucktes Original kurz als KOPIE
+  herauskommen, und bei einem kurzen Ausfall fehlte die Kopie in der Zählung.
+- **Erste PIN nur mit Start-Code:** Nach «PIN zurücksetzen» oder dem Erfassen ohne PIN konnte, wer zuerst am
+  Handheld tippte, die PIN setzen und war danach als diese Person angemeldet – auch als Festleitung. Jetzt erscheint
+  in der Verwaltung bzw. am Handheld der Festleitung ein Start-Code (6 Ziffern, 24 Stunden, einmal), ohne den keine
+  neue PIN geht. Wer schon vor dem Update ohne PIN erfasst war, braucht einen neuen Start-Code.
+- **Ohne gültigen Ausweis:** Mit persönlicher Anmeldung galt ein Handheld ohne gültigen Ausweis als «Bedienung»
+  ohne Namen. Aktionen, die es nur mit Verbindung gibt (offene Tische, Ticketkasse, Depot, Storno, Quittung,
+  Rechnung, Eigenverbrauch, Kartenzahlung, Bestand), verlangen jetzt einen gültigen Ausweis; das Handheld zeigt dann
+  die Anmeldung. Bestellungen, Zahlungen und Trinkgeld aus dem Ausgang gehen weiter wie bisher.
+- **Raten in einer offenen Sitzung:** Wer eine offen gelassene Verwaltung übernahm, konnte Passwort und Code beim
+  Bestätigen, beim Ändern des eigenen Passworts, beim Ausschalten des zweiten Faktors und bei neuen Notfall-Codes
+  beliebig oft probieren – jede gewöhnliche Anfrage der Sitzung setzte die Zählung zurück. Jetzt gilt die Sperre nach
+  10 Fehlversuchen wie bei der Anmeldung.
+- **QR-Bestellung, Zahlungsziel:** Payrexx-Instanz, Payrexx-Schlüssel, Adresse und Tunnel liessen sich ohne
+  Bestätigung ändern. Jetzt fragt die Verwaltung wie bei anderen kritischen Aktionen nochmals nach Passwort und Code.
+- **Ausgang blockiert:** War am Handheld eine Person mit der Rolle «Einlass» angemeldet (oder das Gerät auf «Nur
+  Statusanzeige»), lehnte der Server wartende Bestellungen mit 403 ab – sie blieben im Ausgang und hielten alle
+  späteren auf. Jetzt zählt die Person, die die Bestellung aufgenommen hat; eine Bestellung, die wirklich nicht sein
+  darf, landet unter «abgelehnt» (422, im Protokoll) und hält nichts mehr auf.
+- **Abgelehnte Bestellung wiederherstellen:** Produkte nach Gewicht verschwanden dabei still, und die verrechnete
+  Depot-Rückgabe ging verloren. Jetzt kommen beide zurück; fehlt etwas, sagt es die App.
+- **Doppelte VIP:** Ein Pi, der die anderen nicht mehr hörte, übernahm die VIP zusätzlich. Jetzt hält ein Pi die VIP
+  nur, solange er einen Raft-Leader sieht (`/api/health/quorum`), und gibt sie sonst nach wenigen Sekunden ab.
+- **Netz umziehen, Bestätigen knapp vor der Frist:** Ein Pi konnte danach allein ins alte Netz zurückfallen und fehlte
+  im Cluster. «Umzug bestätigen» geht jetzt nur bis 3 Minuten vor der Frist; die Verwaltung zählt bis dahin herunter.
+- **Notfall-Einzelbetrieb:** Vor jedem Start der Datenbank legt der Pi eine Kopie seiner Daten an
+  (`rqlite.einzelbetrieb-kopie`). Übernehmen die anderen beiden mit altem Stand doch die Mehrheit, bleibt sie erhalten.
+- **Firewall-Regeln prüfen:** Die Regeln aus `festpos-node.sh` laufen in den Tests jetzt durch `nft -c` statt nur als
+  Text; in der CI fehlt kein solcher Test mehr still.
+- **Anmelden ohne Verbindung:** galt nur, wenn der Pi gar nicht antwortete. Antwortet er mit einem Fehler (z.B.
+  während ein anderer Pi übernimmt), kommt eine bekannte Person jetzt ebenfalls hinein; die Sperre nach falschen PINs
+  bleibt.
+- **QR-Scanner ohne Verbindung:** Auf Handhelds ohne eingebaute QR-Erkennung blieb der Scanner offen und erkannte
+  nichts, wenn die Erkennung noch nicht geladen war. Sie liegt jetzt im Offline-Speicher der App; fehlt sie trotzdem,
+  schliesst der Scanner mit einem Hinweis.
+- **Kartenzahlung (NFC): eine Transaktion, eine Zahlung.** Das Ergebnis einer bezahlten Kartenzahlung liess sich an
+  eine andere Zahlung melden und bestätigte sie ebenfalls. Jetzt bestätigt dieselbe Payrexx-Transaktion nur eine
+  Zahlung; eine wiederholte Meldung wird abgewiesen und steht im Protokoll.
+- **Kartenzahlung (NFC) über den offenen Betrag:** Pro Person ging eine Kartenzahlung bis zum ganzen Total, auch wenn
+  andere schon bezahlt hatten oder storniert war, und auch an einer abgeschlossenen Bestellung. Jetzt höchstens, was
+  noch offen ist (ohne Trinkgeld); nach dem Tagesabschluss keine neue Kartenzahlung.
+- **QR-Bestellung, Teilbetrag zurückerstatten:** Ein Teilbetrag vor dem Tagesabschluss ging zurück, ohne dass Umsatz
+  und MWST sanken (Fehlbetrag im Kassensturz). Jetzt erst nach dem Abschluss (als Korrektur); vorher die Positionen
+  stornieren.
+- **Gutschein einlösen ohne Antwort:** Kam die Antwort des Servers beim Einlösen nicht an, meldete «nochmals» den
+  Gutschein als eingelöst bzw. «nichts mehr offen», und das Handheld zeigte den Betrag weiter offen – der Gast hätte
+  doppelt bezahlt. Jetzt schickt das Handheld einen Schlüssel mit; nochmals tippen meldet dieselbe Einlösung.
+- **Produktgutscheine:** Zwei Gutscheine zugleich (zwei Handhelds) bezahlen nie mehr dasselbe Stück.
+- **Ticketing nach Mitternacht:** Eine Vorstellung galt um 00:00 als vorbei (Kalendertag) – Verkauf an der
+  Abendkasse wurde abgelehnt, der Einlass zeigte «nicht heute». Jetzt zählt der Festtag (bis 06:00), wie im Rest von
+  FestPOS; ebenso bei den Freibilletten.
+- **Datenbank-Cluster ohne klare Antwort:** Antwortete rqlite auf einen Schreibbefehl mit einem Fehler des Clusters
+  (z.B. Leader beim Bestätigen verloren), hiess es «nicht erreichbar – erneut senden», obwohl er schon gespeichert
+  sein konnte. Jetzt «unklar, ob gespeichert» (wie bei verlorener Antwort).
+- **Rabatt in % (Zeitpreise):** ergab Preise wie 2.98 (Bier 3.50 −15 %), dazu mit uneinheitlicher Rundung. Jetzt auf
+  5 Rappen gerundet, halbe aufwärts (3.00), nie über dem Grundpreis.
+- **Druck beim Leaderwechsel:** Wurde ein anderer Pi Leader, während dieser einen Bon druckte, blieb der Bon «unklar»,
+  obwohl er sauber gedruckt war – ein Nachdruck brachte ihn doppelt in die Küche. Jetzt «gedruckt».
+- **Restmenge:** Scheiterte beim Anlegen einer Bestellung eine andere Prüfung der Datenbank, meldete das Handheld alle
+  Produkte mit Restmenge als ausverkauft. Jetzt nur, wenn wirklich die Restmenge nicht reicht.
+- **Eigenverbrauch mit Kontingent:** Das Kontingent prüft jetzt auch der Schreibbefehl selbst – buchen zwei Pi zugleich
+  für denselben Helfer (z.B. beim Wechsel der Adresse), geht das Kontingent nicht mehr über; eine abgelehnte
+  Umbuchung auf einen anderen Helfer lässt die Bestellung beim bisherigen.
+- **Unlesbares Passwort:** Liess sich ein gespeichertes Passwort (Sicherung, Fully, WLAN, Router) mit dem
+  CLUSTER_SECRET dieses Pi nicht entschlüsseln, galt es still als leer – nur das Protokoll wusste davon. Jetzt meldet
+  die Übersicht es rot.
+- **Zeitumstellung im Herbst:** Zwei Stornos einer Bestellung mit Teilzahlungen in der doppelten Stunde 02:00–02:59
+  konnten beim Abgleich mit der Abrechnung (Karte, TWINT) die Rappen-Anteile vertauscht bekommen. Jetzt zählt die
+  Reihenfolge der Buchung.
+
+### Bekannte Einschränkungen
+- **Payrexx ist weiterhin ungetestet.** Alles mit Payrexx (Karte/TWINT mit NFC samt App «FestPOS Tap»,
+  QR-Bestellung am Tisch, Rückerstattungen, Abgleich mit dem Export) lief noch nie gegen ein echtes Payrexx-Konto.
+  Vor dem Einsatz: `docs/testplan-payrexx.md`.
+- **Einrichten mit QR-Code:** Fully-APK und Einstellungsdatei gehen beim Einrichten weiter über `http://` (ohne
+  Kiosk-PIN und Lizenz); ob Fully dabei der FestPOS-CA vertraut, ist an einem echten Handheld noch zu prüfen.
+
 ## [1.2.0]
 
 ### Neu
@@ -109,7 +382,7 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
   Helferliste und Kontingent pro Kategorie und Festtag, mit oder ohne MWST; im Abschluss eigene Zeile, nicht im Bargeld.
 
 - **Gutscheine** (freiwillig): Wert- und Produktgutscheine mit QR anlegen und drucken (Helfer, Gutscheine & Depot), an der
-  Kasse unter «Mehr …» scannen oder eintippen; zählt als Teilzahlung, Rest bleibt gültig, Storno gibt den Wert zurück.
+  Kasse unter «Mehr …» scannen oder eintippen; zählt als Teilzahlung, Rest bleibt gültig, das Storno der ganzen Bestellung gibt den Wert zurück.
 
 - **Depot** (freiwillig): Depot-Arten mit Betrag pro Produkt; an der Kasse automatisch als eigene Zeile ohne MWST und
   ohne Bon, «↩ Depot zurück» auszahlen oder mit der Bestellung verrechnen; im Abschluss ausgegeben, zurück und Saldo

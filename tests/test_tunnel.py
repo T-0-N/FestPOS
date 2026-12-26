@@ -232,6 +232,10 @@ esac
 """
 
 
+CF_KEY = (Path(__file__).resolve().parent.parent / "deploy" / "cloudflare-main.gpg").read_bytes()
+FREMD = b"\xc6\x0c\x04\x60\x00\x00\x00\x01\x00\x01\x01\x00\x01\x01"   # anderer Hauptschlüssel (v4)
+
+
 @pytest.fixture
 def cf(tun, tmp_path):
     t = tun
@@ -241,7 +245,7 @@ def cf(tun, tmp_path):
     (stub / "apt-get").chmod(0o755)
     key = t["dest"] / "deploy" / "cloudflare-main.gpg"
     key.parent.mkdir(parents=True, exist_ok=True)
-    key.write_bytes(b"\x99\x01\x0dSCHLUESSEL")
+    key.write_bytes(CF_KEY)
     t["env"] = {**t["env"], "FESTPOS_APT_GET": str(stub / "apt-get"), "CF": str(t["cf"]),
                 "FESTPOS_CF_KEYRING": str(tmp_path / "keyrings" / "festpos-cloudflare.gpg"),
                 "FESTPOS_CF_LIST": str(tmp_path / "sources.list.d" / "festpos-cloudflared.list"),
@@ -297,7 +301,7 @@ def test_cloudflared_key_over_https_when_not_bundled(cf):
         def do_GET(self):  # noqa: N802
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"VON-CLOUDFLARE")
+            self.wfile.write(CF_KEY)
 
         def log_message(self, *a):
             pass
@@ -306,7 +310,41 @@ def test_cloudflared_key_over_https_when_not_bundled(cf):
     t["env"]["FESTPOS_CF_KEY_URL"] = f"http://127.0.0.1:{srv.server_address[1]}/cloudflare-main.gpg"
     _, out = request(t, "c2", action="cloudflared")
     srv.shutdown()
-    assert out["cloudflared"] is True and t["keyring"].read_bytes() == b"VON-CLOUDFLARE"
+    assert out["cloudflared"] is True and t["keyring"].read_bytes() == CF_KEY
+
+
+@pytest.mark.parametrize("bundled", [FREMD, CF_KEY + FREMD, b"kein Schluessel"])
+def test_cloudflared_refuses_a_key_with_unknown_fingerprint(cf, bundled):
+    """R5: Ein Schlüssel mit fremdem (oder zusätzlichem) Hauptschlüssel gilt weder mitgeliefert noch über HTTPS."""
+    t = cf
+    t["key"].write_bytes(bundled)
+    import http.server
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(bundled)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    t["env"]["FESTPOS_CF_KEY_URL"] = f"http://127.0.0.1:{srv.server_address[1]}/cloudflare-main.gpg"
+    _, out = request(t, "c1", action="cloudflared")
+    srv.shutdown()
+    assert out["ok"] and out["cloudflared"] is False
+    assert "apt-get" not in netlog(t) and not t["keyring"].exists()
+
+
+def test_bundled_cloudflare_key_has_the_pinned_fingerprint():
+    """Der mitgelieferte Schlüssel passt zum festen Fingerabdruck (sonst fiele jede Installation auf HTTPS zurück)."""
+    import importlib.machinery
+    import importlib.util
+    path = str(Path(__file__).resolve().parent.parent / "deploy" / "festpos-update")
+    loader = importlib.machinery.SourceFileLoader("festpos_update_r5", path)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    assert mod.pgp_primary_fprs(CF_KEY) == ["CC94B39C77AE7342A68B89628A682D308D4E5E73"] and mod.cf_key_ok(CF_KEY)
 
 
 def test_app_asks_helper_for_cloudflared_while_tunnel_is_on(app_tun, monkeypatch):

@@ -143,6 +143,43 @@ def test_tip_in_split_and_per_person(server, browser):  # noqa: F811
 
 
 
+
+def test_per_person_tip_stays_with_its_payment_after_undo(server, browser):  # noqa: F811
+    """R81: Einzeln, zwei Personen mit Trinkgeld, die erste rückgängig – die nächste Person hat kein Trinkgeld der
+    zweiten, und deren Trinkgeld bleibt."""
+    base, c = server
+    before = _tips(c)
+    ctx, page, errs = _pay_view(browser, base)                         # 33.00
+    page.click('[data-act="mode"][data-m="part"]')
+
+    def person(nth: int, tip: int | None) -> None:
+        page.click(f"#pickpanel .pi >> nth={nth}")
+        page.click('#payfoot [data-act="ez-next"]')
+        if tip:
+            page.click("#partpay .tip-btn")
+            page.click(f'#tipsheet [data-act="tip-plus"][data-v="{tip}"]')
+            page.click('#tipsheet [data-act="tip-ok"]')
+        page.click('#partpay [data-act="part-given"] >> nth=0')
+        page.click('#payfoot [data-act="part-pay"]')
+
+    person(0, 100)                                                     # Person 1: Trinkgeld 1.00
+    person(0, 200)                                                     # Person 2: Trinkgeld 2.00
+    _wait_tips(c, before + 300)
+    page.click(".pc.done >> nth=0")                                    # Person 1 rückgängig
+    page.click('.sheet [data-act="part-undo"]')
+    _wait_tips(c, before + 200)
+    page.click("#pickpanel .pi >> nth=0")
+    page.click('#payfoot [data-act="ez-next"]')
+    assert page.locator("#partpay .tipline").count() == 0              # bisher: «inkl. Trinkgeld 2.00» der Person 2
+    page.click("#partpay .tip-btn")
+    page.click('#tipsheet [data-act="tip-plus"][data-v="500"]')
+    page.click('#tipsheet [data-act="tip-ok"]')
+    page.click('#partpay [data-act="part-given"] >> nth=0')
+    page.click('#payfoot [data-act="part-pay"]')
+    _wait_tips(c, before + 700)                                        # 2.00 + 5.00, nichts überschrieben
+    assert not errs, errs
+    ctx.close()
+
 def test_off_shows_nothing(server, browser):  # noqa: F811
     base, c = server
     c.put("/api/admin/settings", auth=AUTH, json={"tips_enabled": False})

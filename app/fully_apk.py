@@ -28,19 +28,21 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import device_ids, fully, i18n, ledger_base as lb, monitor as monitor_mod, timesync
+from . import apk_sig, device_ids, fully, i18n, ledger_base as lb, monitor as monitor_mod, timesync
 from .core import Config, Throttle, admin, current_user, db, require_cluster_secret, rt
+from .store import StoreError, setting_cas
 
 log = logging.getLogger("festpos.fully")
 
 PACKAGE = "com.fullykiosk.emm"                # Fully für Geräteinhaber (Einrichtungs-QR: PROV_COMPONENT)
-INFO_KEYS = ("checksum", "size", "name", "at", "package", "version_name", "version_code")
+INFO_KEYS = ("checksum", "size", "name", "at", "package", "version_name", "version_code", "signer")
 SYNC_RETRY = (60, 300, 900)                   # Sekunden bis zum nächsten Versuch nach 1, 2, ≥3 Fehlschlägen
 SYNC_RESERVE = 50 * 1024 * 1024               # so viel muss nach dem Kopieren noch frei sein
 PUSH_WAIT = 600.0                             # so lange darf Fully für Herunterladen und Installieren brauchen
@@ -179,17 +181,37 @@ def variant(data: dict) -> str | None:
 
 
 # -- Massgebliche APK und die Datei auf diesem Pi ------------------------------------------------------------
-def _setting(key: str) -> dict:
+def _parse(raw: str) -> dict:
     try:
-        v = json.loads(rt.store.setting(key) or "{}")
+        v = json.loads(raw or "{}")
     except ValueError:
         return {}
     return v if isinstance(v, dict) else {}
 
 
+def _setting(key: str) -> dict:
+    return _parse(rt.store.setting(key) or "")
+
+
 def _put(key: str, value: dict) -> None:
-    rt.store.execute("INSERT INTO settings(key,value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                     (key, json.dumps(value, ensure_ascii=False)))
+    rt.store.execute(*setting_cas(key, json.dumps(value, ensure_ascii=False), None))
+
+
+def _update(key: str, change: Callable[[dict], dict | None], tries: int = 3) -> dict | None:
+    """Stand lesen, change(Stand) -> neuer Stand (None: nichts schreiben), nur schreiben, wenn ihn inzwischen niemand
+    geändert hat – sonst nochmals von vorn (R75: Verteilung in der Verwaltung und Runde auf dem Pi gleichzeitig)."""
+    for n in range(tries):
+        raw = rt.store.setting(key) or ""
+        new = change(_parse(raw))
+        if new is None:
+            return None
+        try:
+            rt.store.execute(*setting_cas(key, json.dumps(new, ensure_ascii=False), raw))
+            return new
+        except StoreError as e:
+            if not e.is_setting_changed or n == tries - 1:
+                raise
+    return None
 
 
 def meta() -> dict | None:
@@ -204,9 +226,66 @@ def save_meta(info: dict, source: str) -> dict:
     return m
 
 
+_checked: dict = {}                                     # Pfad -> (mtime, Grösse) der zuletzt geprüften APK
+
+
 def local() -> dict | None:
-    """APK auf diesem Pi (fully.json neben fully.apk) oder None."""
-    return fully.apk_info()
+    """APK auf diesem Pi (fully.json neben fully.apk) oder None. R34: Ist sie nicht vom Herausgeber von Fully signiert
+    (z.B. von Hand oder von einem alten Stick hingelegt), wird sie beiseitegelegt (fully.apk.abgelehnt) – so geht sie
+    weder in den Einrichtungs-QR noch an «Fully aktualisieren» noch über /fully/fully.apk an ein Handy."""
+    info = fully.apk_info()
+    if not info:
+        return None
+    path = fully.APK_DIR / fully.APK_FILE
+    key = _file_key(path)
+    if key is None:
+        return None
+    if _checked.get(str(path)) == key:
+        return info
+    ok = apk_sig.signed_by(path, apk_sig.FULLY_CERTS)
+    if _file_key(path) != key:                          # während der Prüfung neu hingelegt: beim nächsten Mal prüfen
+        return None                                     # (fully.json könnte schon zur neuen, ungeprüften gehören)
+    if ok:
+        _checked[str(path)] = key
+        return info
+    _quarantine(path, key, info)
+    return None
+
+
+def _file_key(path: Path) -> tuple | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _quarantine(path: Path, key: tuple, info: dict) -> None:
+    """Fremde fully.apk nach fully.apk.abgelehnt (fully.json bleibt). Wird gleichzeitig eine neue APK hingelegt (Upload, Kopie, Stick –
+    immer mit os.replace, also neue Datei), darf die nicht mitgehen: nach dem Verschieben vergleichen und eine
+    falsch erwischte zurücklegen (os.link: nur wenn inzwischen keine andere dort liegt)."""
+    bad = path.with_name(fully.APK_FILE + ".abgelehnt")
+    try:
+        os.replace(path, bad)
+        if _file_key(bad) != key:
+            try:
+                os.link(bad, path)
+            except FileExistsError:
+                pass
+            bad.unlink(missing_ok=True)
+            return
+        # fully.json bleibt: ohne fully.apk meldet apk_info() nichts, und eine neue APK bringt ihre eigene mit –
+        # löschen könnte die Beschreibung einer gerade hingelegten neuen APK treffen
+    except OSError as e:                                 # liegen lassen geht nicht: festpos-redirect liefert sie direkt aus
+        log.warning("Fully-APK beiseitelegen fehlgeschlagen (%s) – wird gelöscht", e)
+        try:
+            if _file_key(path) == key:
+                path.unlink()
+        except OSError as e2:
+            log.error("Fremde Fully-APK %s lässt sich weder verschieben noch löschen: %s", path, e2)
+        return
+    log.warning("Fully-APK %s auf Pi %s ist nicht vom Herausgeber von Fully signiert – beiseitegelegt",
+                info.get("name"), Config.node)
 
 
 def local_checksum() -> str | None:
@@ -229,7 +308,8 @@ def write_local(src: Path, info: dict) -> None:
 
 def adopt_local(force: bool = False) -> dict | None:
     """Übergang und «Vom Stick übernehmen»: Hat dieser Pi eine APK, die nicht die massgebliche ist, wird sie es, wenn
-    es noch keine gibt oder seine neuer ist (force: immer). -> neue massgebliche oder None."""
+    es noch keine gibt oder seine neuer ist (force: immer). -> neue massgebliche oder None. Eine nicht von Fully
+    signierte kennt local() gar nicht (R34)."""
     here, m = local(), meta()
     if not here or (m and m.get("checksum") == here.get("checksum")):
         return None
@@ -316,13 +396,13 @@ class FetchError(Exception):
 def fetch(base: str, m: dict) -> None:
     """APK bei einem anderen Pi holen, Prüfsumme nachrechnen, ersetzen."""
     if not timesync.secret_usable(Config.cluster_secret) or not Config.cafile:
-        raise FetchError("CLUSTER_SECRET oder FESTPOS_CA fehlt")    # Geheimnis nur an ein geprüftes Zertifikat
+        raise FetchError(i18n.t("srv.fetch.no_secret_ca"))    # Geheimnis nur an ein geprüftes Zertifikat
     size = int(m.get("size") or 0)
     if not 0 < size <= fully.APK_MAX:
-        raise FetchError("Grösse unbekannt")
+        raise FetchError(i18n.t("srv.fetch.size_unknown"))
     fully.APK_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
     if shutil.disk_usage(fully.APK_DIR).free < size + SYNC_RESERVE:
-        raise FetchError("zu wenig Platz")
+        raise FetchError(i18n.t("srv.fetch.no_space"))
     ctx = ssl.create_default_context(cafile=Config.cafile)
     req = urllib.request.Request(f"{base.rstrip('/')}/api/internal/fully/apk",
                                  headers={"X-Festpos-Secret": Config.cluster_secret.encode().decode("latin-1")})
@@ -333,10 +413,12 @@ def fetch(base: str, m: dict) -> None:
             while chunk := r.read(1 << 20):
                 n += len(chunk)
                 if n > size:
-                    raise FetchError("grösser als angekündigt")
+                    raise FetchError(i18n.t("srv.fetch.too_big"))
                 f.write(chunk)
         if fully.apk_checksum(tmp) != m["checksum"]:
-            raise FetchError("Prüfsumme stimmt nicht")
+            raise FetchError(i18n.t("srv.fetch.checksum"))
+        if not apk_sig.signed_by(tmp, apk_sig.FULLY_CERTS):          # R34: auch von einem anderen Pi nur echte
+            raise FetchError(i18n.t("srv.fetch.not_fully"))
         write_local(tmp, m)
     finally:
         tmp.unlink(missing_ok=True)
@@ -406,18 +488,19 @@ def note_versions(results: dict[str, dict]) -> None:
     """Nach der Fully-Abfrage (Pi mit der VIP): Version und Art pro Handy merken – geschrieben nur bei Änderung.
     results: rt.monitor.fully_view()"""
     phones = {p.get("ip"): p for p in fully._devices_raw() if p.get("kind") == "phone" and p.get("id")}
-    old = versions()
-    new = dict(old)
-    for ip, r in results.items():
-        d, p = r.get("data") or {}, phones.get(ip)
-        if r.get("state") != "ok" or not p or not d.get("fully_version"):
-            continue
-        entry = {"name": d["fully_version"], "code": d.get("fully_code"), "variant": variant(d)}
-        if {k: (old.get(p["id"]) or {}).get(k) for k in entry} != entry:
-            new[p["id"]] = {**entry, "at": int(time.time())}
-    new = {k: v for k, v in new.items() if k in {p["id"] for p in phones.values()}}    # gelöschte Handys vergessen
-    if new != old:
-        _put("fully_versions", new)
+
+    def change(old: dict) -> dict | None:
+        new = dict(old)
+        for ip, r in results.items():
+            d, p = r.get("data") or {}, phones.get(ip)
+            if r.get("state") != "ok" or not p or not d.get("fully_version"):
+                continue
+            entry = {"name": d["fully_version"], "code": d.get("fully_code"), "variant": variant(d)}
+            if {k: (old.get(p["id"]) or {}).get(k) for k in entry} != entry:
+                new[p["id"]] = {**entry, "at": int(time.time())}
+        new = {k: v for k, v in new.items() if k in {p["id"] for p in phones.values()}}    # gelöschte Handys vergessen
+        return new if new != old else None
+    _update("fully_versions", change)
 
 
 def push_state() -> dict:
@@ -492,8 +575,6 @@ async def distribute(request: Request, ids: list[str] | None, actor: str) -> dic
     raw = {p.get("id"): p for p in await db(fully._devices_raw)}
     targets = {t["ip"]: t for t in cfg["targets"]}
     now = time.time()
-    old = await db(push_state)
-    jobs = dict(old.get("phones") or {}) if old.get("checksum") == m["checksum"] else {}
 
     async def one(p: dict) -> dict:
         t = targets.get(p["ip"])
@@ -508,11 +589,18 @@ async def distribute(request: Request, ids: list[str] | None, actor: str) -> dic
     for p, r in zip(phones, res):
         st = r.get("state")
         sent = st in ("ok", "sent")
-        jobs[p["id"]] = _job(jobs.get(p["id"]), "sent" if sent else "open", now, "" if sent else (r.get("text") or st), sent)
         out.append({"id": p["id"], "name": p["name"], "state": "sent" if sent else st,
                     **({"text": r["text"]} if r.get("text") and not sent else {})})
-    await db(_put, "fully_apk_push", {"checksum": m["checksum"], "version": m.get("version_name"), "by": actor,
-                                      "at": int(now), "phones": jobs})
+
+    def change(old: dict) -> dict:                      # frisch gelesen: gleichzeitige Runde auf dem Pi bleibt (R75)
+        jobs = dict(old.get("phones") or {}) if old.get("checksum") == m["checksum"] else {}
+        for p, r in zip(phones, res):
+            st = r.get("state")
+            sent = st in ("ok", "sent")
+            jobs[p["id"]] = _job(jobs.get(p["id"]), "sent" if sent else "open", now, "" if sent else (r.get("text") or st),
+                                 sent)
+        return {"checksum": m["checksum"], "version": m.get("version_name"), "by": actor, "at": int(now), "phones": jobs}
+    await db(_update, "fully_apk_push", change)
     await db(lb.audit, rt.store, actor, "fully_apk_push", version=m.get("version_name") or m.get("name"),
              sent=sum(1 for x in out if x["state"] == "sent"), open=sum(1 for x in out if x["state"] != "sent"))
     log.info("Fully %s verteilen: %s", m.get("version_name"), ", ".join(f"{x['name']} {x['state']}" for x in out) or "keine Handys")
@@ -524,11 +612,13 @@ def note_sent(phone_id: str) -> None:
     m = meta()
     if not m:
         return
-    st = push_state()
-    if st.get("checksum") != m["checksum"]:
-        st = {"checksum": m["checksum"], "version": m.get("version_name"), "at": int(time.time()), "phones": {}}
-    st["phones"][phone_id] = _job(st["phones"].get(phone_id), "sent", time.time(), sent=True)
-    _put("fully_apk_push", st)
+
+    def change(st: dict) -> dict:
+        if st.get("checksum") != m["checksum"]:
+            st = {"checksum": m["checksum"], "version": m.get("version_name"), "at": int(time.time()), "phones": {}}
+        st.setdefault("phones", {})[phone_id] = _job(st["phones"].get(phone_id), "sent", time.time(), sent=True)
+        return st
+    _update("fully_apk_push", change)
 
 
 def _push_round(now: float) -> tuple[dict | None, list[dict]]:
@@ -537,25 +627,36 @@ def _push_round(now: float) -> tuple[dict | None, list[dict]]:
     if not m or st.get("checksum") != m["checksum"] or not st.get("phones"):
         return None, []
     view = {p["id"]: p for p in phones_view()}
-    jobs, changed = dict(st["phones"]), False
-    for pid, job in list(jobs.items()):
-        p = view.get(pid)
-        if not p or job.get("state") in ("ok", "failed") and job.get("day") == _today(now):
-            continue
-        if p["cmp"] is not None and p["cmp"] >= 0:
-            if job.get("state") != "ok":
-                jobs[pid], changed = {**job, "state": "ok", "at": int(now)}, True
-                lb.audit(rt.store, fully.AUTO_ACTOR, "fully_apk_ok", name=p["name"], version=p["version"])
-            continue
-        if job.get("state") == "sent" and now - float(job.get("at") or 0) > PUSH_WAIT:
-            tries = job.get("tries", 0) if job.get("day") == _today(now) else 0
-            jobs[pid] = {**job, "state": "failed" if tries >= PUSH_TRIES else "open", "at": int(now), "text": "not_installed"}
-            changed = True
-        elif job.get("state") in ("ok", "failed") and job.get("day") != _today(now):
-            jobs[pid], changed = {**job, "state": "open", "tries": 0, "day": _today(now)}, True   # neuer Tag
-    if changed:
-        st = {**st, "phones": jobs}
-        _put("fully_apk_push", st)
+    arrived: list[dict] = []
+
+    def change(st: dict) -> dict | None:
+        arrived.clear()
+        if st.get("checksum") != m["checksum"] or not st.get("phones"):
+            return None
+        jobs, changed = dict(st["phones"]), False
+        for pid, job in list(jobs.items()):
+            p = view.get(pid)
+            if not p or job.get("state") in ("ok", "failed") and job.get("day") == _today(now):
+                continue
+            if p["cmp"] is not None and p["cmp"] >= 0:
+                if job.get("state") != "ok":
+                    jobs[pid], changed = {**job, "state": "ok", "at": int(now)}, True
+                    arrived.append(p)
+                continue
+            if job.get("state") == "sent" and now - float(job.get("at") or 0) > PUSH_WAIT:
+                tries = job.get("tries", 0) if job.get("day") == _today(now) else 0
+                jobs[pid] = {**job, "state": "failed" if tries >= PUSH_TRIES else "open", "at": int(now),
+                             "text": "not_installed"}
+                changed = True
+            elif job.get("state") in ("ok", "failed") and job.get("day") != _today(now):
+                jobs[pid], changed = {**job, "state": "open", "tries": 0, "day": _today(now)}, True   # neuer Tag
+        return {**st, "phones": jobs} if changed else None
+    st = _update("fully_apk_push", change) or push_state()
+    for p in arrived:                                  # erst nach dem Schreiben: bei einem neuen Versuch nicht doppelt
+        lb.audit(rt.store, fully.AUTO_ACTOR, "fully_apk_ok", name=p["name"], version=p["version"])
+    if st.get("checksum") != m["checksum"]:
+        return None, []
+    jobs = dict(st.get("phones") or {})
     raw = {p.get("id"): p for p in fully._devices_raw()}
     cands = [{**view[pid], "cert": (raw.get(pid) or {}).get("cert")} for pid, job in jobs.items()
              if job.get("state") == "open" and pid in view and view[pid]["active"] and view[pid]["variant"] != "play"]
@@ -572,12 +673,15 @@ def _idle(phone: dict, now: float, screen_on) -> bool:
 
 def _save_one(checksum: str, p: dict, res: dict, now: float) -> None:
     sent = res.get("state") in ("ok", "sent")
-    cur = push_state()
-    if cur.get("checksum") != checksum:
-        return                                          # inzwischen neue APK hochgeladen
-    cur["phones"][p["id"]] = _job(cur["phones"].get(p["id"]), "sent" if sent else "open", now,
-                                  "" if sent else (res.get("text") or res.get("state") or ""), True)
-    _put("fully_apk_push", cur)
+
+    def change(cur: dict) -> dict | None:
+        if cur.get("checksum") != checksum:
+            return None                                 # inzwischen neue APK hochgeladen
+        cur.setdefault("phones", {})[p["id"]] = _job(cur["phones"].get(p["id"]), "sent" if sent else "open", now,
+                                                     "" if sent else (res.get("text") or res.get("state") or ""), True)
+        return cur
+    if _update("fully_apk_push", change) is None:
+        return
     lb.audit(rt.store, fully.AUTO_ACTOR, "fully_apk_push_one", name=p["name"], state=res.get("state"))
 
 

@@ -198,6 +198,36 @@ def test_default_printer(store):
     assert create_order(store, client_uuid="d3", table_label="1", lines=[(9, 1)]).printer_ids == {1}
 
 
+def test_disabled_printer_uses_fail_target_or_warns(store):
+    """R28: Drucker ausgeschaltet -> der Druckdienst legt seine Bons gleich auf den eingeschalteten Ersatzdrucker
+    (Station bleibt); ohne Ersatz warten sie, aber die Bestellung meldet es (nie still)."""
+    async def t():
+        bar = await FakePrinter().start()
+        seed(store, bar.port, 1)
+        store.execute("UPDATE printers SET enabled=0 WHERE id=2")
+        r = create_order(store, client_uuid="o1", table_label="1", lines=[(4, 1)])
+        assert r.printer_ids == {2} and any("Küche" in w and "ausgeschaltet" in w for w in r.warnings)
+        store.execute("UPDATE printers SET fail_mode='warn', fail_target=1 WHERE id=2")   # nur warnen: Hinweis bleibt
+        assert create_order(store, client_uuid="o1b", table_label="1", lines=[(4, 1)]).warnings
+        store.execute("UPDATE printers SET fail_mode='reroute' WHERE id=2")  # umleiten: kein Hinweis mehr
+        sp = PrintSpooler(store, backoff=(0.05, 0.1), leader_poll=0.1)
+        await sp.start(); await wait_leader(sp)
+        r2 = order(store, sp, "2", [(4, 1), (3, 1)])
+        assert not r2.warnings
+        sp.notify(2)
+        await drain(store)
+        await sp.stop(); await bar.stop()
+        return bar.bons
+    bons = run(t())
+    assert len(bons) == 4 and all("Umgeleitet - Küche" in b for b in bons)     # auch die Bons von vorher
+    assert store.scalar("SELECT COUNT(*) FROM print_jobs WHERE station_id=2 AND printer_id=1 AND status='done'") == 4
+    assert store.scalar("SELECT COUNT(*) FROM order_items WHERE printer_id=2") == 4    # Station bleibt die Küche
+    store.execute("UPDATE printers SET enabled=0 WHERE id=1")             # Ersatz auch aus: Hinweis
+    assert create_order(store, client_uuid="o3", table_label="1", lines=[(4, 1)]).warnings
+    store.execute("UPDATE printers SET enabled=1")                         # eingeschaltet: kein Hinweis
+    assert not create_order(store, client_uuid="o4", table_label="1", lines=[(4, 1)]).warnings
+
+
 def test_failover_reroute(store):
     """Küche aus, Einstellung 'umleiten auf Getränkeausgabe': Bons kommen dort mit UMGELEITET-Hinweis."""
     async def t():

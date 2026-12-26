@@ -28,12 +28,19 @@ const thumbHTML = (p) => `<span class="thumbwrap"><label class="thumb" title="${
     <input type="file" accept="image/*" data-f="image" hidden></label>
     ${p.image_id ? `<button type="button" class="thumb-del" data-img-del="${p.id}" title="${th("admin.products.image_delete")}" aria-label="${th("admin.products.image_delete")}">×</button>` : ""}</span>`;
 
+// Jedes Zeichnen bekommt eine Nummer; ein älteres, das noch lädt, zeichnet nicht mehr über ein neueres (oder über
+// eine inzwischen gespeicherte Zeile, siehe afterMore)
+let renderSeq = 0, rendering = 0;
 RENDER.products = async () => {
+  rendering++;
+  try { await drawProducts(++renderSeq); } finally { rendering--; }
+};
+async function drawProducts(seq) {
   if (!await guard(loadBase)) return;
   const { products, categories, printers, vat, take } = CACHE;
   const catName = (id) => categories.find((c) => c.id === id)?.name || t("admin.products.no_category");
   if (can("catalog")) await Promise.all([loadPrices(products, categories), loadMenus(products)]);   // F7: Zeitpreise, Menüs
-  if (page !== "products") return;                     // inzwischen andere Seite (REV-048)
+  if (page !== "products" || seq !== renderSeq) return;   // andere Seite oder neueres Zeichnen (REV-048)
   const catVat = (id) => categories.find((c) => c.id === id)?.vat_code || "normal";
   const prodVat = (p) => `<select name="vat" data-f="vat" aria-label="${th("admin.vat.col")}">
     <option value="">${th("admin.vat.like_category", { name: vatName(catVat(p.category_id)) })}</option>
@@ -45,13 +52,7 @@ RENDER.products = async () => {
       : th("admin.vat.like_here", { name: vatName(p.vat_code || catVat(p.category_id)) })}</option>
     ${VAT_OPTS.map(([v, k]) => `<option value="${v}" ${p.vat_code_takeaway === v ? "selected" : ""}>${th(k)}</option>`).join("")}</select>`;
   const printerName = (id) => printers.find((x) => x.id === id)?.name || t("admin.products.default_printer");
-  // T28 Stufe 2: eine kompakte Zeile pro Produkt; Kleines darunter (Optionen, Lieferzeit, Bestand, Einzelbon)
-  const sub = (p) => [optSummary(p.options) !== "–" ? `${th("admin.products.options")}: ${optSummary(p.options)}` : "",
-    p.delivery ? `${th("admin.products.delivery")}: ${delivSummary(p)}` : "",
-    stockSummary(p) !== "–" ? `${th("admin.stock.col")}: ${stockSummary(p)}` : "",
-    p.single_ticket ? th("admin.products.single") : "", vat && p.vat_code ? th(VAT_OPTS.find(([v]) => v === p.vat_code)?.[1] || "admin.vat.col") : "",
-    take && p.vat_code_takeaway ? th("admin.vat.takeaway_short", { name: vatName(p.vat_code_takeaway) }) : ""]
-    .filter(Boolean).join(" · ");
+  const sub = prodSub;
   $("#main").innerHTML = `<h2>${th("admin.nav.products")}</h2>${tabBar("products")}
     <div class="card" data-in="products"><div class="card-head"><h3>${th("admin.products.pricelist", { count: products.length })}</h3>
       <span class="card-acts">${products.length > 1 || categories.length > 1 ? `<button type="button" class="btn sm" id="sortaz">${th("admin.products.sort_az")}</button>` : ""}
@@ -116,7 +117,7 @@ RENDER.products = async () => {
         <label class="check"><input type="checkbox" name="weight" ${p?.by_weight ? "checked" : ""}> ${th("admin.products.weight_long")}</label>
         <label>${th("admin.products.ean")}<input name="ean" inputmode="numeric" maxlength="20" placeholder="7610000123451" value="${esc(p?.ean || "")}" style="width:170px"></label>
       </div>
-      ${p ? `<div class="form p-more">
+      ${p ? `<div class="form p-more" data-pid="${p.id}">
         <button type="button" class="btn" data-more="opts" title="${th("admin.products.options_edit")}">${th("admin.products.options")}: ${optSummary(p.options)}</button>
         <button type="button" class="btn" data-more="deliv" title="${th("admin.products.delivery_edit")} – ${th("admin.products.delivery_title")}">${th("admin.products.delivery")}: ${delivSummary(p)}</button>
         <button type="button" class="btn" data-more="stock" title="${th("admin.stock.edit")} – ${th("admin.stock.col_title")}">${th("admin.stock.col")}: ${stockSummary(p)}</button>
@@ -281,6 +282,25 @@ function delivAllowed(p) {
   const want = p.delivery_allowed.split(",").map((x) => x.trim().toLowerCase());
   return times.filter((x) => want.includes(x.toLowerCase()));
 }
+// R97: nach Bestand, Lieferzeit oder Optionen den Knopf im offenen Fenster DIESES Produkts und die Liste nachführen;
+// Eingaben auf der Seite, die noch nicht gespeichert sind (z.B. neue Kategorie), bleiben stehen
+// T28 Stufe 2: eine kompakte Zeile pro Produkt; Kleines darunter (Optionen, Lieferzeit, Bestand, Einzelbon)
+function prodSub(p) {
+  const { vat, take } = CACHE;
+  return [optSummary(p.options) !== "–" ? `${th("admin.products.options")}: ${optSummary(p.options)}` : "",
+    p.delivery ? `${th("admin.products.delivery")}: ${delivSummary(p)}` : "",
+    stockSummary(p) !== "–" ? `${th("admin.stock.col")}: ${stockSummary(p)}` : "",
+    p.single_ticket ? th("admin.products.single") : "", vat && p.vat_code ? th(VAT_OPTS.find(([v]) => v === p.vat_code)?.[1] || "admin.vat.col") : "",
+    take && p.vat_code_takeaway ? th("admin.vat.takeaway_short", { name: vatName(p.vat_code_takeaway) }) : ""]
+    .filter(Boolean).join(" · ");
+}
+// Nur die Zeile dieses Produkts nachführen (nicht die ganze Seite): Eingaben, Fokus und andere Formulare bleiben
+function afterMore(p, kind, html) {
+  document.querySelectorAll(`dialog[open] .p-more[data-pid="${p.id}"] [data-more="${kind}"]`).forEach((b) => { b.innerHTML = html; });
+  const cell = $(`#ptable tr[data-id="${p.id}"] .p-cell`);
+  if (cell) cell.innerHTML = `<b class="p-name">${esc(p.name)}</b>${prodSub(p) ? `<small>${prodSub(p)}</small>` : ""}`;
+  if (rendering) RENDER.products();                    // lädt gerade noch ein älterer Stand: verwerfen, frisch laden
+}
 function delivSummary(p) {
   if (!p.delivery) return "–";
   const a = delivAllowed(p);
@@ -367,7 +387,7 @@ function openStock(p) {
       t("admin.common.saved"));
     if (!r) return;
     Object.assign(p, { soldout: r.soldout, stock: r.stock, stock_warn: r.stock_warn });
-    const b = document.querySelector(`[data-stock="${p.id}"]`); if (b) b.innerHTML = stockSummary(p);
+    afterMore(p, "stock", `${th("admin.stock.col")}: ${stockSummary(p)}`);
     dlg.close();
   });
   dlg.showModal();
@@ -406,7 +426,7 @@ function openDelivery(p) {
     const r = await guard(() => api("PUT", `/products/${p.id}/delivery`, body), t("admin.delivery.saved"));
     if (!r) return;
     Object.assign(p, { delivery: r.delivery, delivery_allowed: r.delivery_allowed, delivery_required: r.delivery_required });
-    const b = document.querySelector(`[data-deliv="${p.id}"]`); if (b) b.innerHTML = delivSummary(p);
+    afterMore(p, "deliv", `${th("admin.products.delivery")}: ${delivSummary(p)}`);
     dlg.close();
   });
   dlg.showModal();
@@ -423,7 +443,7 @@ function openOptions(p) {
   const o = p.options || { groups: [], free: false };
   const groups = o.groups.length ? o.groups : [{ name: "", choices: [], required: false, multi: false }];
   const row = (g) => `<div class="optgroup">
-      <label>${th("admin.options.group")}<input data-g="name" value="${esc(g.name)}" placeholder="${th("admin.options.group_placeholder")}" maxlength="30"></label>
+      <label>${th("admin.options.group")}<input data-g="name" value="${esc(g.name)}" placeholder="${th("admin.options.group_placeholder")}" maxlength="40"></label>
       <label class="wide">${th("admin.options.choices")}<input data-g="choices" value="${esc(g.choices.join(", "))}" placeholder="${th("admin.options.choices_placeholder")}"></label>
       <label class="check"><input type="checkbox" data-g="required" ${g.required ? "checked" : ""}> ${th("admin.options.required")}</label>
       <label class="check"><input type="checkbox" data-g="multi" ${g.multi ? "checked" : ""}> ${th("admin.options.multi")}</label>
@@ -460,7 +480,7 @@ function openOptions(p) {
       free: $("#optfree", dlg).checked,
     };
     const r = await guard(() => api("PUT", `/products/${p.id}/options`, body), t("admin.options.saved"));
-    if (r) { p.options = r.options; dlg.close(); const b = document.querySelector(`[data-opts="${p.id}"]`); if (b) b.innerHTML = optSummary(r.options); }
+    if (r) { p.options = r.options; dlg.close(); afterMore(p, "opts", `${th("admin.products.options")}: ${optSummary(r.options)}`); }
   });
   dlg.showModal();
 }

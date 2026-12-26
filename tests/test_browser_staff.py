@@ -22,7 +22,10 @@ def server(tmp_path_factory):
     for name, short, role, pin in (("Anna", "AM", "service", "2580"), ("Anna", "AB", "storno", "2580"),
                                    ("Lea", "LE", "lead", "9752"), ("Ohnepin", "OP", "service", None)):
         body = {"name": name, "short": short, "role": role, **({"pin": pin} if pin else {})}
-        ids[short] = c.post("/api/admin/staff", auth=AUTH, json=body).json()["id"]
+        j = c.post("/api/admin/staff", auth=AUTH, json=body).json()
+        ids[short] = j["id"]
+        if not pin:
+            ids["code:" + short] = j["start_code"]                     # Start-Code für die erste PIN (R56)
     yield base, c, ids
     proc.terminate()
     proc.wait(10)
@@ -47,7 +50,7 @@ def test_login_logout(server, browser):  # noqa: F811
     assert page.evaluate("document.documentElement.scrollWidth") <= 360
     tiles = page.locator("#lock .sl-p").all_inner_texts()
     assert any("AM" in x for x in tiles) and any("LE" in x for x in tiles)
-    page.screenshot(path=str(base_shot("pick")))
+    _shot(page, "pick")
     page.click(f'#lock .sl-p[data-id="{ids["AM"]}"]')
     assert "Anna (AM)" in page.inner_text("#lock .table-display")
     _pin(page, "1111")
@@ -80,7 +83,7 @@ def test_enrol_and_approve_here(server, browser):  # noqa: F811
     _pin(page, "4826")
     _pin(page, "4826")
     page.wait_for_selector('#lock [data-act="sl-approve"]')
-    page.screenshot(path=str(base_shot("wait")))
+    _shot(page, "wait")
     page.click('#lock [data-act="sl-approve"]')
     page.click(f'#lock .sl-p[data-id="{ids["LE"]}"]')
     _pin(page, "9752")
@@ -95,7 +98,16 @@ def test_first_login_sets_pin(server, browser):  # noqa: F811
     base, c, ids = server
     ctx, page = _page(browser, base)
     page.click(f'#lock .sl-p[data-id="{ids["OP"]}"]')
-    assert "Neue PIN" in page.inner_text("#lock .table-display")
+    assert "Start-Code" in page.inner_text("#lock .table-display")              # R56: zuerst der Start-Code
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+    code = ids["code:OP"]
+    _pin(page, f"{(int(code) + 1) % 1000000:06d}")
+    _until(page, "document.getElementById('pinmsg').textContent.includes('stimmt nicht')")
+    assert "Start-Code" in page.inner_text("#lock .table-display")
+    _pin(page, code)
+    _until(page, "document.querySelector('#lock .table-display').textContent.includes('Neue PIN')")
+    assert "Start-Code stimmt" in page.inner_text("#lock .sl-hint")
+    _shot(page, "code")
     _pin(page, "3691")
     _pin(page, "3692")
     assert "stimmen nicht" in page.inner_text("#pinmsg")
@@ -129,18 +141,33 @@ def test_lead_adds_person(server, browser):  # noqa: F811
             page.click(f'.sheet [data-act="st-d"][data-d="{d}"]')
     _until(page, "!!document.querySelector('.sheet [data-act=\"st-person\"]') && document.querySelector('.sheet').textContent.includes('Tim')")
     assert page.evaluate("document.documentElement.scrollWidth") <= 360
-    page.screenshot(path=str(base_shot("lead")))
+    _shot(page, "lead")
     people = c.get("/api/admin/staff", auth=AUTH).json()["people"]
     tim = next(p for p in people if p["short"] == "TI")
     assert tim["role"] == "storno" and tim["has_pin"] and tim["created_at"]
+    # PIN zurücksetzen: der Start-Code erscheint nur hier (R56)
+    page.on("dialog", lambda d: d.accept())
+    page.click(f'.sheet [data-act="st-person"][data-id="{tim["id"]}"]')
+    page.click('.sheet [data-act="st-reset"]')
+    _until(page, "!!document.querySelector('.sheet output.num')")
+    shown = page.inner_text(".sheet output.num").replace(" ", "")
+    assert len(shown) == 6 and shown.isdigit() and "Tim · TI" in page.inner_text(".sheet h2")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+    page.click('.sheet [data-act="st-admin"]')
+    page.click(f'.sheet [data-act="st-person"][data-id="{tim["id"]}"]')
+    page.click('.sheet [data-act="st-code"]')                          # verloren: neuer Code
+    _until(page, "!!document.querySelector('.sheet output.num')")
+    new = page.inner_text(".sheet output.num").replace(" ", "")
+    assert c.post("/api/phone/staff/check-code", json={"id": tim["id"], "code": new},
+                  headers={"X-Test-Cert": "XCover 1"}).status_code == 200
     ctx.close()
 
 
-def base_shot(name):
+def _shot(page, name, **kw):
+    """Bildschirmfoto zum Anschauen, nur mit FESTPOS_SHOTS=/ordner (sonst keine Dateien ausserhalb von tmp_path)."""
     import os
-    import tempfile
-    d = os.environ.get("FESTPOS_SHOTS") or tempfile.gettempdir()
-    return os.path.join(d, f"staff-{name}.png")
+    if os.environ.get("FESTPOS_SHOTS"):
+        page.screenshot(path=os.path.join(os.environ["FESTPOS_SHOTS"], f"staff-{name}.png"), **kw)
 
 
 def test_admin_page(server, browser):  # noqa: F811
@@ -156,9 +183,23 @@ def test_admin_page(server, browser):  # noqa: F811
     txt = page.inner_text("#main")
     assert "wartet auf Freigabe" in txt or "Anfrage wartet" in txt
     assert "auf dem Bon «Anna (AM)»" in txt
-    page.screenshot(path=str(base_shot("admin")), full_page=True)
+    _shot(page, "admin", full_page=True)
     page.click("#main .s-approve")
     _until(page, "!document.querySelector('#main .s-approve')")
+    # Person ohne PIN erfassen: der Start-Code erscheint im Fenster (R56); «Neuer Start-Code» in der Liste
+    page.click("#staff-add")
+    page.fill('dialog input[name="name"]', "Neu")
+    page.fill('dialog input[name="short"]', "nu")
+    page.click('dialog [data-dlg="save"]')
+    _until(page, "!!document.querySelector('dialog .kr-key')")
+    assert "Neu · NU" in page.inner_text("dialog h3")
+    assert len(page.inner_text("dialog .kr-key").replace(" ", "")) == 6
+    page.click("dialog .dlg-foot .pri")
+    _until(page, "!document.querySelector('dialog') && !!document.querySelector('#main .s-code')")
+    assert "Code bis" in page.inner_text("#main")
+    page.click("#main .s-code")
+    _until(page, "!!document.querySelector('dialog .kr-key')")
+    page.click("dialog .dlg-foot .pri")
     people = c.get("/api/admin/staff", auth=AUTH).json()["people"]
     assert next(p for p in people if p["short"] == "WA")["state"] == "active"
     # Seite «Personal» im Menü nur mit eingeschalteter persönlicher Anmeldung
@@ -226,3 +267,55 @@ def test_old_pin_length_still_works(server, browser):  # noqa: F811
         ctx.close()
     finally:
         c.put("/api/admin/settings", auth=AUTH, json={"staff_pin_len": 4})
+
+
+def test_login_when_pi_answers_with_error(server, browser):  # noqa: F811
+    """R82: antwortet der Pi mit 5xx (Neustart, Leaderwechsel), meldet sich an, wer an diesem Gerät schon angemeldet
+    war – wie ohne Verbindung. 429 (Sperre nach falschen PINs) bleibt eine Sperre."""
+    base, c, ids = server
+    ctx, page = _page(browser, base)
+    page.click(f'#lock .sl-p[data-id="{ids["AM"]}"]')
+    _pin(page, "2580")
+    _until(page, "!document.getElementById('lock')")
+    page.click("header .who")
+    page.click('.sheet [data-act="st-logout"]')
+    page.wait_for_selector("#lock .sl-p")
+    status = {"code": 503}
+    page.route("**/api/phone/staff/login", lambda route: route.fulfill(
+        status=status["code"], content_type="application/json", body='{"detail": "Pi antwortet nicht"}'))
+    page.click(f'#lock .sl-p[data-id="{ids["AM"]}"]')
+    _pin(page, "1111")
+    _until(page, "document.getElementById('pinmsg').textContent.includes('Falsche PIN')")
+    _pin(page, "2580")
+    _until(page, "!document.getElementById('lock')")
+    assert page.inner_text("header .who") == "Anna (AM)"
+    page.click("header .who")
+    page.click('.sheet [data-act="st-logout"]')
+    page.wait_for_selector("#lock .sl-p")
+    status["code"] = 429
+    page.click(f'#lock .sl-p[data-id="{ids["AM"]}"]')
+    _pin(page, "2580")
+    _until(page, "document.getElementById('pinmsg').textContent.includes('Pi antwortet nicht')")
+    assert page.locator("#lock").count() == 1
+    ctx.close()
+
+
+def test_pass_rejected_shows_login(server, browser):  # noqa: F811
+    """R7: nimmt der Pi den Ausweis nicht mehr (hier: Person gesperrt), zeigt die App bei einer Aktion, die es nur
+    mit Verbindung gibt, wieder die Anmeldung."""
+    base, c, ids = server
+    ctx, page = _page(browser, base)
+    page.click(f'#lock .sl-p[data-id="{ids["AB"]}"]')
+    _pin(page, "2580")
+    _until(page, "!document.getElementById('lock')")
+    # späte Ablehnung eines älteren Ausweises: die neue Anmeldung bleibt
+    assert page.evaluate("staffRejected(new Response(JSON.stringify({ detail: { code: 'staff_login' } })), 'alt')"
+                         ".then(() => !document.getElementById('lock'))")
+    assert c.put(f"/api/admin/staff/{ids['AB']}", auth=AUTH, json={"action": "block"}).status_code == 200
+    try:
+        page.evaluate("api('/api/orders/receipt', { method: 'POST', body: '{}' })")
+        _until(page, "!!document.querySelector('#lock .table-display')")
+        assert "Anna (AB)" in page.inner_text("#lock .table-display")
+    finally:
+        c.put(f"/api/admin/staff/{ids['AB']}", auth=AUTH, json={"action": "unblock"})
+    ctx.close()

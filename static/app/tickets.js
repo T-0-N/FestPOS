@@ -24,10 +24,18 @@ const TK_WIDE = matchMedia("(min-width: 900px) and (orientation: landscape)");
 const tkWide = () => TK_WIDE.matches && tkSells();                                           // T87: Wechsel mit PIN freigegeben {from, how, lead_id} (fürs Protokoll)
 const TKU = { step: "pin", pin: "", lead: null, busy: false };   // T87: Freigabe zum Wechseln (Blatt)
 let tkuFails = 0, tkuBlockedUntil = 0;
-const TK_CHK = { valid: "app.tk.chk_valid", used: "app.tk.chk_used", unknown: "app.tk.chk_unknown", cancelled: "app.tk.chk_cancelled" };
+const TK_CHK = { valid: "app.tk.chk_valid", used: "app.tk.chk_used", unknown: "app.tk.chk_unknown", cancelled: "app.tk.chk_cancelled",
+  other_day: "app.tk.chk_other_day_stop" };
 const TK_TABLE = /^TK /;                                // Bestellung aus dem Ticketing: «TK <erster Platz>»
 
-const tkToday = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+// R86: Festtag wie auf dem Server (app/selfuse.py DAY_START): beginnt um 6 Uhr Ortszeit, nicht um Mitternacht
+// (Stunde der Uhr vergleichen statt 6 h abziehen – sonst verschiebt die Zeitumstellung die Grenze um eine Stunde)
+const TK_DAY_START_H = 6;
+const tkToday = () => {
+  const d = new Date();
+  if (d.getHours() < TK_DAY_START_H) d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
 function tkSaved() {
   const v = store.get("tkShow", null);
   return v && v.day === tkToday() ? v.id : null;
@@ -482,8 +490,13 @@ async function tkCheckHit(me, raw) {
     return;
   }
   if (scan !== me || me.stop) return;                   // Scanner inzwischen zu
+  await tkCheckSend(me, code, false);
+}
+// R10: Ticket eines anderen Tages wird nicht entwertet; «Trotzdem einlassen» schickt es bestätigt nochmals
+async function tkCheckSend(me, code, otherDay) {
+  const res = $("#ean-res", me.el);
   me.busy = true;
-  const j = await tkGet("/api/tickets/check", { method: "POST", body: JSON.stringify({ code }) });
+  const j = await tkGet("/api/tickets/check", { method: "POST", body: JSON.stringify({ code, other_day: otherDay }) });
   me.busy = false;
   if (!j || scan !== me || me.stop) return;              // nur der Scanner, der noch offen ist, zeigt das Ergebnis
   let ok, text;
@@ -495,7 +508,9 @@ async function tkCheckHit(me, raw) {
     ok = j.state === "valid";
     const where = j.seat ? th("app.tk.chk_where", { seat: j.seat, show: j.show || "", type: j.type || "" }) : "";
     const time = j.used_at ? I18n.fmtTime(j.used_at) : "";
-    res.innerHTML = `<b>${ok ? "✓" : "✕"} ${th(TK_CHK[j.state] || "app.tk.chk_unknown", { time })}</b><span>${where}${ok && j.today === false ? ` · ${th("app.tk.chk_other_day")}` : ""}</span>`;
+    res.innerHTML = `<b>${ok ? "✓" : "✕"} ${th(TK_CHK[j.state] || "app.tk.chk_unknown", { time })}</b><span>${where}${ok && j.today === false ? ` · ${th("app.tk.chk_other_day")}` : ""}</span>`
+      + (j.state === "other_day" ? `<button type="button" class="btn sm" data-tk-other>${th("app.tk.chk_admit_anyway")}</button>` : "");
+    res.querySelector("[data-tk-other]")?.addEventListener("click", () => { if (!me.busy && scan === me && !me.stop) tkCheckSend(me, code, true); });
     text = [j.seat ? t("app.tk.gate_seat", { seat: j.seat }) : "", ok ? j.type : t(TK_CHK[j.state] || "app.tk.chk_unknown", { time })]
       .filter(Boolean).join(" · ");
   }

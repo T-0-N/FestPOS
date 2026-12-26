@@ -109,8 +109,14 @@ def test_app_imports_shows_and_seen(client, tmp_path, monkeypatch):
     from app import core, sicherheit
     f = tmp_path / "ereignisse.json"
     monkeypatch.setattr(sicherheit, "FILE", f)
-    imp = sicherheit.import_new                   # nur der Test trägt ein: der Takt im Hintergrund (_loop) wartet
-    monkeypatch.setattr(sicherheit, "import_new", lambda: 0)
+    real = sicherheit._import_new                 # nur der Test trägt ein: der Takt im Hintergrund (_loop) zählt 0
+    monkeypatch.setattr(sicherheit, "_import_new", lambda: 0)
+    with sicherheit._import_lock:                 # ein Lauf, der schon vorher drin war, ist jetzt fertig
+        pass
+
+    def imp() -> int:
+        with sicherheit._import_lock:
+            return real()
     assert imp() == 0                                              # noch keine Datei
     _file(f, "r1", [{"seq": 1, "at": 1, "kind": "ssh", "user": "pi", "ip": "192.168.55.201"},
                     {"seq": 2, "at": 2, "kind": "boot_changed", "files": ["config.txt"], "count": 1},

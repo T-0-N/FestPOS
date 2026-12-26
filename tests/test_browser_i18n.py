@@ -57,3 +57,19 @@ def test_late_reload_does_not_replace_a_newer_language_choice(tmp_path, browser)
 
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+def test_invoice_toast_uses_the_seat_word(tmp_path, browser):  # noqa: F811
+    """Rechnung storniert, Tisch wieder offen: mit «Platz» im Anlass sagt die Meldung «Platz» (WORD_KEYS in i18n.js)."""
+    proc, base, _ = _start(tmp_path)
+    try:
+        page = browser.new_page()
+        page.goto(base + "/status.html")
+        _until(page, "typeof I18n !== 'undefined' && I18n.has('admin.invoice.cancelled_tab')")
+        assert "Tisch" in page.evaluate("I18n.t('admin.invoice.cancelled_tab')")
+        page.evaluate("I18n.setTableWord('Platz')")
+        text = page.evaluate("I18n.t('admin.invoice.cancelled_tab')")
+        assert "Platz" in text and "Tisch" not in text
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

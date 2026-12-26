@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -37,6 +38,7 @@ class Node:
         self.join = ""
         self.peers = ""                     # Basis-URLs der «App» der anderen Pi (FakeApp)
         self.extra: dict[str, str] = {}     # weitere Zeilen für /etc/festpos/env (z.B. RAFT_TLS)
+        self.sperre = tmp / f"{name}.sperre"  # Sperre der Einzelbetrieb-Kopie (sonst /run/festpos/rqlite)
         self.proc: subprocess.Popen | None = None
         self.out = b""
 
@@ -49,7 +51,8 @@ class Node:
                "FESTPOS_RQ_HTTP": f"127.0.0.1:{self.http}", "FESTPOS_RQ_RAFT_PORT": str(self.raft),
                "FESTPOS_RQ_JOIN_ATTEMPTS": str(attempts), "FESTPOS_RQ_JOIN_INTERVAL": "500ms",
                "FESTPOS_RQ_EXTRA": "-raft-election-timeout 500ms -raft-heartbeat-timeout 500ms",
-               "FESTPOS_RQ_PEERS": self.peers, "FESTPOS_RQ_PEER_WAIT": "2", "FESTPOS_RQ_REFUSE_SLEEP": "0"}
+               "FESTPOS_RQ_PEERS": self.peers, "FESTPOS_RQ_PEER_WAIT": "2", "FESTPOS_RQ_REFUSE_SLEEP": "0",
+               "FESTPOS_RQ_SPERRE": str(self.sperre)}
         self.proc = subprocess.Popen(["bash", str(WRAPPER)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return self
 
@@ -248,16 +251,32 @@ def test_member_from_older_version_without_marker(nodes):
     assert "Mitglied eines Clusters" in out and "trete bei" not in out
 
 
-def test_return_after_einzelbetrieb_rejoins_instead_of_overwriting(three):
+@pytest.mark.parametrize("geschuetzt", [None, "behalten", "datensperre", "sperre"])
+def test_return_after_einzelbetrieb_rejoins_instead_of_overwriting(three, geschuetzt):
     """B und C kommen zurück, während A im Einzelbetrieb läuft: sie erkennen den veralteten Stand,
     legen ihn beiseite und treten neu bei. Die im Einzelbetrieb erfassten Daten bleiben."""
     a, b, c, _apps = three
+    kopie = a.data.parent / "a.einzelbetrieb-kopie"
+    if geschuetzt == "behalten":                  # früher wegen eines alten Stands gestoppt
+        (kopie / ".behalten").touch()
+    elif geschuetzt == "datensperre":             # dito, gesperrt im Datenverzeichnis
+        (a.data / ".festpos-kopie-behalten").touch()
+    elif geschuetzt == "sperre":                  # dito, aber nur im Arbeitsspeicher gesperrt
+        a.sperre.touch()
     b.start(); c.start()
     wait_for(lambda: len(a.nodes()) == 3, 40, "B und C neu beigetreten")
     wait_for(lambda: b.rows() == ["notfall", "vorher"] and c.rows() == ["notfall", "vorher"], 20,
              "Daten aus dem Einzelbetrieb auf B und C")
     assert a.state() == "Leader" and a.rows() == ["notfall", "vorher"]
     wait_for(lambda: not (a.data / ".festpos-einzelbetrieb").exists(), 15, "Einzelbetrieb-Markierung weg")
+    if geschuetzt is None:
+        wait_for(lambda: not kopie.exists(), 15, "R107: regulär beendet -> Kopie weg")
+        assert not a.sperre.exists()
+    else:
+        # Kopie von vor einem alten Stand bleibt; die Sperre wird dauerhaft (.behalten) und ist danach weg
+        wait_for(lambda: not a.sperre.exists() and not (a.data / ".festpos-kopie-behalten").exists()
+                 and (kopie / ".behalten").exists(), 15, "Sperre -> .behalten")
+        assert (kopie / "db.sqlite").exists()
     assert list(b.data.parent.glob("b.verworfen-*")), "alter Stand von B beiseite gelegt, nicht gelöscht"
     b.stop(); c.stop()
     for n in (b, c):
@@ -289,6 +308,54 @@ def test_einzelbetrieb_data_survive_stale_majority(three):
     b.start(); c.start()
     wait_for(lambda: len(a.nodes()) == 3, 40, "B und C neu beigetreten")
     wait_for(lambda: b.rows() == ["notfall", "vorher"], 20, "Daten aus dem Einzelbetrieb auf B")
+
+
+def test_kopie_replaces_previous_and_cleans_up_on_failure(tmp_path):
+    """R107: immer nur eine Kopie (die vom letzten Start); scheitert das Kopieren, bleibt nichts Halbes liegen."""
+    d = tmp_path / "rqlite"
+    d.mkdir()
+    (d / "raft.db").write_text("eins")
+    ziel = Path(shell("festpos_rq_kopie", str(d)))
+    assert ziel == tmp_path / "rqlite.einzelbetrieb-kopie" and (ziel / "raft.db").read_text() == "eins"
+    (d / "raft.db").write_text("zwei")
+    shell("festpos_rq_kopie", str(d))
+    assert (ziel / "raft.db").read_text() == "zwei" and sorted(p.name for p in tmp_path.iterdir()) == [
+        "rqlite", "rqlite.einzelbetrieb-kopie"]
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "cp").write_text('#!/bin/sh\nmkdir -p "$3"; exit 1\n')              # z.B. kein Platz mehr
+    (stub / "cp").chmod(0o755)
+    r = subprocess.run(["bash", "-c", f'PATH="{stub}:$PATH"; source "{DEPLOY}/festpos-conf.sh"; festpos_rq_kopie "$1"',
+                        "_", str(d)], capture_output=True, text=True)
+    assert r.returncode != 0 and not (tmp_path / "rqlite.einzelbetrieb-kopie.neu").exists()
+    assert (ziel / "raft.db").read_text() == "zwei"                              # die bisherige bleibt
+    # Nach einem Stopp wegen eines alten Stands (.behalten) ersetzt kein weiterer Start die Kopie
+    (ziel / ".behalten").touch()
+    (d / "raft.db").write_text("vom alten Leader gekürzt")
+    r = subprocess.run(["bash", "-c", f'source "{DEPLOY}/festpos-conf.sh"; festpos_rq_kopie "$1"', "_", str(d)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2 and r.stdout.strip() == str(ziel) and (ziel / "raft.db").read_text() == "zwei"
+    # Liess sich die Kopie weder markieren noch umbenennen, gilt die Sperre im Arbeitsspeicher (FESTPOS_RQ_SPERRE)
+    (ziel / ".behalten").unlink()
+    sperre = tmp_path / "run" / "kopie-behalten"
+    env = {**os.environ, "FESTPOS_RQ_SPERRE": str(sperre)}
+    run = ["bash", "-c", f'source "{DEPLOY}/festpos-conf.sh"; festpos_rq_kopie "$1"', "_", str(d)]
+    sperre.parent.mkdir()
+    sperre.touch()
+    r = subprocess.run(run, capture_output=True, text=True, env=env)
+    assert r.returncode == 2 and (ziel / "raft.db").read_text() == "zwei"
+    sperre.unlink()                                                              # nach dem Neustart des Pi
+    r = subprocess.run(run, capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and (ziel / "raft.db").read_text() == "vom alten Leader gekürzt"
+    # Kopie von Hand gelöscht, Sperren übrig: der nächste Start räumt sie weg, weitere Starts kopieren wieder frisch
+    shutil.rmtree(ziel)
+    sperre.touch()
+    (d / ".festpos-kopie-behalten").touch()
+    assert subprocess.run(run, capture_output=True, text=True, env=env).returncode == 0
+    assert not sperre.exists() and not (d / ".festpos-kopie-behalten").exists()
+    (d / "raft.db").write_text("drei")
+    assert subprocess.run(run, capture_output=True, text=True, env=env).returncode == 0
+    assert (ziel / "raft.db").read_text() == "drei"
 
 
 def test_verwerfen_keeps_three_newest(tmp_path):
@@ -347,6 +414,74 @@ def test_einzelbetrieb_node_stops_when_stale_majority_takes_over(three):
     assert a.wait_exit(timeout=60) is not None
     out = a.out.decode()
     assert "ÄLTEREN Stand" in out and "gestoppt" in out
+    # R107: die Kopie vom Start im Einzelbetrieb bleibt, auch wenn der fremde Leader schon Einträge gekürzt hätte
+    kopie = a.data.parent / "a.einzelbetrieb-kopie"
+    assert f"Kopie vom Start: {kopie}" in out and (kopie / ".festpos-einzelbetrieb").exists()
+    assert (kopie / ".behalten").exists()                         # ein Neustart durch systemd ersetzt sie nicht mehr
+    con = sqlite3.connect(kopie / "db.sqlite")
+    assert [r[0] for r in con.execute("SELECT v FROM probe")] == ["vorher"]       # Stand beim Start
+    con.close()
+
+
+@pytest.mark.parametrize("fall", ["umbenennen", "datensperre", "nur_run", "ohne_sperre"])
+def test_stale_stop_even_if_copy_cannot_be_marked(three, fall):
+    """R107 (CodeRabbit): Lässt sich die Kopie nicht markieren (z.B. Platte voll), stoppt die Wache rqlited trotzdem
+    und benennt die Kopie um. Geht auch das nicht, sperrt sie die Kopie im Datenverzeichnis (dauerhaft), sonst im
+    Arbeitsspeicher bis zum Neustart des Pi; gelingt gar nichts, sagt die Warnung das."""
+    a, b, c, apps = three
+    kopie = a.data.parent / "a.einzelbetrieb-kopie"
+    behalten = a.data.parent / "a.einzelbetrieb-kopie.behalten"
+    datensperre = a.data / ".festpos-kopie-behalten"
+    fehlt = a.data.parent / "fehlt"
+    if fall == "ohne_sperre":                     # auch /run nicht schreibbar
+        a.stop()
+        a.sperre = fehlt / "sperre"
+        a.start()
+        wait_for(lambda: a.state() == "Leader", 15, "A im Einzelbetrieb neu gestartet")
+    (kopie / ".behalten").symlink_to(fehlt / "x")                # touch scheitert, auch als root
+    if fall == "ohne_sperre":                                    # die ganze Kopie ist nicht beschreibbar
+        (kopie / ".festpos-probe").symlink_to(fehlt / "z")
+    if fall != "umbenennen":                                     # frühere behaltene Kopie: mv -T scheitert
+        behalten.mkdir()
+        (behalten / "raft.db").write_text("früher")
+    if fall in ("nur_run", "ohne_sperre"):                       # Sperre im Datenverzeichnis scheitert
+        datensperre.symlink_to(fehlt / "y")
+    apps["a"].online = False
+    b.start(); c.start()
+    assert a.wait_exit(timeout=60) is not None
+    out = a.out.decode()
+    assert "ÄLTEREN Stand" in out and "gestoppt" in out
+    if fall == "umbenennen":
+        assert "umbenannt" in out and behalten.is_dir() and not kopie.exists() and f"Kopie vom Start: {behalten}" in out
+        return
+    assert kopie.is_dir() and sorted(p.name for p in behalten.iterdir()) == ["raft.db"]   # frühere Kopie unberührt
+    con = sqlite3.connect(kopie / "db.sqlite")
+    # Kopie vom letzten Start (bei «ohne_sperre» nach dem Neustart, also mit dem Eintrag aus dem Einzelbetrieb)
+    erwartet = ["notfall", "vorher"] if fall == "ohne_sperre" else ["vorher"]
+    assert sorted(r[0] for r in con.execute("SELECT v FROM probe")) == erwartet
+    con.close()
+    b.stop(); c.stop()
+
+    def kopie_neu(sperre):
+        return subprocess.run(["bash", "-c", f'source "{DEPLOY}/festpos-conf.sh"; festpos_rq_kopie "$1"', "_",
+                               str(a.data)], capture_output=True, text=True,
+                              env={**os.environ, "FESTPOS_RQ_SPERRE": str(sperre)}).returncode
+    if fall == "datensperre":
+        assert "gesperrt über" in out and datensperre.exists() and not a.sperre.exists()
+        assert kopie_neu(fehlt / "neu-gestartet") == 2          # hält auch ohne Sperre in /run (Neustart des Pi)
+    elif fall == "nur_run":
+        assert "bleibt bis" in out and a.sperre.exists()
+        assert kopie_neu(a.sperre) == 2
+    else:
+        assert "auch keine Sperre möglich" in out and "bleibt bis" not in out and not a.sperre.exists()
+        # Neustart durch systemd (die anderen Pi antworten nicht): die Kopie wird trotzdem nicht ersetzt
+        (a.data / "nach-dem-stopp").write_text("neu")
+        a.start()
+        wait_for(lambda: a.state() == "Leader", 15, "A startet wieder im Einzelbetrieb")
+        a.stop()
+        assert "Kopie von vor dem alten Stand" in a.out.decode() and not (kopie / "nach-dem-stopp").exists()
+
+
 def _rqcheck():
     import importlib.util
     spec = importlib.util.spec_from_file_location("rqcheck", DEPLOY / "festpos-rqcheck.py")

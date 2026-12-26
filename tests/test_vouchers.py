@@ -130,3 +130,72 @@ def test_deleting_test_orders_gives_vouchers_back(client, shop, phone):  # noqa:
     assert _v(client, code)["left_cents"] == 0 and _v(client, pcode)["state"] == "used"
     assert client.post("/api/admin/test-orders/delete?confirm=JA", auth=AUTH).json()["deleted_orders"] == 1
     assert _v(client, code)["left_cents"] == 500 and _v(client, pcode)["state"] == "open"
+
+
+def test_redeem_again_with_same_key_is_same_redemption(client, shop, phone):  # noqa: F811
+    """Antwort verloren: derselbe Schlüssel meldet dieselbe Einlösung (nicht «schon eingelöst»), bucht nichts dazu."""
+    from app import core
+    client.put("/api/admin/settings", auth=AUTH, json={"vouchers_enabled": True})
+    code = _make(client, kind="value", value_cents=5000)[0]
+    oid, u = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 2}])          # 13.00
+    key = "gs-" + uuid.uuid4().hex
+    body = {"code": code, "client_uuid": u, "key": key}
+    r1 = client.post("/api/orders/voucher", json=body)
+    assert r1.status_code == 200 and r1.json()["key"] == key and r1.json()["cents"] == 1300
+    r2 = client.post("/api/orders/voucher", json=body)                              # nochmals: dasselbe
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["cents"] == 1300 and r2.json()["key"] == key and r2.json()["duplicate"] is True
+    assert _v(client, code)["left_cents"] == 3700
+    pays = core.rt.store.query("SELECT amount_cents FROM order_payments WHERE order_id=?", (oid,))
+    assert [p["amount_cents"] for p in pays] == [1300]
+    # derselbe Schlüssel bei einer anderen Bestellung: 409, nichts gebucht
+    _, u2 = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 1}])
+    r = client.post("/api/orders/voucher", json={"code": code, "client_uuid": u2, "key": key})
+    assert r.status_code == 409 and _v(client, code)["left_cents"] == 3700
+    # ohne Schlüssel (ältere App): wie bisher
+    assert _redeem(client, code, u2).status_code == 200
+    assert client.post("/api/orders/voucher", json={"code": code, "client_uuid": u2, "key": "kurz"}).status_code == 422
+
+
+def test_same_key_at_the_same_time_answers_the_booking(client, shop, phone, monkeypatch):  # noqa: F811
+    """Dieselbe Einlösung zweimal zugleich gesendet (Antwort verloren): die zweite Anfrage sah noch keine Buchung und
+    wird danach abgelehnt («eingelöst») – sie meldet trotzdem die Buchung der ersten, nicht 409."""
+    from app import vouchers
+    client.put("/api/admin/settings", auth=AUTH, json={"vouchers_enabled": True})
+    code = _make(client, kind="product", product_id=shop["Bier 5dl"])[0]
+    _, u = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 1}])
+    body = {"code": code, "client_uuid": u, "key": "gs-" + uuid.uuid4().hex}
+    assert client.post("/api/orders/voucher", json=body).status_code == 200
+    real, calls = vouchers._redeemed, []
+
+    def first_too_early(store, key, uuid_):           # erste Suche vor der Buchung der anderen Anfrage
+        calls.append(key)
+        return None if len(calls) == 1 else real(store, key, uuid_)
+    monkeypatch.setattr(vouchers, "_redeemed", first_too_early)
+    r = client.post("/api/orders/voucher", json=body)
+    assert r.status_code == 200 and r.json()["duplicate"] is True, r.text
+    assert len(calls) == 2
+    # ohne Schlüssel oder mit einem anderen: weiterhin abgelehnt
+    monkeypatch.undo()
+    assert client.post("/api/orders/voucher", json={**body, "key": "gs-" + uuid.uuid4().hex}).status_code == 409
+
+
+def test_two_product_vouchers_never_pay_the_same_item(client, shop, phone):  # noqa: F811
+    """Zwei Produktgutscheine zugleich (beide sahen das Stück frei): der zweite scheitert im Schreibbefehl."""
+    from app import core, vouchers
+    client.put("/api/admin/settings", auth=AUTH, json={"vouchers_enabled": True})
+    pid = shop["Bier 5dl"]
+    c1, c2 = _make(client, kind="product", product_id=pid, count=2)
+    oid, u = _order(client, [{"product_id": pid, "qty": 1}, {"product_id": shop["Mineral"], "qty": 2}])
+    seen = vouchers.preview(core.rt.store, c2, u)                                   # was das zweite Handheld sah
+    assert _redeem(client, c1, u).status_code == 200
+    real = vouchers.preview
+    vouchers.preview = lambda st, code, uuid_: seen if code == c2 else real(st, code, uuid_)
+    try:
+        r = _redeem(client, c2, u)
+    finally:
+        vouchers.preview = real
+    assert r.status_code == 409 and "Bier 5dl" in r.json()["detail"]
+    assert _v(client, c2)["state"] == "open"                                         # nichts eingelöst
+    n = core.rt.store.scalar("SELECT COUNT(*) FROM order_payments WHERE order_id=? AND payment='voucher'", (oid,))
+    assert n == 1

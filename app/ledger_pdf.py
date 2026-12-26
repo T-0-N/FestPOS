@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 
+from . import pdf_font  # noqa: F401  (Schrift für alle Zeichen in den PDFs, R67)
 from .i18n import t
 from .ledger_calc import money
 

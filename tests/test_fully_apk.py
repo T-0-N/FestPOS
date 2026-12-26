@@ -9,8 +9,10 @@ import json
 import struct
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from tests.test_api import AUTH
 from tests.test_fully import _fully_phone
@@ -47,13 +49,46 @@ def axml(package: str = "com.fullykiosk.emm", name: str = "1.61.2-emm", code: in
     return struct.pack("<HHI", 3, 8, 8 + len(body)) + body
 
 
-def apk_bytes(manifest: bytes | None = None, filler: int = 50_000) -> bytes:
+FULLY_CERT = (Path(__file__).resolve().parent / "apk_signer_fully.der").read_bytes()   # öffentliches Zertifikat
+OTHER_CERT = b"0\x82\x01\x00" + b"fremdes Zertifikat" * 8
+
+
+def _lpb(b: bytes) -> bytes:
+    return struct.pack("<I", len(b)) + b
+
+
+def sign_block(blocks: dict[int, list[bytes]]) -> bytes:
+    """APK-Signaturblock wie von apksigner: pro Block-ID (v2 0x7109871a, v3 0xf05368c0) die Zertifikate je eines
+    Unterzeichners. Die Signaturen selbst sind leer – geprüft wird hier nur, wessen Zertifikat drinsteht."""
+    pairs = b""
+    for bid, certs in blocks.items():
+        signers = b""
+        for cert in certs:
+            signed = _lpb(b"") + _lpb(_lpb(cert)) + _lpb(b"") + (b"\x18\0\0\0\xff\xff\xff\x7f" if bid != 0x7109871A else b"")
+            signers += _lpb(_lpb(signed) + _lpb(b"") + _lpb(b"KEY"))
+        value = _lpb(signers)
+        pairs += struct.pack("<QI", len(value) + 4, bid) + value
+    size = len(pairs) + 24
+    return struct.pack("<Q", size) + pairs + struct.pack("<Q", size) + b"APK Sig Block 42"
+
+
+def apk_bytes(manifest: bytes | None = None, filler: int = 50_000, signers: dict[int, list[bytes]] | None = None) -> bytes:
+    """APK (ZIP) mit Signaturblock vor dem Zentralverzeichnis; ohne Angabe signiert wie Fully (v2)."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         if manifest is not None:
             z.writestr("AndroidManifest.xml", manifest)
         z.writestr("classes.dex", b"x" * filler)
-    return buf.getvalue()
+    data = buf.getvalue()
+    signers = {0x7109871A: [FULLY_CERT]} if signers is None else signers
+    if not signers:
+        return data
+    eocd = data.rindex(b"PK\x05\x06")
+    cd = struct.unpack_from("<I", data, eocd + 16)[0]
+    block = sign_block(signers)
+    tail = bytearray(data[eocd:])
+    struct.pack_into("<I", tail, 16, cd + len(block))
+    return data[:cd] + block + data[cd:eocd] + bytes(tail)
 
 
 def _sum(data: bytes) -> str:
@@ -392,3 +427,103 @@ def test_single_pi_without_the_apk_says_so(client, tmp_path, monkeypatch):
     sync_tick()
     assert fa._sync["thread"] is None and fa._sync["error"] == "no_source"
     assert [p["state"] for p in fa.pis_view()] == ["missing"]
+
+
+# -- R34: nur vom Herausgeber von Fully signierte APKs ---------------------------------------------------------------
+def test_signer_certs_from_v2_and_v3_blocks(tmp_path):
+    import hashlib as h
+    from app import apk_sig
+    p = tmp_path / "a.apk"
+    p.write_bytes(apk_bytes(axml()))
+    assert apk_sig.signer_certs(p) == [h.sha256(FULLY_CERT).hexdigest()] and apk_sig.signed_by(p, apk_sig.FULLY_CERTS)
+    with zipfile.ZipFile(p) as z:                                        # bleibt ein gültiges ZIP
+        assert z.read("AndroidManifest.xml") == axml()
+    for signers in ({}, {0x7109871A: [OTHER_CERT]}, {0x7109871A: [FULLY_CERT, OTHER_CERT]},
+                    {0x7109871A: [FULLY_CERT], 0xF05368C0: [OTHER_CERT]}):   # v3 gilt auf neuen Android vor v2
+        p.write_bytes(apk_bytes(axml(), signers=signers))
+        assert not apk_sig.signed_by(p, apk_sig.FULLY_CERTS), signers
+    p.write_bytes(b"PK\x03\x04kaputt")
+    assert not apk_sig.signed_by(p, apk_sig.FULLY_CERTS)
+
+
+def test_upload_refuses_apk_not_signed_by_fully(client, tmp_path, monkeypatch):
+    from app import fully
+    monkeypatch.setattr(fully, "APK_DIR", tmp_path)
+    for signers in ({}, {0x7109871A: [OTHER_CERT]}):
+        r = client.post("/api/admin/fully/apk", auth=AUTH,
+                        files={"apk": ("Fully-Kiosk-Browser-v1.61.2-emm.apk", apk_bytes(axml(), signers=signers))})
+        assert r.status_code == 422 and "Herausgeber von Fully" in r.json()["detail"]
+    assert not (tmp_path / fully.APK_FILE).exists()
+    r = client.post("/api/admin/fully/apk", auth=AUTH, files={"apk": ("Fully-Kiosk-Browser-v1.61.2-emm.apk", apk_bytes(axml()))})
+    assert r.status_code == 200 and r.json()["apk"]["signer"].startswith("bf9a9e13")
+
+
+def test_adopt_local_ignores_foreign_apk(client, tmp_path, monkeypatch):
+    """«Vom Stick übernehmen» / Übergang: eine fremd signierte APK auf dem Pi wird nicht die massgebliche."""
+    import json as js
+    from app import fully, fully_apk as fa
+    monkeypatch.setattr(fully, "APK_DIR", tmp_path)
+    data = apk_bytes(axml(), signers={0x7109871A: [OTHER_CERT]})
+    (tmp_path / fully.APK_FILE).write_bytes(data)
+    (tmp_path / "fully.json").write_text(js.dumps({"checksum": _sum(data), "size": len(data), "name": "x-emm.apk",
+                                                   "at": "2099-01-01T00:00:00", "version_name": "9.9"}))
+    assert fa.adopt_local(True) is None and fa.meta() is None
+    # CodeRabbit #143: auch sonst nirgends verwendet – beiseitegelegt, kein QR, keine Update-URL, kein /fully/fully.apk
+    assert fa.local() is None and not (tmp_path / fully.APK_FILE).exists() and fully.apk_info() is None
+    assert (tmp_path / (fully.APK_FILE + ".abgelehnt")).read_bytes() == data
+    with pytest.raises(HTTPException) as e:
+        fa.apk_url("192.168.55.10")
+    assert e.value.status_code == 409
+
+
+def test_foreign_apk_is_deleted_when_it_cannot_be_moved(client, tmp_path, monkeypatch):
+    """CodeRabbit #143: Lässt sich die fremde APK nicht verschieben, wird sie gelöscht – festpos-redirect liefert
+    /fully/fully.apk direkt aus, ohne local() zu fragen."""
+    import json as js
+    import os
+    from app import fully, fully_apk as fa
+    monkeypatch.setattr(fully, "APK_DIR", tmp_path)
+    data = apk_bytes(axml(), signers={0x7109871A: [OTHER_CERT]})
+    (tmp_path / fully.APK_FILE).write_bytes(data)
+    (tmp_path / "fully.json").write_text(js.dumps({"checksum": _sum(data), "size": len(data), "name": "x-emm.apk"}))
+
+    def no_replace(a, b):
+        raise PermissionError("schreibgeschützt")
+    monkeypatch.setattr(os, "replace", no_replace)
+    assert fa.local() is None and not (tmp_path / fully.APK_FILE).exists()
+
+
+def test_local_keeps_apk_published_during_the_check(client, tmp_path, monkeypatch):
+    """CodeRabbit #143: Wird während der Signaturprüfung eine neue (gültige) APK hingelegt, bleibt sie liegen."""
+    import json as js
+    import os
+    from app import apk_sig, fully, fully_apk as fa
+    monkeypatch.setattr(fully, "APK_DIR", tmp_path)
+    foreign, good = apk_bytes(axml(), signers={0x7109871A: [OTHER_CERT]}), apk_bytes(axml(), 5000)
+
+    def put(data):
+        (tmp_path / "neu").write_bytes(data)
+        os.replace(tmp_path / "neu", tmp_path / fully.APK_FILE)
+        (tmp_path / "fully.json").write_text(js.dumps({"checksum": _sum(data), "size": len(data), "name": "x-emm.apk"}))
+    put(foreign)
+    real = apk_sig.signed_by
+
+    def racing(path, allowed):
+        res = real(path, allowed)
+        put(good)                                        # Upload/Kopie landet genau jetzt
+        return res
+    monkeypatch.setattr(apk_sig, "signed_by", racing)
+    assert fa.local() is None                            # ungeprüft: noch nichts davon verwenden
+    monkeypatch.setattr(apk_sig, "signed_by", real)
+    assert (tmp_path / fully.APK_FILE).read_bytes() == good and fa.local()["checksum"] == _sum(good)
+    assert not (tmp_path / (fully.APK_FILE + ".abgelehnt")).exists()
+    # umgekehrt: eine fremde landet während der Prüfung einer gültigen – weder verwendet noch übernommen
+    put(good)
+    fa._checked.clear()
+
+    def racing2(path, allowed):
+        res = real(path, allowed)
+        put(foreign)
+        return res
+    monkeypatch.setattr(apk_sig, "signed_by", racing2)
+    assert fa.local() is None and fa.adopt_local(True) is None and fa.meta() is None

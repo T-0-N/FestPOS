@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import auth, i18n
 from . import ledger_base as lb
-from .core import admin, current_user, db, refresh_session, rt
+from .core import LOGOUT_KEY, admin, current_user, db, forget_logouts, refresh_session, rt, session_id
 
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
 
@@ -98,9 +98,14 @@ async def own_password(p: OwnPasswordIn, request: Request):
     if u.get("emergency"):
         raise HTTPException(422, i18n.t("err.users.emergency_pw"))
 
+    from .core import login_throttle, recheck_name
+    ip = request.client.host if request.client else "?"
+    login_throttle.check(ip)                              # R55: wie /me/confirm – altes Passwort nicht beliebig raten
+
     def run():
         row = rt.store.query_one("SELECT pw_hash FROM users WHERE id=?", (u["id"],))
         if not row or not auth.verify_password(p.old, row["pw_hash"]):
+            login_throttle.fail(ip, recheck_name(u))
             raise HTTPException(422, i18n.t("err.users.old_wrong"))
         rt.store.batch([("UPDATE users SET pw_hash=?, gen=gen+1 WHERE id=?", (auth.hash_password(p.new), u["id"])),
                         lb.audit_stmt(u.get("name"), "own_password")])
@@ -119,6 +124,34 @@ async def refresh(request: Request):
     if not s:
         raise HTTPException(409, i18n.t("err.login.no_session"))
     return s
+
+
+# Wie lange ein Abmelde-Eintrag nach dem Ablauf seines Tokens bleibt. Ein Pi, dessen Uhr gegenüber dem aufräumenden
+# um mehr als das nachgeht, würde das Token wieder annehmen. chrony hält die Pi untereinander gleich, und eine Uhr
+# lässt sich nicht weit verstellen (R72); 30 Tage decken auch einen Pi, der lange ohne Netz und Batterie lag. Die
+# Einträge sind klein (einer pro Abmeldung) – auch ein ganzes Fest ergibt nur einige hundert.
+LOGOUT_KEEP_S = 30 * 86400
+
+
+@admin_router.post("/me/logout")
+async def logout(request: Request):
+    """Nur diese Anmeldung beenden: ihr Token gilt danach auf keinem Pi mehr, auch eine Kopie davon (R62).
+    Die übrigen Sitzungen des Kontos bleiben – dafür gibt es «Überall abmelden»."""
+    token = request.headers.get("authorization", "").partition(" ")[2].strip()
+    sid = session_id(token)
+    if not sid:
+        return {"ok": True}                       # Basic Auth: es gibt nichts zu sperren
+    try:
+        exp = int(token.split(".")[0])
+    except ValueError:
+        return {"ok": True}
+    now = int(time.time())
+    await db(rt.store.batch, [
+        # abgelaufen – mit grossem Spielraum, weil jeder Pi mit seiner eigenen Uhr aufräumt bzw. prüft
+        ("DELETE FROM settings WHERE key LIKE 'logout.%' AND CAST(value AS INTEGER) < ?", (now - LOGOUT_KEEP_S,)),
+        ("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", (LOGOUT_KEY + sid, str(exp)))])
+    forget_logouts()
+    return {"ok": True}
 
 
 @admin_router.post("/me/logout-all")

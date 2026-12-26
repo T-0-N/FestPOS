@@ -17,12 +17,16 @@ import io
 import json
 import math
 from collections import defaultdict
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
+from . import pdf_font  # noqa: F401  (Schrift für alle Zeichen in den PDFs, R67)
 from . import i18n
 from .core import admin, db, rt
+from .csv_import import csv_cell
+from .selfuse import day_start
 from .store import Store
 
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
@@ -31,7 +35,13 @@ SECTIONS = ("top", "flop", "day", "hour", "kds", "products")       # Reihenfolge
 
 
 def _day(c: dict) -> str:
-    return str(c.get("period_to") or c["created_at"])[:10]
+    """Festtag des Abschlusses: wie überall in FestPOS ab DAY_START Uhr (R66) – ein Abschluss um 01:00 gehört noch
+    zum Vorabend, zwei Abschlüsse eines Abends (23:00 und 01:00) ergeben einen Festtag."""
+    raw = str(c.get("period_to") or c["created_at"])
+    try:
+        return day_start(datetime.fromisoformat(raw[:19]))[:10]
+    except ValueError:
+        return raw[:10]
 
 
 def _hours(store: Store, closings: list[dict]) -> dict[str, dict]:
@@ -142,7 +152,7 @@ def suggest_csv(data: dict) -> bytes:
                 i18n.t("admin.ana.c_per_day"), i18n.t("admin.ana.c_prev"), i18n.t("admin.ana.c_suggest",
                                                                                      days=data["plan_days"], reserve=data["reserve"])])
     for p in data["products"]:
-        w.writerow([p["name"], p["qty"], f"{p['per_day']:.1f}", "" if p["prev_qty"] is None else p["prev_qty"], p["suggest"]])
+        w.writerow([csv_cell(p["name"]), p["qty"], f"{p['per_day']:.1f}", "" if p["prev_qty"] is None else p["prev_qty"], p["suggest"]])
     return ("﻿" + buf.getvalue()).encode("utf-8")
 
 

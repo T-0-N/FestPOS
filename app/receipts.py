@@ -408,28 +408,6 @@ def copies(store: Store, receipt_ids: list[int], *, request_id: str, by_user: st
     return _result(store, recs, copy=True)
 
 
-def on_reprint(store: Store, src_job: int, new_job: int, actor: str) -> None:
-    """Verwaltung › Druckaufträge › Nachdrucken einer Quittung. War der alte Auftrag gedruckt, ist der neue eine
-    weitere KOPIE (festgehalten wie jede Kopie). Kam der alte nie aus dem Drucker (Störung, hängengeblieben), ersetzt
-    der neue ihn: als Original, solange noch kein Druck dieser Quittung gelungen ist – sonst bleibt es eine Kopie."""
-    src = store.query_one("SELECT kind, note, status FROM print_jobs WHERE id=?", (src_job,))
-    if not src or src["kind"] != "receipt":
-        return
-    rec = store.query_one("SELECT id, no, order_id, test FROM receipts WHERE request_id=?", (src["note"],))
-    if not rec:
-        return
-    if src["status"] == "done":                       # schon gedruckt: noch ein Exemplar = Kopie
-        store.batch([("UPDATE print_jobs SET reprint=1 WHERE id=?", (new_job,)),
-                     ("INSERT INTO receipt_copies(request_id, receipt_id, by_user, by_device, created_at) "
-                      "VALUES (?,?,?,?,?)", (f"reprint-{new_job}", rec["id"], actor, None, now_iso())),
-                     lb.audit_stmt(actor, "receipt_copy", no=rec["no"], order=rec["order_id"], test=bool(rec["test"]),
-                                   reprint=new_job)], transaction=True)
-        return
-    printed = store.scalar("SELECT COUNT(*) FROM print_jobs WHERE kind='receipt' AND note=? AND status='done' AND id<>?",
-                           (src["note"], new_job))
-    store.execute("UPDATE print_jobs SET reprint=? WHERE id=?", (1 if printed else 0, new_job))
-
-
 def _result(store: Store, recs: list[dict], *, copy: bool, duplicate: bool = False) -> dict:
     p = printer(store) or {}
     return {"receipts": [{"id": r["id"], "no": r["no"], "test": bool(r["test"]), "total_cents": r["total_cents"],

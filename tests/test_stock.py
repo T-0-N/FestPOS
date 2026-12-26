@@ -129,6 +129,23 @@ def test_last_pieces_race_on_store_backends(store):
     assert store.scalar("SELECT stock FROM products WHERE id=3") == 0
 
 
+def test_other_check_failure_is_not_reported_as_sold_out(store):
+    """Scheitert ein anderer CHECK im Batch (hier in extra), ist das kein «ausverkauft»: sonst strich die Bedienung
+    Produkte aus dem Warenkorb, von denen genug da ist."""
+    from app.orders import OrderError, create_order
+    from app.store import StoreError
+    from tests.test_printing import seed
+    store.init_schema()
+    seed(store, 9, 9)
+    store.execute("UPDATE products SET stock=5 WHERE id=3")
+    bad = [("INSERT INTO tips(order_id, amount_cents, updated_at) VALUES ((SELECT id FROM orders WHERE client_uuid=?), "
+            "-1, '2026-01-01T00:00:00')", ("tip-check-1",))]
+    with pytest.raises(StoreError) as e:
+        create_order(store, client_uuid="tip-check-1", table_label="5", lines=[(3, 1)], extra=bad)
+    assert not isinstance(e.value, OrderError) and "CHECK constraint failed" in str(e.value)
+    assert store.scalar("SELECT stock FROM products WHERE id=3") == 5
+
+
 def test_rejection_lists_all_products_and_new_state(client, shop):
     wurst, bier = shop["Bratwurst"], shop["Bier 5dl"]
     client.put(f"/api/admin/products/{wurst}/stock", auth=AUTH, json={"soldout": True})

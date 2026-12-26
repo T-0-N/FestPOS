@@ -125,7 +125,7 @@ function readTypes(box) {
   for (const tr of $$("tbody tr", box)) {
     const name = $('[name="tn"]', tr).value.trim(), raw = $('[name="tp"]', tr).value.trim();
     if (!name) continue;
-    const price = raw.includes("-") ? null : parsePrice(raw || "0");   // keine negativen Preise
+    const price = parsePrice(raw || "0");                             // keine negativen Preise (null)
     if (price === null) { toast(t("admin.tickets.price_bad", { name }), true); return null; }
     out.push({ id: tr.dataset.type || null, name, price_cents: price });
   }

@@ -32,17 +32,90 @@ def test_rules_per_mode():
     assert set(ausgehend.HOSTS) >= {"api.payrexx.com", "api.github.com", "pkg.cloudflare.com"}
 
 
+def _nft_check(text: str) -> None:
+    """Regeln mit nft im Prüfmodus laden (-c: nichts wird angewendet). Ohne Rechte über einen eigenen Netz-Namensraum
+    oder sudo -n (CI). Fehlt nft oder geht nichts davon: übersprungen – in der CI (FESTPOS_ALLE_TESTS) ein Fehler."""
+    denied = ("Operation not permitted", "Permission denied", "password is required", "a terminal is required")
+    last = None
+    for pre in ([], ["unshare", "-rn"], ["sudo", "-n"]):
+        try:
+            p = subprocess.run([*pre, "nft", "-c", "-f", "-"], input=text, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if p.returncode == 0:
+            return
+        last = p
+        if not any(d in p.stderr for d in denied) and "unshare:" not in p.stderr and "sudo:" not in p.stderr:
+            break                                                   # nft lief und meldet einen echten Fehler
+    if last is None:
+        pytest.skip("nft fehlt")
+    if any(d in last.stderr for d in denied) or "unshare:" in last.stderr or "sudo:" in last.stderr:
+        pytest.skip("nft ohne Rechte")
+    raise AssertionError(last.stderr)
+
+
 def test_rules_are_valid_nft():
     """Mit nft (falls vorhanden und erlaubt) im Prüfmodus laden."""
     from app import ausgehend
-    try:
-        p = subprocess.run(["nft", "-c", "-f", "-"], input=ausgehend.rules("strict", ["1.2.3.4", "::2"], ["1.1.1.1"]),
-                           capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        pytest.skip("nft fehlt")
-    if p.returncode and ("Operation not permitted" in p.stderr or "Permission denied" in p.stderr):
-        pytest.skip("nft ohne Rechte")
-    assert p.returncode == 0, p.stderr
+    _nft_check(ausgehend.rules("strict", ["1.2.3.4", "::2"], ["1.1.1.1"]))
+
+
+def _node_firewalls(tmp_path, *, cluster: bool, dhcp: bool, alt: bool) -> dict[str, str]:
+    """Die Firewall-Abschnitte aus deploy/festpos-node.sh mit Beispielwerten ausführen (R130):
+    Ersteinrichtung, Betrieb (Tunnel-Regeln, Cluster, DHCP, Übergangsnetz) und die Notfall-Grundregel."""
+    node = (ROOT / "deploy" / "festpos-node.sh").read_text()
+    lines = node.splitlines()
+
+    def block(start: str, end: str, *, keep_end: bool) -> str:
+        i = next(n for n, x in enumerate(lines) if x.lstrip().startswith(start))
+        j = next(n for n in range(i + 1, len(lines)) if lines[n].strip() == end or lines[n].startswith(end))
+        return "\n".join(lines[i:j + 1 if keep_end else j])
+
+    def heredoc(target: str) -> str:
+        return block(f"cat > {target} <<EOF", "EOF", keep_end=True)
+
+    dhcp_line = next(x for x in lines if x.lstrip().startswith('DHCP_RULE="') and "dport 67" in x).strip()
+    out = {k: tmp_path / f"{k}.nft" for k in ("einrichtung", "betrieb", "notfall")}
+    script = f"""set -euo pipefail
+NET=192.168.55.0/24
+ALT_NET={"10.20.0.0/22" if alt else '""'}
+SRC_SET=$NET; [ -n "$ALT_NET" ] && SRC_SET="{{ $NET, $ALT_NET }}"
+SSH_SET={'"192.168.55.20, 192.168.55.30-192.168.55.40"' if alt else '""'}
+CLUSTER_SIZE={3 if cluster else 1}
+OTHER_IPS=(192.168.55.12 192.168.55.13)
+GAST_UID=991
+TUNNEL_UID=992
+KIOSK_UID=993
+DHCP_RULE=""
+{dhcp_line if dhcp else ""}
+{block('GAST_RULES="', 'if [ -n "$TUNNEL_SRC" ]', keep_end=False)}
+{block('[ -n "$SSH_SET" ] || SSH_SET=', 'EOF', keep_end=True)}
+"""
+    # Die drei Dateien einzeln: Ersteinrichtung (erste), Betrieb (.neu), Notfall-Grundregel (letzte)
+    script = script.replace("cat > /etc/nftables.conf.neu <<EOF", f"cat > {out['betrieb']} <<EOF")
+    script += heredoc("/etc/nftables.conf").replace("cat > /etc/nftables.conf ", f"cat > {out['einrichtung']} ", 1) + "\n"
+    notfall = node[node.index("Notfall-Grundregel") - 200:]
+    i = notfall.index("cat > /etc/nftables.conf <<EOF")
+    script += notfall[i:notfall.index("\nEOF\n", i) + 5].replace("cat > /etc/nftables.conf ", f"cat > {out['notfall']} ", 1)
+    subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True)
+    return {k: p.read_text() for k, p in out.items()}
+
+
+@pytest.mark.parametrize("cluster,dhcp,alt", [(True, True, False), (False, False, True), (True, False, True)])
+def test_node_firewall_rules_are_valid_nft(tmp_path, cluster, dhcp, alt):
+    """R130: die grossen Regeln aus festpos-node.sh wirklich mit nft prüfen, nicht nur als Text."""
+    rules = _node_firewalls(tmp_path, cluster=cluster, dhcp=dhcp, alt=alt)
+    assert "meta skuid 992 ip daddr 127.0.0.1 tcp dport 8090 accept" in rules["betrieb"]
+    assert "meta skuid 993 ip daddr 127.0.0.1 tcp dport 4001-4002 drop" in rules["betrieb"]   # R40: Statusanzeige
+    assert ("ip protocol 112 accept" in rules["betrieb"]) is cluster
+    assert ("udp dport 67 accept" in rules["betrieb"]) is dhcp
+    assert ("10.20.0.0/22" in rules["betrieb"]) is alt
+    assert "Notfall-Grundregel" in rules["notfall"] and "Ersteinrichtung" in rules["einrichtung"]
+    for name, text in rules.items():
+        try:
+            _nft_check(text)
+        except AssertionError as e:
+            raise AssertionError(f"{name}: {e}") from None
 
 
 # ------------------------------------------------------------------ root-Helfer

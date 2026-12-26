@@ -160,7 +160,7 @@ async function send(ageOk = false) {
     sending = true;
     setSending(true);
     let r = null;
-    try { r = await api("/api/orders", { method: "POST", body: JSON.stringify(body), timeout: checkCfg().wait * 1000 }); }
+    try { r = await api("/api/orders", { method: "POST", body: JSON.stringify({ ...body, client_sent: Date.now() }), timeout: checkCfg().wait * 1000 }); }
     catch { r = null; }
     sending = false;
     setSending(false);

@@ -34,7 +34,7 @@ function row(p) {
     p.pending || p.failed || p.uncertain ? th("admin.printers.queue", { pending: p.pending, problems: p.failed + p.uncertain }) : ""].filter(Boolean);
   return `<tr data-id="${p.id}" class="${p.enabled ? "" : "inactive"}">
     <td class="pr-name"><b>${esc(p.name)}</b>${notes.length ? `<small>${notes.join(" · ")}</small>` : ""}<p class="hint pr-out" data-out hidden></p></td>
-    <td class="pr-addr">${p.monitor_only ? `${th("admin.printers.monitor_only_short")}${p.host ? `<small>${th("admin.printers.monitor_spare", { addr: `${esc(p.host)}:${p.port}` })}</small>` : ""}`
+    <td class="pr-addr">${p.monitor_only ? `${th("admin.printers.monitor_only_short")}${p.host ? `<small>${th("admin.printers.monitor_spare", { addr: `${p.host}:${p.port}` })}</small>` : ""}`
       : `${esc(p.host)}:${p.port}<small>${th(CHARS.find(([v]) => v === p.chars_per_line)?.[1] || "admin.printers.chars_48")}</small>`}</td>
     <td><span class="status ${cls}">${esc(txt)}</span></td>
     <td><label class="sw"><input type="checkbox" data-active ${p.enabled ? "checked" : ""}><i aria-hidden="true"></i>

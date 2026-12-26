@@ -48,6 +48,9 @@ def test_reprint_in_jobs_is_original_until_printed_then_copy(client, shop):  # n
     st.execute("UPDATE print_jobs SET status='failed', last_error='Papier leer' WHERE id=?", (job,))
     new = client.post(f"/api/admin/jobs/{job}/reprint", auth=AUTH).json()["job_id"]
     assert st.scalar("SELECT reprint FROM print_jobs WHERE id=?", (new,)) == 0       # ersetzt das Original
+    # nochmals, solange der Ersatz wartet: kein zweites Original, sondern derselbe Auftrag
+    assert client.post(f"/api/admin/jobs/{job}/reprint", auth=AUTH).json()["job_id"] == new
+    assert st.scalar("SELECT COUNT(*) FROM print_jobs WHERE kind='receipt' AND status='pending'") == 1
     assert "KOPIE" not in _render(client, new)
     assert st.scalar("SELECT COUNT(*) FROM receipt_copies") == 0
     st.execute("UPDATE print_jobs SET status='done' WHERE id=?", (new,))
@@ -56,6 +59,39 @@ def test_reprint_in_jobs_is_original_until_printed_then_copy(client, shop):  # n
     assert st.scalar("SELECT COUNT(*) FROM receipt_copies") == 1
     d = client.get(f"/api/admin/orders/{oid}", auth=AUTH).json()
     assert d["receipts"][0]["copies"] == 1
+    # R134: Kopie, Zählung und Protokoll entstehen im selben Schritt wie der Auftrag (kein zweiter Schreibbefehl)
+    import json
+    log = st.query_one("SELECT actor, details FROM audit_log WHERE action='receipt_copy' ORDER BY id DESC LIMIT 1")
+    assert json.loads(log["details"])["reprint"] == again and log["actor"] != "?"
+    assert st.scalar("SELECT request_id FROM receipt_copies") == f"reprint-{again}"
+    # Nachdruck des alten, nie gedruckten Auftrags, nachdem sein Ersatz gedruckt ist: KOPIE, ebenfalls festgehalten
+    third = client.post(f"/api/admin/jobs/{job}/reprint", auth=AUTH).json()["job_id"]
+    assert third not in (new, again) and st.scalar("SELECT reprint FROM print_jobs WHERE id=?", (third,)) == 1
+    assert st.scalar("SELECT COUNT(*) FROM receipt_copies") == 2
+    assert st.scalar("SELECT COUNT(*) FROM audit_log WHERE action='receipt_copy'") == 2
+
+
+def test_reprint_returns_replacement_that_finished_meanwhile(client, shop, monkeypatch):  # noqa: F811
+    """Wird der wartende Ersatz zwischen Batch und Abfrage gedruckt, kommt trotzdem seine Nummer zurück (kein 404)."""
+    from app import core
+    st = core.rt.store
+    _setup(client)
+    _oid, cu = _order(client, [{"product_id": shop["Bier 5dl"], "qty": 1}])
+    assert _phone(client, cu).status_code == 200
+    job = st.query_one("SELECT id FROM print_jobs WHERE kind='receipt' ORDER BY id DESC LIMIT 1")["id"]
+    st.execute("UPDATE print_jobs SET status='failed', last_error='Papier leer' WHERE id=?", (job,))
+    new = client.post(f"/api/admin/jobs/{job}/reprint", auth=AUTH).json()["job_id"]
+    batch = st.batch
+
+    def batch_then_printed(stmts, **kw):
+        res = batch(stmts, **kw)
+        if any("INSERT INTO print_jobs" in q for q, _ in stmts):                # nach dem Nachdruck-Batch:
+            batch([("UPDATE print_jobs SET status='done' WHERE id=?", (new,))])  # Druckdienst war schneller
+        return res
+    monkeypatch.setattr(st, "batch", batch_then_printed)
+    r = client.post(f"/api/admin/jobs/{job}/reprint", auth=AUTH)
+    assert r.status_code == 200 and r.json()["job_id"] == new, r.text
+    assert st.scalar("SELECT COUNT(*) FROM print_jobs WHERE kind='receipt' AND id>?", (job,)) == 1
 
 
 def test_receipt_off_until_printer_chosen(client, shop):  # noqa: F811

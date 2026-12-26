@@ -222,3 +222,17 @@ def test_t65_ready_message_on_handheld(server, browser, width):  # noqa: F811
     finally:
         ctx.close()
         c.put(f"/api/admin/kds/{kitchen}", auth=AUTH, json={"warn": 10, "late": 20, "notify": False})
+
+
+def test_monitor_without_station_retries_after_outage(server, browser):  # noqa: F811
+    """R91: Ohne Station in der Adresse und Pi beim Laden kurz weg – der Monitor fragt weiter, statt für immer
+    «offline» zu zeigen."""
+    base, c = server
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, extra_http_headers=PHONE)
+    page = ctx.new_page()
+    page.route("**/api/kds/stations", lambda route: route.abort())
+    page.goto(f"{base}/kds.html")
+    _until(page, "!document.getElementById('msg').hidden")                  # «offline»
+    page.unroute("**/api/kds/stations")
+    _until(page, "new URLSearchParams(location.search).has('station') && document.getElementById('msg').hidden", timeout_ms=10000)
+    ctx.close()

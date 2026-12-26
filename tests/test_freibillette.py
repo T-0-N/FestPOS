@@ -9,7 +9,7 @@ import pytest
 
 from tests.test_api import AUTH
 from tests.test_ledger import shop  # noqa: F401 – Fixture
-from tests.test_tickets import DAY, _sell, _setup
+from tests.test_tickets import DAY, _sell, _setup, festtag
 
 FREE = "/api/admin/tickets/free"
 
@@ -57,13 +57,13 @@ def test_create_numbering_names_block(client, shop):  # noqa: F811
 
 
 def test_check_once_for_all_entries(client, shop, monkeypatch):  # noqa: F811
-    from app import freibillette
+    from app import tickets
     show = _setup(client)
     _create(client, count=2, entries=3)
     _create(client, count=1, entries=1, show_id=show["id"])                 # gilt nur für die Vorstellung in 3 Tagen
     nothing = _check(client, _code(1))                                       # heute keine Vorstellung: nicht entwerten
     assert nothing["state"] == "no_show" and nothing["entries"] == 3
-    other = client.post("/api/admin/tickets/shows", auth=AUTH, json={"day": date.today().isoformat(), "time": "23:59"})
+    other = client.post("/api/admin/tickets/shows", auth=AUTH, json={"day": festtag(), "time": "23:59"})
     assert other.status_code == 200, other.text
     first = _check(client, _code(1))
     assert first["state"] == "valid" and first["kind"] == "free" and first["entries"] == 3
@@ -76,7 +76,7 @@ def test_check_once_for_all_entries(client, shop, monkeypatch):  # noqa: F811
     assert _check(client, _code(2))["state"] == "blocked"
     listed = client.get(FREE, auth=AUTH).json()
     assert [p["state"] for p in listed["passes"]] == ["used", "blocked", "open"]
-    monkeypatch.setattr(freibillette, "date", _Day(DAY))                     # am Tag der Vorstellung: gültig
+    monkeypatch.setattr(tickets, "festtag", lambda: DAY)                     # am Tag der Vorstellung: gültig
     assert _check(client, _code(3))["state"] == "valid"
 
 
@@ -86,7 +86,7 @@ def test_concurrent_scans_redeem_once(client, shop):  # noqa: F811
 
     from app import freibillette, main
     show = _setup(client)
-    main.store.execute("UPDATE ticket_shows SET day=?, time='23:59' WHERE id=?", (date.today().isoformat(), show["id"]))
+    main.store.execute("UPDATE ticket_shows SET day=?, time='23:59' WHERE id=?", (festtag(), show["id"]))
     _create(client, count=1, entries=3)
     code = _code(1).removeprefix("festpos-free:")
     real, start = main.store.query_one, threading.Barrier(2)
@@ -132,25 +132,13 @@ def test_deleted_show_drops_its_passes(client, shop):  # noqa: F811
     assert [r["nr"] for r in main.store.query("SELECT nr FROM ticket_free")] == [3]
 
 
-class _Day:
-    """date mit festem «heute» – für Freibillette, die nur für eine Vorstellung gelten."""
-
-    def __init__(self, day: str):
-        self.day = date.fromisoformat(day)
-
-    def today(self):
-        return self.day
-
-    def __getattr__(self, name):
-        return getattr(date, name)
-
 
 def test_gate_stats_counts_free_entries(client, shop):  # noqa: F811
     from app import main
     assert client.get("/api/tickets/gate").status_code == 403              # Ticketing aus
     show = _setup(client)
     assert client.get("/api/tickets/gate").json() == {"show": None}         # heute keine Vorstellung
-    today = date.today().isoformat()
+    today = festtag()
     main.store.execute("UPDATE ticket_shows SET day=?, time='23:59' WHERE id=?", (today, show["id"]))
     assert _sell(client, show, ["1", "2"]).status_code == 200
     _create(client, count=1, entries=4)
@@ -212,14 +200,28 @@ def test_gate_role_only_checks(client, shop, gate):  # noqa: F811
     from tests.test_staff import _order
     from app import main
     show = _setup(client)
-    main.store.execute("UPDATE ticket_shows SET day=?, time='23:59' WHERE id=?", (date.today().isoformat(), show["id"]))
+    main.store.execute("UPDATE ticket_shows SET day=?, time='23:59' WHERE id=?", (festtag(), show["id"]))
     _create(client, count=1, entries=2)
     boot = client.get("/api/bootstrap", headers=gate).json()
     assert boot["tickets"]["mode"] == "check" and boot["tickets"]["check"]
     assert _check(client, _code(1), headers=gate)["state"] == "valid"
     assert client.get("/api/tickets/gate", headers=gate).status_code == 200
-    assert _order(client, header=gate["X-Festpos-Staff"]).status_code == 403
-    assert _order(client, token=gate["X-Festpos-Staff"]).status_code == 403    # Token nur in der Bestellung
+    assert _order(client, header=gate["X-Festpos-Staff"]).status_code == 422     # R3: abgelehnt, nicht festgehalten
+    assert _order(client, token=gate["X-Festpos-Staff"]).status_code == 422    # Token nur in der Bestellung
+    # R3: wartende Bestellung aus dem Ausgang, aufgenommen von einer anderen Person, gesendet, während «Einlass»
+    # angemeldet ist: zählt die Person der Bestellung (vorher 403 → der Ausgang hing)
+    from tests.test_staff import _add, _login
+    other = _login(client, _add(client, "Udo", "ud"))["token"]
+    r = _order(client, token=other, header=gate["X-Festpos-Staff"])
+    assert r.status_code == 200, r.text
+    assert client.get("/api/admin/audit?q=order_rejected", auth=AUTH).json()["entries"]   # abgelehnte im Protokoll
+    # schon angenommen, Antwort verloren: nochmals gesendet unter «Einlass» (ohne Ausweis) meldet dieselbe Bestellung
+    first = _order(client, uuid="u-replay")
+    assert first.status_code == 200, first.text
+    r = _order(client, uuid="u-replay", header=gate["X-Festpos-Staff"])
+    assert r.status_code == 200 and r.json()["duplicate"] is True, r.text
+    # unbrauchbarer Ausweis in der Bestellung: gebucht würde unter «Einlass» → abgelehnt
+    assert _order(client, token="kaputt", header=gate["X-Festpos-Staff"]).status_code == 422
     assert client.get("/api/stock", headers=gate).status_code == 403
     assert client.get("/api/tickets/shows", headers=gate).status_code == 403
     r = client.post("/api/tickets/sell", headers=gate, json={"client_uuid": "u-gate", "show_id": show["id"],
@@ -227,7 +229,7 @@ def test_gate_role_only_checks(client, shop, gate):  # noqa: F811
     assert r.status_code == 403
     r = client.post("/api/tickets/sell", json={"client_uuid": "u-gate-two", "show_id": show["id"], "seats": ["5"],
                                                "counts": {}, "staff": gate["X-Festpos-Staff"]})
-    assert r.status_code == 403
+    assert r.status_code == 401                          # R7: ohne Ausweis in der Kopfzeile keine Ticketkasse
     assert client.get("/api/tickets/shows").status_code == 200              # ohne Anmeldung: Gerät darf verkaufen
 
 

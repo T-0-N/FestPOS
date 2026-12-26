@@ -1,7 +1,7 @@
 /* FestPOS – Verwaltung › Seite «Wartung»: Update (signierte Pakete auf alle Pi), Update aus dem Internet, Sicherung
    (backup.js).
    Die Internet-Verbindung selbst: Seite «Internet» (internet.js). */
-import { $, $$, api, esc, fmtDate, guard, netEx, piName, toast } from "./core.js";
+import { $, $$, api, esc, fmtDate, guard, netEx, piName, softDraw, toast } from "./core.js";
 import { watchForm } from "./savebar.js";
 import { applyTabs, page, RENDER, tabBar } from "./shell.js";
 import { backupCards, backupInit } from "./backup.js";
@@ -105,14 +105,15 @@ function updUsb(u) {
   const bad = ["invalid", "unreadable", "failed"].includes(s.state);
   return `<p class="${bad ? "err" : "hint"}">${th(UPD_USB[s.state], { version: s.version || "", time: atTime(s.at) })}${s.text ? ` – ${esc(s.text)}` : ""}</p>`;
 }
-function updDraw() {
+function updDraw(soft = false) {                       // soft: beim Auffrischen (alle 4 s) Eingaben nicht wegwischen (R103)
   const u = UPD;
   if (!u || page !== "maint") return;
-  $("#upd-status").innerHTML = `${updPlan(u)}<div class="card"><h3>${th("admin.update.pis")}</h3>${updNodes(u)}
-    ${updLost ? `<p class="hint">${th("admin.update.lost")}</p>` : ""}</div>${updBack(u)}`;
-  $("#upd-keys").innerHTML = updKeys(u);
-  $("#upd-upload").innerHTML = updUpload(u);
-  $("#upd-usb").innerHTML = updUsb(u);
+  const put = (sel, html) => { const el = $(sel); if (!el) return; if (soft) softDraw(el, html); else el.innerHTML = html; };
+  put("#upd-status", `${updPlan(u)}<div class="card"><h3>${th("admin.update.pis")}</h3>${updNodes(u)}
+    ${updLost ? `<p class="hint">${th("admin.update.lost")}</p>` : ""}</div>${updBack(u)}`);
+  put("#upd-keys", updKeys(u));
+  put("#upd-upload", updUpload(u));
+  put("#upd-usb", updUsb(u));
   netDraw();
 }
 // Aus dem Internet (update_net.py): neuster GitHub-Release; der Pi ist nur fürs Suchen/Herunterladen kurz online.
@@ -308,12 +309,12 @@ RENDER.maint = async (refresh = false) => {
   catch (e) {
     if (!refresh) { toast(e.message, true); return; }
     updLost = true;                                    // der Pi dieser Seite startet gerade neu: weiter versuchen
-    if (UPD) updDraw();
+    if (UPD) updDraw(true);
     return;
   }
   if (page !== "maint") return;
   UPD = u;
-  if (refresh && $("#upd-status")) { osDraw(); return updDraw(); }
+  if (refresh && $("#upd-status")) { osDraw(); return updDraw(true); }
   $("#main").innerHTML = `<h2>${th("admin.nav.maint")}</h2>${tabBar("maint")}<div id="upd-page" data-in="update">
     <div id="upd-status"></div>
     <div class="card" id="upd-net"><h3>${th("admin.update.net_title")}</h3>

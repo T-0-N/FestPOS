@@ -57,7 +57,7 @@ RENDER.tables = async () => {
       <p class="hint">${th("admin.tables.create_hint")}</p>
     </div>
     <div class="card"><h3>${th("admin.tables.count", { count: tables.length, many: w.many })}</h3>
-      <div class="chips" id="tlist">${tables.map((x) => `<span>${esc(x.label)}<button data-del="${x.id}" aria-label="${th("admin.tables.delete_one", { label: x.label })}">×</button></span>`).join("") || `<p class="hint">${th("admin.tables.none")}</p>`}</div>
+      <div class="chips" id="tlist">${tables.map((x) => `<span data-label="${esc(x.label)}">${esc(x.label)}<button data-del="${x.id}" aria-label="${th("admin.tables.delete_one", { label: x.label })}">×</button></span>`).join("") || `<p class="hint">${th("admin.tables.none")}</p>`}</div>
     </div>
     <div class="card"><h3>${th("admin.tables.pdf")}</h3>
       <p class="hint">${th("admin.tables.pdf_text")}</p>
@@ -88,7 +88,8 @@ RENDER.tables = async () => {
   });
   $("#tlist").addEventListener("click", async (e) => {
     const id = e.target.dataset.del;
-    if (id && await guard(() => api("DELETE", `/tables/${id}`))) e.target.parentElement.remove();
+    if (!id || !confirm(t("admin.tables.delete_q", { table: e.target.parentElement.dataset.label || "" }))) return;   // R105
+    if (await guard(() => api("DELETE", `/tables/${id}`))) e.target.parentElement.remove();
   });
   $("#qrpdf").addEventListener("submit", async (e) => {
     e.preventDefault();

@@ -168,7 +168,7 @@ def test_venv_swap_on_rollback_and_relocated_scripts(fake):
     script = ROOT / "deploy" / "install-lib.sh"
     # festpos_build_venv ersetzen (kein Internet / keine x86-Wheels im Test): venv mit Startskript anlegen
     shim = f'''source "{script}"
-festpos_build_venv() {{ mkdir -p "$2/bin"; ln -s "{sys.executable}" "$2/bin/python";
+festpos_build_venv() {{ mkdir -p "$2/bin"; printf '#!/bin/sh\nexec "%s" "$@"\n' "{sys.executable}" > "$2/bin/python"; chmod +x "$2/bin/python";
   printf '#!%s/bin/python\\nprint(1)\\n' "$2" > "$2/bin/pip"; chmod +x "$2/bin/pip";
   festpos_req_hash "$1/requirements.txt" > "$2/.festpos-requirements"; }}'''
     res = sp.run(["bash", "-c", shim + '; source /dev/stdin'], input=open(ROOT / "deploy/update.sh").read()
@@ -191,6 +191,9 @@ def test_installed_copy_of_update_sh_switches_back_without_project_folder(fake, 
     assert run(src, env).returncode == 0
     assert (dest / "deploy" / "update.sh").read_text() == (ROOT / "deploy" / "update.sh").read_text()
     assert (dest / "deploy" / "install-lib.sh").exists() and not (dest / "deploy" / "wheels").exists()
+    # R16: Zurücksetzen geht auch ohne Projektordner (mit allem, was es braucht)
+    for f in ("festpos-zuruecksetzen", "make-certs.sh", "festpos-conf.sh", "festpos.conf.example"):
+        assert (dest / "deploy" / f).read_text() == (ROOT / "deploy" / f).read_text()
     assert (r / "etc/udev/rules.d/99-festpos-usb.rules").exists()
     assert (r / "usr/local/sbin/festpos-update").stat().st_mode & 0o111
     shutil.rmtree(src)

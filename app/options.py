@@ -19,7 +19,8 @@ from . import i18n
 
 MAX_GROUPS = 8
 MAX_CHOICES = 16
-MAX_LEN = 30          # Länge eines Gruppennamens / einer Auswahl
+MAX_LEN = 40          # Länge eines Gruppennamens / einer Auswahl (wie ein Produktname: Menü-Auswahl, R64)
+OLD_LEN = 30          # bis R64: so lang wurde gekürzt – gespeicherte Menü-Auswahlen können so aussehen
 NOTE_LEN = 60         # Freitext pro Position
 
 
@@ -56,7 +57,27 @@ def normalize(data: dict | None) -> dict | None:
     return {"groups": groups, "free": free}
 
 
+def check(data: dict | None) -> None:
+    """R64: Beim Speichern nicht still kürzen, sondern zu viel bzw. zu lang mit Meldung ablehnen. (Gelesen wird
+    weiterhin tolerant: loads/normalize.)"""
+    groups = (data or {}).get("groups") or []
+    if len(groups) > MAX_GROUPS:
+        raise OptionsError(i18n.t("err.options.too_many_groups", max=MAX_GROUPS))
+    for g in groups:
+        name = re.sub(r"\s+", " ", str(g.get("name") or "")).strip()
+        if len(name) > MAX_LEN:
+            raise OptionsError(i18n.t("err.options.too_long", value=name, max=MAX_LEN))
+        choices = [c for c in (g.get("choices") or []) if str(c or "").strip()]
+        if len(choices) > MAX_CHOICES:
+            raise OptionsError(i18n.t("err.options.too_many_choices", name=name, max=MAX_CHOICES))
+        for c in choices:
+            c = re.sub(r"\s+", " ", str(c)).strip()
+            if len(c) > MAX_LEN:
+                raise OptionsError(i18n.t("err.options.too_long", value=c, max=MAX_LEN))
+
+
 def dumps(data: dict | None) -> str | None:
+    check(data)
     n = normalize(data)
     return json.dumps(n, ensure_ascii=False, separators=(",", ":")) if n else None
 
@@ -87,6 +108,7 @@ def parse_text(text: str, free: bool = False) -> dict | None:
             name = name[:-1].rstrip()
         groups.append({"name": name, "choices": [c for c in rest.split("|")],
                        "required": "*" in flags, "multi": "+" in flags})
+    check({"groups": groups})
     return normalize({"groups": groups, "free": free})
 
 

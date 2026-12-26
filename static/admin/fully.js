@@ -292,6 +292,7 @@ export function apkCard(apk) {
       ${row("admin.fully.apk_version", `${esc(m.version_name || t("admin.fully.apk_unknown"))}${m.version_code ? ` ${th("admin.fully.apk_code", { code: m.version_code })}` : ""}${m.package
         ? ` · ${th("admin.fully.apk_owner_variant")}` : ""}`)}
       ${row("admin.fully.apk_checksum", `<code class="apk-sum">${esc(m.checksum)}</code>`)}
+      ${m.signer ? row("admin.fully.apk_signer", th("admin.fully.apk_signer_val", { fp: (m.signer.slice(0, 16).toUpperCase().match(/.{4}/g) || []).join(" ") })) : ""}
       ${row("admin.fully.apk_pis", `<ul class="apk-pis">${(apk.pis || []).map((x) => { const [c, k] = PI_STATE[x.state] || PI_STATE.off;
         return `<li><span class="status ${c}">${th(k, { pi: piName(x.id), error: x.error || "" })}</span></li>`; }).join("")}</ul>`)}
       ${apk.phones?.length ? row("admin.fully.apk_phones", `${th("admin.fully.apk_phones_val", { current: apk.current || 0, outdated: out.length })}
@@ -412,8 +413,6 @@ const ROLL_STATE = { ...SETUP_STATE, already: "admin.fully.roll_already", plain_
 const ROLL_STEPS = [["net", "admin.fully.roll_s_net"], ["scan", "admin.fully.roll_s_scan"], ["addr", "admin.fully.roll_s_addr"], ["boot", "admin.fully.roll_s_boot"],
   ["ca", "admin.fully.roll_s_ca"], ["cert", "admin.fully.roll_s_cert"], ["tpl", "admin.fully.roll_s_tpl"],
   ["lic", "admin.fully.roll_s_lic"], ["usb", "admin.fully.roll_s_usb"]];
-let HAS_TEMPLATE = false;
-export function setHasTemplate(v) { HAS_TEMPLATE = !!v; }
 let ROLL_RUN = 0;                                       // laufender Ablauf (ein neuer bricht den alten ab)
 export function stopRollout() { ROLL_RUN++; }
 // Internet beim Ausrollen über diesen Pi (dieselbe Verbindung wie «Update aus dem Internet»)
@@ -425,14 +424,21 @@ export function shareVia(sh) {
 const rollMsg = (r) => t(ROLL_STATE[r.state] || "admin.fully.st_bad") + (r.text ? ` (${r.text})` : "");
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export async function runRollout(opts) {
-  let shared = false;
-  try { await rollout(opts, () => { shared = true; }); }
-  finally {
-    if (shared) await api("POST", "/fully/internet", { on: false }).catch(() => null);   // immer wieder aus
+  // R102: Der Pi schaltet die Weitergabe nach einer Frist selbst aus; solange dieser Lauf dauert, verlängert er sie.
+  // Aus schaltet nur dieser Lauf – ein neuer (z.B. «Ohne QR») hat eine eigene Kennung und bleibt an.
+  let shared = null, renew = null;
+  try {
+    await rollout(opts, (run) => {
+      shared = run || "";
+      renew = setInterval(() => api("POST", "/fully/internet", { on: true, run, renew: true }).catch(() => null), 120000);
+    });
+  } finally {
+    clearInterval(renew);
+    if (shared != null) await api("POST", "/fully/internet", { on: false, run: shared || null }).catch(() => null);   // wieder aus
   }
 }
 async function rollout(opts, sharedOn) {
-  const { name, ip, cert, token, share } = opts;
+  const { name, ip, cert, token, share, template } = opts;
   const run = ++ROLL_RUN;
   const list = $("#froll-steps"), btns = $$(".roll-lock");          // Knöpfe des Ablaufs, die während eines Schritts ruhen
   // «usb» (Zeitserver per USB, T2) nur beim Werksreset: nur als Geräteinhaber kann Fully ADB einschalten
@@ -454,7 +460,7 @@ async function rollout(opts, sharedOn) {
     mark("net", "run", t("admin.fully.share_starting"));
     r = await call("POST", "/fully/internet", { on: true });
     if (r.state !== "on") return fail("net", { state: "error", text: r.text || t("admin.fully.st_bad") });
-    sharedOn();
+    sharedOn(r.run);
     mark("net", "ok", shareVia({ ...r, ready: true }));
   }
   if (token) {
@@ -504,7 +510,7 @@ async function rollout(opts, sharedOn) {
   if (r.step !== "restart") return fail("cert", r.state === "error" ? r : { state: "error", text: setupError(r) });
   mark("cert", "ok", t("admin.fully.roll_cert_ok", { cert: r.name, date: fmtDate(r.expires_at) }));
   // Vorlage – nach dem Neustart der App ist Fully kurz weg: ein paar Mal versuchen
-  if (!HAS_TEMPLATE) mark("tpl", "", t("admin.fully.roll_no_template"));
+  if (!template) mark("tpl", "", t("admin.fully.roll_no_template"));
   else {
     mark("tpl", "run");
     for (let i = 0; i < 8; i++) {
@@ -513,6 +519,8 @@ async function rollout(opts, sharedOn) {
       if (r.state === "ok") break;
     }
     if (r.state !== "ok") return fail("tpl", r);
+    // R73: Der Kiosk-PIN kommt nur hier aufs Handy – nicht gesetzt: abbrechen statt «eingerichtet» melden
+    if (r.failed.includes("kioskPin")) return fail("tpl", { state: "error", text: settingsResult(name, r) });
     mark("tpl", r.failed.length ? "bad" : "ok", settingsResult(name, r));
   }
   // Fully-Lizenz: Volumenlizenz setzt FestPOS, eine Einzellizenz weist man im Lizenzportal der Geräte-ID zu –

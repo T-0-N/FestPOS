@@ -139,21 +139,21 @@ function runView(m) {
     box = `<div class="warnbox"><p>${left("admin.umzug.w_prepared", "at")}</p>
       <p><button type="button" class="linklike" data-um="cacrt">${th("admin.umzug.ca_pc")}</button></p></div>`;
   } else if (m.phase === "switching" && onNew && DATA.all_new) {
-    box = `<div class="okbox"><p>${th("admin.umzug.w_confirm_here")}</p>
+    box = `<div class="okbox"><p>${th("admin.umzug.w_confirm_here")} ${left("admin.umzug.w_confirm_left", "confirm_by")}</p>
       <div class="form"><button type="button" class="btn pri" data-um="confirm">${th("admin.umzug.confirm")}</button></div></div>`;
   } else if (m.phase === "switching") {
     box = `<div class="warnbox um-urgent"><p><b>${th("admin.umzug.w_confirm_b")}</b> <a href="${esc(newUrl)}">${esc(newUrl)}</a>
-      ${left("admin.umzug.w_confirm", "deadline")}</p>
+      ${left("admin.umzug.w_confirm", "confirm_by")}</p>
       <p><button type="button" class="linklike" data-um="cacrt">${th("admin.umzug.ca_pc")}</button></p></div>`;
   } else if (m.phase === "done") {
     box = `<div class="okbox"><p>${th("admin.umzug.w_done", { until: new Date((m.until || 0) * 1000).toLocaleString(I18n.locale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) })}</p></div>
-      ${m.ca_key_saved ? "" : `<form class="form" id="um-cakey"><label>${th("admin.umzug.cakey_pw")}<input type="password" name="pw" minlength="12" autocomplete="new-password" required></label>
-        <button class="btn pri">${th("admin.umzug.cakey_dl")}</button></form><p class="hint">${th("admin.umzug.cakey_hint")}</p>`}
+      ${m.ca_key_saved || !m.has_ca_key ? "" : `<form class="form" id="um-cakey"><label>${th("admin.umzug.cakey_pw")}<input type="password" name="pw" minlength="12" autocomplete="new-password" required></label>
+        <button class="btn pri">${th("admin.umzug.cakey_dl")}</button></form><p class="hint">${th("admin.umzug.cakey_hint")} ${th("admin.umzug.cakey_until", { date: new Date((m.ca_key_until || 0) * 1000).toLocaleDateString(I18n.locale) })}</p>`}
       ${(m.manual || []).length ? `<h4>${th("admin.umzug.manual")}</h4><ul class="um-checks">${m.manual.map((x) =>
         `<li class="um-check"><span class="dot pending"></span>${th(KIND[x.kind], { name: x.name, old: x.old, new: x.new })}</li>`).join("")}</ul>` : ""}`;
   } else {
     box = `<div class="warnbox"><p>${th(m.phase === "back" ? "admin.umzug.w_back" : "admin.umzug.w_aborted",
-      { pis: (m.missing || []).map(piName).join(", ") || "–" })}</p></div>`;
+      { pis: (m.missing || []).map(piName).join(", ") || "–" })}</p><p class="hint">${th("admin.umzug.ca_left")}</p></div>`;
   }
   return `<div class="um-head"><h3>${th("admin.umzug.title_run", { old: m.old?.net, new: m.new?.net })}</h3>
       ${chip(m.phase === "done" ? "ok" : RUNNING.has(m.phase) ? "pending" : "bad", t("admin.umzug.step", { n, name: t(name) }))}</div>

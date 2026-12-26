@@ -7,7 +7,7 @@
    - Benutzermenü › Zweiter Faktor: Zustand, neue Wiederherstellungs-Codes, ausschalten (wenn nicht Pflicht).
    Eigene Anfragen mit fetch statt api(): ein falsches Passwort (422) darf nicht abmelden, und /me/confirm soll bei
    einer offenen Bestätigung nicht nochmals 428 auslösen. */
-import { $, api, esc, ME, roleName, setMe, setToken, setTwofaViews, TOKEN, toast } from "./core.js";
+import { $, $$, api, esc, ME, roleName, setMe, setToken, setTwofaViews, TOKEN, toast } from "./core.js";
 import { setIdle } from "./idle.js";
 import { openPasskeys, pkCall, pkGet, pkHere } from "./passkey.js";
 
@@ -197,8 +197,12 @@ export async function openTotp() {
   $("[data-passkeys]", dlg).addEventListener("click", () => { dlg.close(); openPasskeys(); });
   $("form", dlg).addEventListener("submit", async (e) => {
     e.preventDefault();
-    const f = e.target, what = e.submitter?.value === "off" ? "off" : "codes";
-    const x = await post(`/me/totp/${what}`, { password: f.password.value, code: f.totp.value });
+    const f = e.target, what = e.submitter?.value === "off" ? "off" : "codes", btns = $$("button[type=submit]", f);
+    if (btns.some((b) => b.disabled)) return;              // R98: läuft schon (sonst zweite Codes, die ersten ungültig)
+    btns.forEach((b) => { b.disabled = true; });
+    let x;
+    try { x = await post(`/me/totp/${what}`, { password: f.password.value, code: f.totp.value }); }
+    finally { btns.forEach((b) => { b.disabled = false; }); }
     if (!x.ok) { showErr(dlg, x.msg); return; }
     dlg.close();
     await reloadMe();

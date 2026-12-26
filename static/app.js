@@ -87,6 +87,7 @@ const S = {
   input: "",                       // Ziffernblock Tisch
   table: null,
   test: false,                     // Testmodus (Üben): eigene Warenkörbe, Bestellungen zählen nirgends
+  blocked: 0,                      // Pi sperrt das Bestellen (device-ca.crt fehlt, R52): Zeitpunkt, 0 = nein
   cart: {},                        // Positionen: key -> { pid, q, opts: [..], note }
   optEdit: null,                   // offenes Optionen-Fenster
   cat: null,

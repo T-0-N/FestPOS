@@ -24,13 +24,17 @@ def server(tmp_path_factory):
 
 def test_status_only_role_redirects_and_cannot_order(server, browser):  # noqa: F811
     base, c = server
+    pid = c.get("/api/bootstrap", headers=PHONE).json()["products"][0]["id"]
+    sent = {"client_uuid": "statusrole-done", "table": "5", "device": "XCover 1", "lines": [{"product_id": pid, "qty": 1}]}
+    assert c.post("/api/orders", headers=PHONE, json=sent).status_code == 200     # angenommen, Antwort «verloren»
     assert c.put("/api/admin/devices/role", auth=AUTH, json={"name": "XCover 1", "role": "status"}).status_code == 200
     boot = c.get("/api/bootstrap", headers=PHONE).json()
     assert boot["status_only"] is True
-    pid = boot["products"][0]["id"]
+    r = c.post("/api/orders", headers=PHONE, json=sent)                            # nochmals gesendet: dieselbe, nicht 422
+    assert r.status_code == 200 and r.json()["duplicate"] is True, r.text
     r = c.post("/api/orders", headers=PHONE, json={"client_uuid": "statusrole-0001", "table": "5", "device": "XCover 1",
                                                      "lines": [{"product_id": pid, "qty": 1}]})
-    assert r.status_code == 403 and "Nur Statusanzeige" in r.json()["detail"]
+    assert r.status_code == 422 and "Nur Statusanzeige" in r.json()["detail"]      # R3: abgelehnt, blockiert nichts
     ctx = browser.new_context(viewport={"width": 412, "height": 892}, extra_http_headers=PHONE)
     ctx.add_init_script("localStorage.setItem('festpos.device', JSON.stringify('XCover 1'))")
     page = ctx.new_page()

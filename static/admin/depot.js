@@ -1,6 +1,6 @@
 /* FestPOS – Verwaltung › «Helfer, Gutscheine & Depot» › Depot (F2, app/depot.py): Depot-Arten mit Betrag und Depot pro
    Produkt. Nur sichtbar, wenn unter Kasse › Zusatzfunktionen das Depot eingeschaltet ist. */
-import { $, $$, api, chf, esc, guard, loadErrorCard, parsePrice } from "./core.js";
+import { $, $$, api, chf, esc, guard, loadErrorCard, parsePrice, toast } from "./core.js";
 import { editDialog } from "./dlg.js";
 
 let D = { kinds: [], enabled: false }, PRODUCTS = [];
@@ -42,7 +42,9 @@ function openKind(k) {
       if (await guard(() => api("DELETE", `/depot/${k.id}`), t("admin.common.deleted"))) { dlg.close(); refresh(); }
     }),
     onSave: async (f) => {
-      const body = { name: f.name.value.trim(), cents: parsePrice(f.cents.value.trim()) || 0, sort: k?.sort || 0, active: f.active.checked };
+      const cents = parsePrice(f.cents.value.trim());
+      if (cents == null) { toast(t("admin.invoice.amount_bad"), true); return false; }
+      const body = { name: f.name.value.trim(), cents, sort: k?.sort || 0, active: f.active.checked };
       const ok = await guard(() => api(k ? "PUT" : "POST", k ? `/depot/${k.id}` : "/depot", body), t("admin.common.saved"));
       if (ok) refresh();
       return !!ok;

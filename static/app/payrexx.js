@@ -69,6 +69,7 @@ function tapSheet(p) {
   const st = p.status, test = p.test || S.pay?.test, late = TAP && Date.now() - TAP.started > 15000;
   const msg = st === "loading" ? th("app.payrexx.loading")
     : st === "confirmed" ? `<div class="big-out good"><span>${th("app.payrexx.paid")}</span><b>✓</b></div>`
+    : st === "failed" && p.error === "tx_reused" ? `<p class="err">${th("app.payrexx.tx_reused")}</p>`   // R1: Meldung schon verwendet
     : st === "failed" ? `<p class="err">${th("app.payrexx.failed")}${p.error ? ` <small>(${esc(p.error)})</small>` : ""}</p>`
     : st === "cancelled" ? `<p class="muted">${th("app.payrexx.cancelled")}</p>`
     : st === "error" ? `<p class="err">${esc(p.error || "")}</p><p class="muted">${th("app.payrexx.fallback")}</p>`
@@ -121,9 +122,9 @@ function tapWhole() {
 }
 // Einzeln: die gewählte Person zahlt mit NFC -> wie «Person n hat bezahlt»
 function tapPerson() {
-  const { exact: amount } = partSel(), n = S.part.paid.length + 1, tip = tipAt(`p${n}`);
-  openTap(amount + tip, `p${n}`, (id) => {
-    if (tip) setTip(`p${n}`, tip, true);
+  const { exact: amount } = partSel(), tk = partTk(), tip = tipAt(tk);
+  openTap(amount + tip, tk, (id) => {
+    if (tip) setTip(partTk(), tip, true);   // Schlüssel jetzt lesen: ein Storno-Abgleich kann ihn verschoben haben
     S.personKind = "payrexx"; partPay(); const last = S.part.paid.at(-1);
     if (last) { last.payrexx = id; if (S.pay.tab) last.key = `payrexx-${id}`; savePaid(); }   // Tisch: bucht der Server
   }, tip);

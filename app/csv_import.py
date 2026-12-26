@@ -359,6 +359,11 @@ def preview(store: Store, raw: bytes, deactivate_missing: bool = False) -> Impor
                 r.errors.append(str(e))
 
         existing = products.get(r.name.lower())
+        if existing and existing.get("menu") and r.options is not None and not r.errors:
+            try:                                        # R64: mit den Gruppen des Menüs zusammen (z.B. mehr als 8)
+                r.options = _keep_menu_groups(existing, r.options)
+            except options_mod.OptionsError as e:
+                r.errors.append(i18n.t("err.csv.options", error=e))
         if existing is None and r.price_cents is None and not r.errors:
             r.errors.append(i18n.t("err.csv.price_missing"))
         if r.errors:
@@ -400,6 +405,20 @@ def preview(store: Store, raw: bytes, deactivate_missing: bool = False) -> Impor
                       for key, p in products.items() if key not in seen and p["active"]]
     notes = [i18n.t("err.csv.columns_ignored", columns=", ".join(unknown))] if unknown else []
     return ImportPlan(rows, deactivate, list(new_cats.values()), [], notes)
+
+
+def _keep_menu_groups(existing: dict, raw: str) -> str:
+    """R64: Die Auswahlgruppen eines Menüs gehören zum Menü, nicht zur Spalte «optionen» – sie bleiben, auch wenn die
+    CSV dort nichts (oder etwas anderes) hat."""
+    from . import menus
+    m = menus.load(existing["menu"]) or {"choices": []}
+    names = {c["name"].lower() for c in m["choices"]}
+    keep = [g for g in (options_mod.loads(existing["options"]) or {}).get("groups") or [] if g["name"].lower() in names]
+    if not keep:
+        return raw
+    new = options_mod.loads(raw) or {"groups": [], "free": False}
+    groups = [g for g in new["groups"] if g["name"].lower() not in names] + keep
+    return options_mod.dumps({"groups": groups, "free": bool(new.get("free"))}) or ""
 
 
 def price_changes(plan: ImportPlan) -> list[list]:

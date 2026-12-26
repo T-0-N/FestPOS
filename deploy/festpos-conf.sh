@@ -331,6 +331,38 @@ sys.exit(0 if n > 0 else 1)
 PY
 }
 
+festpos_rq_kopie() {            # festpos_rq_kopie DATENVERZEICHNIS -> gibt den Ort der Kopie aus
+  # Vor dem Start im Notfall-Einzelbetrieb (R107): Kopie DATA.einzelbetrieb-kopie. Bilden B und C mit altem Stand
+  # eine Mehrheit, kann ihr Leader Einträge von A kürzen, bevor die Wache rqlited stoppt – die Kopie bleibt.
+  # Immer nur eine (die vom letzten Start); weg, sobald der Einzelbetrieb regulär endet. Hat die Wache rqlited wegen
+  # eines alten Stands gestoppt (Markierung .behalten), bleibt sie bei jedem weiteren Start, wie sie ist (Rückgabe 2).
+  # Liess sich die Kopie weder markieren noch umbenennen, sperrt die Wache sie im Datenverzeichnis
+  # (DATA/.festpos-kopie-behalten, dauerhaft) und sonst im Arbeitsspeicher (FESTPOS_RQ_SPERRE, bis zum Neustart des Pi).
+  local d=$1 ziel="$1.einzelbetrieb-kopie" sperre="${FESTPOS_RQ_SPERRE:-/run/festpos/rqlite/kopie-behalten}"
+  if [ -e "$ziel/.behalten" ] || { [ -d "$ziel" ] && { [ -e "$d/.festpos-kopie-behalten" ] || [ -e "$sperre" ]; }; }; then
+    echo "$ziel"
+    return 2
+  fi
+  # Eine Sperre ohne Kopie (z.B. von Hand gelöscht) schützt nichts mehr: weg, sonst behielte ein späterer Einzelbetrieb
+  # ab dem zweiten Start die Kopie von seinem ersten Start
+  [ -d "$ziel" ] || rm -f "$d/.festpos-kopie-behalten" "$sperre" 2>/dev/null || true
+  # Eine Kopie, in die sich nichts schreiben lässt, liess sich auch nicht markieren (alle Sperren gescheitert):
+  # nie ersetzen, bis sie von Hand gesichert und gelöscht ist
+  if [ -d "$ziel" ] && ! touch "$ziel/.festpos-probe" 2>/dev/null; then
+    echo "$ziel"
+    return 2
+  fi
+  rm -f "$ziel/.festpos-probe"
+  rm -rf "$ziel.neu"
+  if ! cp -a "$d" "$ziel.neu"; then
+    rm -rf "$ziel.neu"
+    return 1
+  fi
+  rm -rf "$ziel"
+  mv "$ziel.neu" "$ziel" || return 1
+  echo "$ziel"
+}
+
 festpos_rq_verwerfen() {        # festpos_rq_verwerfen DATENVERZEICHNIS -> gibt den neuen Ort aus
   # Datenbank beiseite legen statt löschen (REV-030): DATA.verworfen-nr<N>-<Zeit>. Die drei mit den höchsten
   # Nummern bleiben. Aufgeräumt wird nach der Nummer, nicht nach der Uhrzeit – die Uhr eines Pi kann falsch gehen.

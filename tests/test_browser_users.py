@@ -8,6 +8,7 @@ pytest.importorskip("playwright.sync_api")
 httpx = pytest.importorskip("httpx2")
 
 from tests.test_browser_p4 import AUTH, browser, _confirm, _start, _watch  # noqa: E402,F401  (browser = Fixture)
+from tests.test_browser_receipt import _until  # noqa: E402
 
 NAV = '.side button[data-page]'
 
@@ -141,7 +142,7 @@ def test_status_details_on_tap(server, browser):  # noqa: F811
     # aus der Verwaltung als Festleitung: Neu starten mit Rückfrage
     token = httpx.post(base + "/api/admin/login", json={"name": "Lea", "password": "Lea-passwort"}).json()["token"]
     ctx, page, errs = _status(browser, base, token)
-    page.wait_for_function("() => LAST && LAST.me && LAST.me.role === 'lead'")
+    _until(page, "LAST && LAST.me && LAST.me.role === 'lead'", 30000)
     page.click("[data-pi] >> nth=0")
     page.wait_for_selector('#detail-sheet [data-act="go"]')
     page.click('#detail-sheet [data-act="go"] >> nth=0')
@@ -182,7 +183,7 @@ def test_phone_shutdown_with_fully(server, browser):  # noqa: F811
         ctx.close()
         token = httpx.post(base + "/api/admin/login", json={"name": "Lea", "password": "Lea-passwort"}).json()["token"]
         ctx, page, errs = _status(browser, base, token)
-        page.wait_for_function("() => LAST?.devices?.some((d) => d.name === 'XCover 1' && d.fully) && LAST.me")
+        _until(page, "LAST?.devices?.some((d) => d.name === 'XCover 1' && d.fully) && LAST.me", 30000)
         page.click('[data-dev]:has-text("XCover 1")')
         page.wait_for_selector('#detail-sheet [data-act="go"]')
         go = page.locator('#detail-sheet [data-act="go"]')
@@ -201,7 +202,7 @@ def test_phone_shutdown_with_fully(server, browser):  # noqa: F811
         page.click('#detail-sheet button[data-act="go"]:has-text("Kiosk-Modus ein")')
         page.click('#detail-sheet [data-act="yes"]')
         page.wait_for_selector('#detail-sheet button[data-act="go"]:has-text("Kiosk-Modus aus")', timeout=8000)
-        page.wait_for_function("() => !document.querySelector('[data-dev] .lamp.kiosk')")   # wieder normal
+        _until(page, "!document.querySelector('[data-dev] .lamp.kiosk')", 30000)   # wieder normal
         # Handy neu starten ohne Rechte (z.B. KNOX aus): klare Meldung statt «gesendet»
         go.nth(2).click()
         page.click('#detail-sheet [data-act="yes"]')

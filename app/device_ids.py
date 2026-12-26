@@ -18,6 +18,8 @@ import json
 import re
 import secrets
 
+from .store import StoreError, setting_cas
+
 PHONE_ID_RE = re.compile(r"p[0-9a-f]{12}")
 CERT_COLS = "id, name, serial, created_at, expires_at, revoked_at, replaces, removed_at, device_id"
 
@@ -132,13 +134,40 @@ def device_id_of(store, serial: str) -> str | None:
     return assign(rows).get(hit["id"]) if hit else None
 
 
-def phones_raw(store) -> list[dict]:
+class PhoneList(list):
+    """Liste aus monitor_devices mit dem gelesenen Text (raw): save_phones schreibt nur, wenn die Liste inzwischen
+    niemand geändert hat (R75) – sonst gingen z. B. eine gleichzeitig gelernte MAC oder ein Fully-Zugang verloren."""
+    raw: str = ""
+
+
+def phones_raw(store) -> PhoneList:
     """Alle Einträge aus monitor_devices (Handys und Netzwerkgeräte), roh."""
+    raw = store.setting("monitor_devices") or ""
+    out = PhoneList()
+    out.raw = raw
     try:
-        items = json.loads(store.setting("monitor_devices") or "[]")
+        items = json.loads(raw or "[]")
     except ValueError:
-        return []
-    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+        return out
+    if isinstance(items, list):
+        out.extend(x for x in items if isinstance(x, dict))
+    return out
+
+
+def update_phones(store, change, tries: int = 3) -> bool:
+    """Geräteliste lesen, mit change(items) -> bool ändern und schreiben; hat sie inzwischen jemand anderes
+    geändert, nochmals von vorn. -> True, wenn geschrieben."""
+    for n in range(tries):
+        items = phones_raw(store)
+        if not change(items):
+            return False
+        try:
+            store.execute(*save_phones(items))
+            return True
+        except StoreError as e:
+            if not e.is_setting_changed or n == tries - 1:
+                raise
+    return False
 
 
 def normalize(items: list[dict], lins: dict[str, dict], legacy: bool = False) -> bool:
@@ -171,9 +200,8 @@ def normalize(items: list[dict], lins: dict[str, dict], legacy: bool = False) ->
 
 def relink(store) -> None:
     """Nach Sperren, Entsperren, Löschen, Ausstellen: Handys neu mit ihren Zertifikaten verknüpfen (normalize)."""
-    items = phones_raw(store)
-    if normalize(items, lineages(store)):
-        store.execute(*save_phones(items))
+    lins = lineages(store)
+    update_phones(store, lambda items: normalize(items, lins))
 
 
 def holds_name(d: dict, lins: dict[str, dict]) -> bool:
@@ -184,9 +212,15 @@ def holds_name(d: dict, lins: dict[str, dict]) -> bool:
     return not x or x["valid"]
 
 
-def save_phones(items: list[dict]) -> tuple[str, tuple]:
-    return ("INSERT INTO settings(key,value) VALUES ('monitor_devices', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (json.dumps(items, ensure_ascii=False),))
+_READ = object()
+
+
+def save_phones(items: list[dict], base: str | None | object = _READ) -> tuple[str, tuple]:
+    """Geräteliste schreiben – nur, wenn sie noch so ist wie gelesen (base, sonst items.raw aus phones_raw).
+    Eine Liste ohne raw (nicht über phones_raw gelesen) wird ohne Vergleich geschrieben."""
+    if base is _READ:
+        base = getattr(items, "raw", None)
+    return setting_cas("monitor_devices", json.dumps(items, ensure_ascii=False), base)  # type: ignore[arg-type]
 
 
 def name_conflict(store, name: str, own_cert: str | None = None, own_phone: str | None = None,
@@ -236,6 +270,15 @@ def conflicts(store) -> list[str]:
 def backfill(store) -> None:
     """Migration (beim Start und nach «Sicherung einspielen», wiederholbar): fehlende device_id eintragen, Rollen der
     Altgeräte (nach Namen) übernehmen, Handys mit ID und Verknüpfung zum Zertifikat."""
+    try:
+        _backfill(store)
+    except StoreError as e:                 # Geräteliste gleichzeitig geändert (R75): einmal neu lesen
+        if not e.is_setting_changed:
+            raise
+        _backfill(store)
+
+
+def _backfill(store) -> None:
     rows = cert_rows(store)
     stmts: list[tuple[str, tuple]] = []
     missing = [r for r in rows if not r["device_id"]]

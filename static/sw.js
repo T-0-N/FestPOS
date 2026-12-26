@@ -9,11 +9,16 @@ const SHELL = [
   "/app/device.js", "/app/net.js", "/app/view.js", "/app/plan.js", "/app/tabs.js", "/app/order.js", "/app/depot.js", "/app/send.js", "/app/pay.js",
   "/app/payment.js", "/app/payrexx.js", "/app/storno.js", "/app/lock.js", "/app/staff.js", "/app/settings.js", "/app/tour.js", "/app/sheets.js",
   "/app/scanner.js", "/app/tickets.js", "/app/input.js", "/app/start.js",
+  "/vendor/jsQR.js",                                  // QR-Scanner ohne BarcodeDetector – auch ohne Netz (R14)
   "/fonts/barlow-condensed-latin-500-normal.woff2",
   "/fonts/barlow-condensed-latin-600-normal.woff2",
   "/fonts/barlow-condensed-latin-700-normal.woff2",
   "/icons/icon-192.png", "/icons/icon-512.png",
 ];
+
+// Ohne Netz und nicht im Cache: eine echte Antwort (503) statt keiner – der Browser meldet sonst einen Netzfehler,
+// und ein wartendes Skript (z.B. jsQR) weiss nicht, dass es nicht kommt (R14)
+const offline = () => new Response("", { status: 503, statusText: "offline" });
 
 self.addEventListener("install", (e) => {
   // cache: "reload" – am HTTP-Cache des Browsers vorbei, sonst landet evtl. das ALTE app.js im neuen Cache
@@ -40,9 +45,11 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(caches.open(VERSION).then(async (c) => {
       const hit = await c.match(e.request);
       if (hit) return hit;
-      const res = await fetch(e.request);
-      if (res.ok) c.put(e.request, res.clone());
-      return res;
+      try {
+        const res = await fetch(e.request);
+        if (res.ok) c.put(e.request, res.clone());
+        return res;
+      } catch { return offline(); }                        // ohne Netz und nicht im Cache: sauber 503
     }));
     return;
   }
@@ -55,7 +62,7 @@ self.addEventListener("fetch", (e) => {
     const fresh = fetch(url.pathname === "/" ? "/index.html" : url.pathname + url.search, { cache: "no-cache" }).then((res) => {
       if (res.ok) c.put(key, res.clone());
       return res;
-    }).catch(() => hit);
+    }).catch(() => hit || offline());
     return hit || fresh;
   }));
 });

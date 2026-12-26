@@ -6,6 +6,7 @@ import calendar
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -188,6 +189,34 @@ def test_peer_sync_only_when_unsure(client, monkeypatch):
     assert audit["action"] == "time_set" and audit["details"]["source"] == "c" and audit["details"]["diff_s"] == 1800
 
 
+
+def test_peer_sync_failure_backs_off_and_logs_once(client, monkeypatch):
+    """R77: Lässt sich die Uhr nicht stellen, nicht jede Minute neu versuchen und protokollieren."""
+    from app import core, time_admin
+    monkeypatch.setattr(time_admin, "_peer_fail", {"count": 0, "next": 0.0})
+    clock = [1000.0]
+    monkeypatch.setattr(time_admin, "_clock", lambda: clock[0])            # eigene Uhr: unabhängig vom Rechner
+    tries = []
+    monkeypatch.setattr(time_admin.timesync, "set_local", lambda ms, wait_s=10.0, source="": tries.append(1) or (False, "helper"))
+    monkeypatch.setattr(time_admin.timesync, "peer_states", lambda *a, **k: {
+        "https://192.168.55.13:8443": {"node": "c", "sure": True, "offset": 1800.0}})
+    count = lambda: core.rt.store.scalar("SELECT COUNT(*) FROM audit_log WHERE action='time_set'")   # noqa: E731
+    time_admin._sync_from_peer({"sure": False})
+    assert len(tries) == 1 and count() == 1 and time_admin._peer_fail["next"] == 1060
+    clock[0] = 1059
+    time_admin._sync_from_peer({"sure": False})                       # Pause läuft: kein Versuch
+    assert len(tries) == 1
+    waits = []
+    for _ in range(3):                                                # Pause abgelaufen: neuer Versuch, kein Eintrag
+        clock[0] = time_admin._peer_fail["next"]
+        time_admin._sync_from_peer({"sure": False})
+        waits.append(time_admin._peer_fail["next"] - clock[0])
+    assert len(tries) == 4 and count() == 1 and waits == [120, 240, 480]
+    monkeypatch.setattr(time_admin.timesync, "set_local", lambda ms, wait_s=10.0, source="": (True, "ok"))
+    clock[0] = time_admin._peer_fail["next"]
+    time_admin._sync_from_peer({"sure": False})                       # Erfolg: protokolliert, Pause zurückgesetzt
+    assert count() == 2 and time_admin._peer_fail["count"] == 0
+
 def test_usb_results_ingested_and_shown(client, tmp_path, monkeypatch):
     from app import time_admin
     monkeypatch.setattr(time_admin, "USB_DIR", str(tmp_path))
@@ -294,7 +323,7 @@ exit 0
 
 def test_handy_usb_sets_ntp_and_turns_adb_off(tmp_path):
     env, log = _fake_adb(tmp_path)
-    r = subprocess.run([str(DEPLOY / "festpos-handy-usb"), "1-1:1.0"], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-I", str(DEPLOY / "festpos-handy-usb"), "1-1:1.0"], env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     out = json.loads((tmp_path / "out" / "R58N123.json").read_text())
     assert out["ok"] is True and out["ip"] == "192.168.55.101" and out["model"] == "SM-G556B" and out["steps"]["adb_off"]
@@ -305,11 +334,11 @@ def test_handy_usb_sets_ntp_and_turns_adb_off(tmp_path):
 
 def test_handy_usb_not_allowed(tmp_path):
     env, _ = _fake_adb(tmp_path, state="unauthorized")
-    r = subprocess.run([str(DEPLOY / "festpos-handy-usb"), "1-1:1.0"], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-I", str(DEPLOY / "festpos-handy-usb"), "1-1:1.0"], env=env, capture_output=True, text=True)
     assert r.returncode == 3
     assert json.loads((tmp_path / "out" / "R58N123.json").read_text())["error"] == "not_allowed"
     env["FESTPOS_VIP"] = ""
-    assert subprocess.run([str(DEPLOY / "festpos-handy-usb"), "1-1:1.0"], env=env).returncode == 2
+    assert subprocess.run([sys.executable, "-I", str(DEPLOY / "festpos-handy-usb"), "1-1:1.0"], env=env).returncode == 2
 
 
 # -- festpos-conf.sh: RTC-Batterie laden, Zeitserver per DHCP ---------------------------------------------------

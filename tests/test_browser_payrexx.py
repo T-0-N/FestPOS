@@ -37,7 +37,8 @@ def _launched(page) -> dict:
 
 def _report(c, x, ok=True):
     r = c.post("/api/tap/result", json={"id": int(x["id"]), "token": x["token"], "ok": ok,
-                                        "result": _result(x["amount"], x["ref"]) if ok else None,
+                                        # eigene Transaktion pro Zahlung (R1: eine Transaktion bestätigt nur eine)
+                                        "result": _result(x["amount"], x["ref"], tx=f"TX-{x['id']}") if ok else None,
                                         "message": None if ok else "cancelled"})
     assert r.status_code == 200, r.text
     return r.json()

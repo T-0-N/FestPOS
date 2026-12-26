@@ -46,17 +46,19 @@ function tabRefresh(d, asOf = Date.now()) {
   const active = d.payments.filter((p) => !p.undone_at), onServer = new Set(active.map((p) => p.key));
   const dropped = new Set(tabUndos(h.tab));
   const before = h.paid;
+  // Trinkgeld-Schlüssel festhalten (R81): ältere Einträge ohne tk behalten den ihrer bisherigen Position; Zahlungen
+  // anderer Handhelds bekommen einen eigenen («x…»), der nie zu einem Trinkgeld «p<n>» dieses Handhelds passt
+  const used = new Set(before.map((p) => p.tk).filter(Boolean));
+  before.forEach((p, i) => { if (!p.tk && !p.person) p.tk = used.has(`p${i + 1}`) ? `x${i + 1}` : `p${i + 1}`; });
   h.paid = [...active.filter((p) => !dropped.has(p.key)).map((p) => local.get(p.key)
-    || { amount: p.amount_cents, items: p.items || {}, key: p.key, own: !Object.keys(p.items || {}).length }),
+    || { amount: p.amount_cents, items: p.items || {}, key: p.key, own: !Object.keys(p.items || {}).length, tk: `x${p.key}` }),
   ...before.filter((p) => !p.key || (!onServer.has(p.key) && !dropped.has(p.key)
     && (!confirmed.has(p.key) || (S.tabPaidAt?.[p.key] || 0) >= asOf)))];
-  // Trinkgeld «Einzeln» hängt an der Nummer der Person (p<n>): mit der Zahlung mitziehen, auch das der nächsten Person
-  const where = (n) => (n === before.length + 1 ? h.paid.length + 1 : h.paid.indexOf(before[n - 1]) + 1);
-  h.tips = tipsOf(h).flatMap((x) => {
-    if (x.k[0] !== "p") return [x];
-    const m = where(+x.k.slice(1));
-    return m > 0 ? [{ ...x, k: `p${m}` }] : [];
-  });
+  // Trinkgeld «Einzeln» hängt am festen Schlüssel der Zahlung (p.tk, partTk): bleibt, solange die Zahlung da ist. Das der
+  // Person, die gerade zahlt, geht mit, auch wenn sich ihr Schlüssel ändert (eine spätere Zahlung ist weggefallen)
+  const keep = new Set(h.paid.map((p) => p.tk)), next = partTk(h.paid);
+  const oldNext = partTk(before);
+  h.tips = tipsOf(h).flatMap((x) => (x.k[0] !== "p" || keep.has(x.k) ? [x] : x.k === oldNext ? [{ ...x, k: next }] : []));
   S.part.paid = h.paid;
   // vom Server bestätigt – auch was nach dem Stand bestätigt wurde und deshalb darin noch fehlt
   S.tabPaidKeys = [...active.map((p) => p.key), ...h.paid.filter((p) => p.key && !onServer.has(p.key) && confirmed.has(p.key)).map((p) => p.key)];

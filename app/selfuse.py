@@ -24,8 +24,9 @@ from .core import admin, current_user, db, rt
 from .store import Store, now_iso
 
 router = APIRouter()
-# Kontingent prüfen und buchen nacheinander, nie gleichzeitig (zwei Handhelds, derselbe Helfer): die Handhelds reden
-# mit dem Pi, der die Adresse trägt – eine Sperre in diesem Prozess genügt
+# Kontingent prüfen und buchen nacheinander (zwei Handhelds, derselbe Helfer): die Handhelds reden mit dem Pi, der die
+# Adresse trägt – die Sperre in diesem Prozess gibt die verständliche Meldung. Beim Wechsel der Adresse auf einen anderen
+# Pi kann ein zweiter Prozess zugleich buchen: darum prüft zusätzlich der Schreibbefehl selbst (quota_guard)
 _BOOK = threading.Lock()
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
 DAY_START = 6
@@ -101,6 +102,34 @@ def _check_quota(store: Store, helper_id: int, order_id: int) -> None:
         raise HTTPException(409, i18n.t("err.selfuse.quota", name=h["name"], list=", ".join(over)))
 
 
+_USED_CAT = ("(SELECT COALESCE(SUM(i.qty - COALESCE((SELECT SUM(ci.qty) FROM cancellation_items ci WHERE "
+             "ci.item_id=i.id), 0)), 0) FROM selfuse_uses u JOIN orders o ON o.id=u.order_id JOIN order_items i ON "
+             "i.order_id=o.id LEFT JOIN products p ON p.id=i.product_id WHERE u.helper_id=? AND o.id<>? AND "
+             "o.created_at>=? AND o.test=0 AND o.payment='selfuse' AND p.category_id=?)")
+
+
+def quota_guard(store: Store, helper_id: int, order_id: int) -> tuple[str, tuple] | None:
+    """Kontingent als SQL-Bedingung für den Schreibbefehl der Zahlart (wie used_today + diese Bestellung ≤ Kontingent,
+    pro Kategorie dieser Bestellung). None = Helfer ohne Kontingent."""
+    h = store.query_one("SELECT quota FROM helpers WHERE id=?", (helper_id,))
+    q = _quota(h["quota"]) if h else {}
+    if not q:
+        return None
+    want: dict[str, int] = {}
+    for r in store.query("SELECT p.category_id AS cat, i.qty FROM order_items i LEFT JOIN products p ON p.id=i.product_id "
+                         "WHERE i.order_id=?", (order_id,)):
+        if r["cat"] is not None:
+            want[str(r["cat"])] = want.get(str(r["cat"]), 0) + int(r["qty"])
+    if not want:
+        return None
+    start = day_start()
+    conds, args = [], []
+    for cat, n in sorted(want.items()):
+        conds.append(f"{_USED_CAT} + ? <= ?")
+        args += [helper_id, order_id, start, int(cat), n, q.get(cat, 0)]
+    return " AND ".join(conds), tuple(args)
+
+
 # -- Handheld -----------------------------------------------------------------------------------------------------
 class SelfuseIn(BaseModel):
     client_uuid: str = Field(min_length=8, max_length=64)
@@ -132,19 +161,24 @@ async def phone_selfuse(s: SelfuseIn, request: Request):
         if st.scalar("SELECT 1 FROM order_payments WHERE order_id=? AND undone_at IS NULL LIMIT 1", (o["id"],)):
             raise HTTPException(409, i18n.t("err.selfuse.parts"))
         name = " ".join(s.name.split())
+        guard = None
         if quota_on(st):
             if not s.helper_id:
                 raise HTTPException(422, i18n.t("err.selfuse.pick"))
             _check_quota(st, s.helper_id, o["id"])
             name = st.scalar("SELECT name FROM helpers WHERE id=?", (s.helper_id,)) or name
+            guard = quota_guard(st, s.helper_id, o["id"])
         from .ledger import LedgerError, set_payment
-        # zuerst «für wen», dann die Zahlart: zählt erst mit Zahlart selfuse (scheitert sie, ist nichts gebucht)
-        st.execute("INSERT INTO selfuse_uses(order_id, helper_id, name, created_at, by_who) VALUES (?,?,?,?,?) "
-                   "ON CONFLICT(order_id) DO UPDATE SET helper_id=excluded.helper_id, name=excluded.name",
-                   (o["id"], s.helper_id if quota_on(st) else None, name or None, now_iso(), who[:80]))
+        # «für wen» im selben Batch wie die Zahlart und nur, wenn sie griff: lehnt das Kontingent ab, bleibt auch eine
+        # schon gebuchte Bestellung beim bisherigen Helfer (sonst zählte sie beim neuen über das Kontingent hinaus)
+        whom = ("INSERT INTO selfuse_uses(order_id, helper_id, name, created_at, by_who) SELECT ?,?,?,?,? "
+                "WHERE changes() > 0 ON CONFLICT(order_id) DO UPDATE SET helper_id=excluded.helper_id, name=excluded.name",
+                (o["id"], s.helper_id if quota_on(st) else None, name or None, now_iso(), who[:80]))
         try:
-            set_payment(st, payment="selfuse", order_id=o["id"], actor=who)
+            set_payment(st, payment="selfuse", order_id=o["id"], actor=who, guard=guard, then=whom)
         except LedgerError as e:
+            if guard and s.helper_id:                     # inzwischen anderswo gebucht: Kontingent erreicht?
+                _check_quota(st, s.helper_id, o["id"])
             raise HTTPException(e.status, str(e)) from None
         return {"ok": True, "name": name}
     def locked():

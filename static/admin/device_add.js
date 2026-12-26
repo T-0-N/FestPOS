@@ -4,7 +4,7 @@
    Einmal-Passwort bzw. das Gerätezertifikat. Ab Festleitung; die Einstellungen für alle ändert nur der Admin. */
 import { $, $$, api, can, esc, fmtDate, guard, netEx } from "./core.js";
 import { pairTimer, RENDER, setPairTimer, show } from "./shell.js";
-import { FULLY, provisionState, runRollout, setFully, setHasTemplate, setSetupStep, stopRollout } from "./fully.js";
+import { FULLY, provisionState, runRollout, setFully, setSetupStep, stopRollout } from "./fully.js";
 
 export const ROLES = [["service", "admin.devices.role_service"], ["storno", "admin.devices.role_storno"], ["lead", "admin.devices.role_lead"],
   ["status", "admin.devices.role_status"]];                 // nur die Statusanzeige
@@ -12,10 +12,11 @@ export const roleSelect = (value, attrs = "") => `<select ${attrs}>${ROLES.map((
   `<option value="${v}" ${value === v ? "selected" : ""}>${th(k)}</option>`).join("")}</select>`;
 const KINDS = [["reset", "admin.devices.k_reset", "admin.devices.k_reset_sub"], ["fully", "admin.devices.k_fully", "admin.devices.k_fully_sub"],
   ["access", "admin.devices.k_access", "admin.devices.k_access_sub"]];
-const NAME_RE = /^[\w .\-äöüÄÖÜ]{1,30}$/;
+const NAME_RE = /^[\p{L}\p{N}_ .\-]{1,30}$/u;              // wie der Server (Python \w kennt Unicode, R104)
 const IP_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
 let W = null;                                          // laufender Ablauf (null = keiner)
+let VIEW = 0;                                          // zählt jede Anzeige/jeden Abbruch: alte Handler erkennen sich
 export const adding = () => !!W;
 
 // ctx: {names, ips} (Namen gültiger Geräte, klein geschrieben – gesperrte geben ihren Namen frei), nextName, nextIp
@@ -24,6 +25,7 @@ export function startAdd(ctx) {
   draw();
 }
 function stop() {
+  VIEW++;
   stopRollout();
   clearInterval(pairTimer);
   W = null;
@@ -63,6 +65,7 @@ function warnBox(keys, settingsLink, step = null) {
 }
 
 async function draw() {
+  VIEW++;
   if (!W) return;
   const s = steps()[W.step];
   clearInterval(pairTimer);
@@ -158,13 +161,21 @@ async function drawWlan() {
   bind(() => { W.step++; draw(); });
 }
 
+// R73: Der Kiosk-PIN kommt nur noch im Schritt «Vorlage» (HTTPS) aufs Handy. Ist die Vorlage nicht abrufbar, läuft der
+// Schritt trotzdem (zeigt dort den Fehler) statt still übersprungen zu werden. Der Wert geht mit dem Ablauf mit, den er
+// betrifft – eine verspätete Antwort einer verlassenen Anzeige ändert keinen anderen Ablauf.
+async function loadTemplateFlag() {
+  const tpl = await api("GET", "/fully/template").catch(() => null);
+  return !tpl || Object.keys(tpl.settings || {}).length > 0 || !!tpl.pin_set;
+}
+
 // -- Einrichten: Werksreset ------------------------------------------------------------------------------------
 async function drawReset() {
-  const [r, tpl] = await Promise.all([guard(() => api("POST", "/fully/rollout", { name: W.name, ip: W.ip, cert: W.name, ...role() })),
-    api("GET", "/fully/template").catch(() => null)]);
-  if (!W) return;
+  const view = VIEW;
+  const [r, template] = await Promise.all([guard(() => api("POST", "/fully/rollout", { name: W.name, ip: W.ip, cert: W.name, ...role() })),
+    loadTemplateFlag()]);
+  if (!W || view !== VIEW) return;
   if (!r) { W.step--; return draw(); }
-  setHasTemplate(Object.keys(tpl?.settings || {}).length > 0);
   const sh = W.prov?.share;
   const share = !!(sh?.ready && sh.allowed !== false && W.prov?.dhcp);
   $("#main").innerHTML = frame(`<h3>${th("admin.devices.reset_step", { name: W.name })}</h3>
@@ -175,7 +186,7 @@ async function drawReset() {
         <button type="button" class="btn sm roll-lock" id="wiz-noqr">${th("admin.devices.reset_noqr")}</button></div></div>`,
   t("admin.devices.done"));
   bind(finish);
-  const go = (token) => runRollout({ name: W.name, ip: W.ip, cert: W.name, token, share });
+  const go = (token) => runRollout({ name: W.name, ip: W.ip, cert: W.name, token, share, template });
   $("#wiz-noqr").addEventListener("click", () => { stopRollout(); $("#froll-qr").hidden = true; go(undefined); });
   go(r.id);
 }
@@ -202,7 +213,10 @@ async function drawFully() {
     if (W.ips.has(ip)) return err(f.ip, t("admin.devices.ip_used", { ip }));
     if (!await guard(() => api("PUT", "/devices/phone", { name: W.name, ip, active: true, here: true, ...role() }))) return;
     W.ips.add(ip);
-    runRollout({ name: W.name, ip, cert: W.name, prep: r.id, share: false });
+    const view = VIEW;
+    const template = await loadTemplateFlag();
+    if (view !== VIEW) return;                           // inzwischen abgebrochen, zurück (und wieder weiter)
+    runRollout({ name: W.name, ip, cert: W.name, prep: r.id, share: false, template });
   });
 }
 

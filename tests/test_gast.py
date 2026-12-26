@@ -80,8 +80,9 @@ class FakePayrexx:
                     return self._reply(200, {"status": "success", "data": []})
                 gid = int(u.path.rstrip("/").rsplit("/", 1)[1])
                 g = outer.gateways[gid]
-                inv = [{"transactions": [{"id": 7000 + gid, "status": "confirmed", "payment": {"brand": "twint"}}]}] \
-                    if g["status"] == "confirmed" else []
+                tx = g.get("tx", "confirmed" if g["status"] == "confirmed" else None)   # Stand der Transaktion (R8)
+                inv = [{"transactions": [{"id": 7000 + gid, "status": tx, "payment": {"brand": "twint"}}]}] \
+                    if tx and not g.get("no_tx") else []
                 self._reply(200, {"status": "success", "data": [{**g, "invoices": inv}]})
 
             def do_DELETE(self):
@@ -373,3 +374,44 @@ def test_same_choice_in_two_groups_stays_apart(client, gast):
     assert _order(client, [{"product_id": pid, "qty": 1, "picks": picks}], key="key-pick-007").status_code == 409
     ok = [[0, "Beilage", "Reis"], [1, "Extra", "Pommes"]]
     assert _order(client, [{"product_id": pid, "qty": 1, "picks": ok}], key="key-pick-008").status_code == 200
+
+
+def test_refunded_authorized_and_confirmed_without_transaction(client, gast):
+    """R8: Zurückerstattet (ausserhalb von FestPOS) ergibt keine Bestellung, aber einen Eintrag im Protokoll;
+    «authorized» (Buchung folgt) wird nicht abgebrochen; eine Seite «confirmed» ohne Transaktion gilt nicht als bezahlt."""
+    import time
+    from app import core, gast as g
+    p = _products(client)
+    pid = next(iter(p.values()))["id"]
+    refunded = _order(client, [{"product_id": pid, "qty": 1}], key="key-r8-refund").json()
+    gast.gateways[1].update(status="confirmed", tx="refunded")
+    v = client.get(f"/api/gast/order/{refunded['token']}", headers=G).json()
+    assert v["status"] == "cancelled" and v["nr"] is None, v
+    assert core.rt.store.scalar("SELECT COUNT(*) FROM orders") == 0
+    audit = json.dumps(client.get("/api/admin/audit", auth=AUTH).json())
+    assert audit.count("gast_refunded_ext") == 1 and "7001" in audit
+    row = core.rt.store.query_one("SELECT id, transaction_id FROM gast_orders WHERE token=?", (refunded["token"],))
+    assert row["transaction_id"] == "7001"
+    core.rt.store.execute("UPDATE gast_orders SET transaction_id=NULL, cancelled_at='2020-01-01T00:00:00' WHERE id=?",
+                          (row["id"],))
+    g.cleanup()                                          # zurückerstattet: bleibt, auch ohne gemerkte Transaktion
+    assert core.rt.store.scalar("SELECT COUNT(*) FROM gast_orders WHERE id=?", (row["id"],)) == 1
+    # ohne Transaktion: nicht bezahlt, weiter offen
+    empty = _order(client, [{"product_id": pid, "qty": 1}], key="key-r8-empty1").json()
+    gast.gateways[2].update(status="confirmed", no_tx=True)
+    assert client.get(f"/api/gast/order/{empty['token']}", headers=G).json()["status"] == "waiting"
+    # «authorized»: auch nach Ablauf der Zahlungsseite und mit Abbruch durch den Gast weiter offen, dann bezahlt
+    auth = _order(client, [{"product_id": pid, "qty": 1}], key="key-r8-auth01").json()
+    gast.gateways[3].update(status="authorized", tx="authorized")
+    assert client.post(f"/api/gast/order/{auth['token']}/cancel", headers=G).status_code == 200
+    old = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - g.WAIT_S - 60))
+    core.rt.store.execute("UPDATE gast_orders SET created_at=?, checked_at=NULL WHERE token=?", (old, auth["token"]))
+    g.tick()
+    assert core.rt.store.scalar("SELECT status FROM gast_orders WHERE token=?", (auth["token"],)) == "waiting"
+    assert not any(m == "DELETE" and urllib.parse.urlsplit(p).path == "/v1.0/Gateway/3/" for m, p in gast.calls)
+    assert core.rt.store.scalar("SELECT COUNT(*) FROM orders") == 0
+    # Rückerstattung läuft noch («refund_pending», Schreibweise der Payrexx-API): ebenfalls zurückerstattet
+    pend = _order(client, [{"product_id": pid, "qty": 1}], key="key-r8-pend01").json()
+    gast.gateways[4].update(status="confirmed", tx="refund_pending")
+    assert client.get(f"/api/gast/order/{pend['token']}", headers=G).json()["status"] == "cancelled"
+    assert json.dumps(client.get("/api/admin/audit", auth=AUTH).json()).count("gast_refunded_ext") == 2

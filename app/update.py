@@ -308,9 +308,9 @@ def _peer_order(plan: dict) -> list[str]:
 
 def _download(base: str, sha: str, size: int) -> None:
     if not timesync.secret_usable(Config.cluster_secret):
-        raise FetchError("CLUSTER_SECRET fehlt")
+        raise FetchError(i18n.t("srv.fetch.no_secret"))
     if not Config.cafile:                              # Geheimnis nur an ein geprüftes Zertifikat
-        raise FetchError("FESTPOS_CA fehlt")
+        raise FetchError(i18n.t("srv.fetch.no_ca"))
     ctx = ssl.create_default_context(cafile=Config.cafile)
     hdr = {"X-Festpos-Secret": Config.cluster_secret.encode().decode("latin-1")}
     UPDATE_DIR.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -322,16 +322,16 @@ def _download(base: str, sha: str, size: int) -> None:
             while chunk := r.read(1 << 20):
                 n += len(chunk)
                 if n > max(size, 1):
-                    raise FetchError("grösser als angekündigt")
+                    raise FetchError(i18n.t("srv.fetch.too_big"))
                 h.update(chunk)
                 f.write(chunk)
         if h.hexdigest() != sha:
-            raise FetchError("Prüfsumme stimmt nicht")
+            raise FetchError(i18n.t("srv.fetch.checksum"))
         with urllib.request.urlopen(urllib.request.Request(f"{base.rstrip('/')}/api/internal/update/{sha}.sig", headers=hdr),
                                     timeout=20, context=ctx) as r:
             sig = r.read(release.MAX_SIG + 1)
         if len(sig) > release.MAX_SIG:
-            raise FetchError("Signatur zu gross")
+            raise FetchError(i18n.t("srv.fetch.sig_too_big"))
         z, s = _bundle(sha)
         s.write_bytes(sig)
         os.replace(tmp, z)
@@ -351,7 +351,7 @@ def fetch(plan: dict) -> str:
             return base
         except Exception as e:  # noqa: BLE001 – nächster Pi
             errors.append(f"{urlsplit(base).hostname}: {e}")
-    raise FetchError("; ".join(errors) or "kein anderer Pi")
+    raise FetchError("; ".join(errors) or i18n.t("srv.fetch.no_peer"))
 
 
 # -- Aufträge an festpos-update --------------------------------------------------------------------------------------
@@ -768,6 +768,9 @@ def _rollback(confirm: bool, actor: str) -> dict:
         return {"started": False, "warnings": warnings}
     plan.update(id=f"{int(time.time())}-{secrets.token_hex(3)}", source=Config.node, by=actor, at=int(time.time()),
                 cancelled=None)
+    # R60: die ältere Version kennt schema_version nicht und schreibt Daten evtl. noch in alter Form – nach einem
+    # erneuten Update sollen die Anpassungen darum wieder ganz laufen. Vor dem Plan: scheitert das, startet nichts.
+    rt.store.execute("DELETE FROM settings WHERE key='schema_version'")
     _put("update_plan", plan)
     lb.audit(rt.store, actor, "update_rollback", version=opt["from"], to=opt["to"])
     return {"started": True, "plan": plan}

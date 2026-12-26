@@ -285,14 +285,16 @@ def test_revoked_device_is_left_alone(net, client):
 
 def test_writes_only_on_change(net, monkeypatch):
     """SD-Karten: in der Wartezeit kein Schreibzugriff pro Runde – nur beim neuen Zustand und beim Umschreiben."""
+    import threading
     store = net.core.rt.store
     writes = []
+    me = threading.get_ident()            # nur Schreibzugriffe dieses Tests – nicht die der Hintergrund-Threads der App
     for name in ("execute", "batch"):
         orig = getattr(store, name)
 
         def wrap(sql, *a, _orig=orig, **kw):
             text = sql if isinstance(sql, str) else " ".join(str(x[0]) for x in sql)
-            if not text.lstrip().upper().startswith("SELECT"):
+            if threading.get_ident() == me and not text.lstrip().upper().startswith("SELECT"):
                 writes.append(text)
             return _orig(sql, *a, **kw)
         monkeypatch.setattr(store, name, wrap)

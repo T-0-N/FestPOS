@@ -89,6 +89,32 @@ def strip_secrets(data: bytes) -> bytes:
         con.close()
 
 
+def without_move_key(data: bytes) -> bytes:
+    """Ohne den neuen ca.key eines Netz-Umzugs (Einstellung net_move, Feld ca_key, R49): Er gehört nur kurz auf den
+    Pi und soll nicht mit jeder Sicherung weiterleben. Ohne ihn bleibt die Datei, wie sie ist. Steht «ca_key» noch in
+    freien Seiten (Schlüssel schon gelöscht, SQLite ohne secure_delete), baut VACUUM die Kopie neu auf. Lässt sich die
+    Kopie nicht bereinigen, bricht die Sicherung ab – lieber keine Sicherung als eine mit dem Schlüssel."""
+    if b'"ca_key"' not in data:
+        return data
+    con = sqlite3.connect(":memory:")
+    try:
+        con.deserialize(no_wal(data))
+        con.execute("PRAGMA secure_delete=ON")
+        row = con.execute("SELECT value FROM settings WHERE key='net_move'").fetchone()
+        try:
+            move = json.loads(row[0]) if row else None
+        except ValueError:
+            move = None
+        if isinstance(move, dict) and "ca_key" in move:
+            move.pop("ca_key")
+            con.execute("UPDATE settings SET value=? WHERE key='net_move'", (json.dumps(move),))
+            con.commit()
+        con.execute("VACUUM")
+        return con.serialize()
+    finally:
+        con.close()
+
+
 def file_name(node: str, now: float | None = None) -> str:
     return f"festpos-{node}-{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}{EXT}"
 
@@ -165,6 +191,11 @@ def pack(members: dict[str, bytes], password: str, *, node: str = "", app: str =
     return aad + AESGCM(_key(password, salt, kdf)).encrypt(nonce, buf.getvalue(), aad)
 
 
+UNPACK_FILE_MAX = 300 * 1024 * 1024        # eine Datei (Datenbank)
+UNPACK_TOTAL_MAX = 1024 * 1024 * 1024      # alles zusammen
+UNPACK_COUNT_MAX = 1000                    # Einträge (Datenbank, Zertifikate, Update-Schlüssel)
+
+
 def unpack(data: bytes, password: str) -> dict[str, bytes]:
     """Sicherung entschlüsseln -> {Name: Inhalt}. BadPassword bei falschem Passwort oder veränderter Datei."""
     from cryptography.exceptions import InvalidTag
@@ -189,9 +220,11 @@ def unpack(data: bytes, password: str) -> dict[str, bytes]:
         raise BadPassword("password") from last
     out = {}
     with zipfile.ZipFile(io.BytesIO(plain)) as z:
-        for info in z.infolist():
-            if info.is_dir() or info.file_size > 300 * 1024 * 1024:
-                continue
+        infos = [i for i in z.infolist() if not i.is_dir() and i.file_size <= UNPACK_FILE_MAX]
+        # Auch die Summe begrenzen: viele grosse Einträge füllten sonst den Arbeitsspeicher des Pi (R38)
+        if len(infos) > UNPACK_COUNT_MAX or sum(i.file_size for i in infos) > UNPACK_TOTAL_MAX:
+            raise ValueError("format")
+        for info in infos:
             out[info.filename] = z.read(info)
     return out
 
@@ -211,7 +244,7 @@ def try_unpack(data: bytes, passwords: list[str]) -> tuple[dict[str, bytes], int
 def members(db: bytes, tls_dir: Path | None, conf: dict, keys_dir: Path | None = None) -> dict[str, bytes]:
     """Inhalt einer Sicherung: Datenbank, Zertifikate und Schlüssel (soweit lesbar), CLUSTER_SECRET und
     Notfall-Passwort, Update-Schlüssel."""
-    out = {"festpos.sqlite": no_wal(db), "conf.json": json.dumps(conf, sort_keys=True).encode()}
+    out = {"festpos.sqlite": no_wal(without_move_key(db)), "conf.json": json.dumps(conf, sort_keys=True).encode()}
     for name in TLS_FILES:
         try:
             out[f"tls/{name}"] = (tls_dir / name).read_bytes() if tls_dir else b""

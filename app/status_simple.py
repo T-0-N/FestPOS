@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
 from .core import LOCAL_HOSTS, current_user, db
+from . import i18n
 from .i18n import t
 from .status import _status_data, status_access
 
@@ -336,7 +337,7 @@ def render(s: dict) -> str:
     """Die ganze Seite: Rahmen mit dem Inhalt in #s. data-v ist die Version – ändert sie sich (Update), lädt das
     Skript die ganze Seite neu (neues CSS und Skript)."""
     return f"""<!doctype html>
-<html lang="de-CH" translate="no">
+<html lang="{_e(i18n.locale())}" translate="no">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
