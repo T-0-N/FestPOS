@@ -143,7 +143,10 @@ def test_t65_monitor_view(server, browser, width, height):  # noqa: F811
         card.locator("[data-done]").click()
         page.click("#view")
         page.wait_for_selector(".pickup.big .num")
-        assert f"#{o1:04d}" in page.inner_text(".pickup") and f"L{width}" not in page.inner_text(".pickup")
+        # «Fertig» nimmt die Karte sofort weg, gespeichert wird im Hintergrund: die Abholanzeige kann die Nummer erst
+        # mit der nächsten Abfrage (alle 3 s) zeigen – unter Last in der CI kam der Wechsel vor dem Speichern
+        _until(page, f"document.querySelector('.pickup')?.innerText.includes('#{o1:04d}')", 10000)
+        assert f"L{width}" not in page.inner_text(".pickup")
         assert page.evaluate("document.documentElement.scrollWidth") <= width
         assert not errs, errs
     finally:

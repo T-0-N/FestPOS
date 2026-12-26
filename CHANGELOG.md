@@ -8,6 +8,15 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+## [1.3.1]
+
+### Geändert
+- **Ersetzt 1.3.0:** Version 1.3.0 kam nie als Update heraus – die Prüfung im Release scheiterte an Tests, die nur auf
+  einem frischen Rechner als normaler Benutzer fehlschlugen (fehlendes Test-Werkzeug für PDFs, ein Test zeigte danach
+  auf `/var/lib/festpos`). 1.3.1 enthält alles aus 1.3.0 (siehe unten, auch «Beim Update beachten»).
+- **Tests:** zwei Browser-Tests warten auf das Speichern, statt unter Last zu früh zu prüfen (Küchenmonitor
+  Abholanzeige, Farbe einer Kategorie); der Bildschirm-Auftrag der Tests landet nie mehr unter `/var/lib/festpos`.
+
 ## [1.3.0]
 
 ### Beim Update beachten

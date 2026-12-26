@@ -295,6 +295,12 @@ def test_category_colors_match_products(server, browser):  # noqa: F811
     page.click('.tabs [data-tab="categories"]')
     page.fill(f'#ctable tr[data-id="{cid}"] [data-f="name"]', "Farbtest 2")
     page.locator(f'#ctable tr[data-id="{cid}"] [data-f="name"]').blur()     # echtes change, kein zweites beim Klick später
+    # erst weiter, wenn der Name gespeichert ist: sonst konnte unter Last das Speichern des Namens (mit automatischer
+    # Farbe) nach dem der neuen Farbe ankommen und sie überschreiben
+    for _ in range(100):
+        if next(x for x in c.get("/api/admin/categories", auth=AUTH).json() if x["id"] == cid)["name"] == "Farbtest 2":
+            break
+        page.wait_for_timeout(100)
     page.wait_for_timeout(300)
     assert next(x for x in c.get("/api/admin/categories", auth=AUTH).json() if x["id"] == cid)["color"] == "#3a3a3a"
     page.eval_on_selector(cpick, "el => { el.value = '#dddd22'; el.dispatchEvent(new Event('change', {bubbles: true})); }")

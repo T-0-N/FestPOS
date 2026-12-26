@@ -2,6 +2,7 @@
 pytest==9.2.0
 pytest-xdist==3.9.0       # Tests parallel (tools/check.sh -j)
 httpx2==2.18.1
+pypdf==6.17.0              # Text und Schriften der PDFs prüfen (Quittung, QR-Rechnung, Übergabe)
 ruff==0.17.8
 mypy==2.5.0               # Typprüfung der Kassen-Module (pyproject.toml, tools/check.sh)
 playwright==1.66.1        # Browser-Rauchtest (tests/test_browser.py); Chromium: python -m playwright install chromium

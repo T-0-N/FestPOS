@@ -146,22 +146,21 @@ def test_usb_and_changes_after_archive(client, shop, tmp_path, monkeypatch):  # 
     assert client.get("/api/admin/season", auth=AUTH).json()["pending"] is None
 
 
-def test_helper_writes_archive_to_stick(tmp_path):
+def test_helper_writes_archive_to_stick(tmp_path, monkeypatch):
     """festpos-wiederherstellen: Archiv aus dem Ordner der App auf den Stick, zurückgelesen; nichts überschreiben."""
     import importlib.machinery
     import importlib.util
-    import os
     arch, stick = tmp_path / "archiv", tmp_path / "stick"
     arch.mkdir()
     stick.mkdir()
-    os.environ["FESTPOS_ARCHIV_DIR"], os.environ["FESTPOS_STICK_ORDNER"] = str(arch), str(stick)
-    try:
-        loader = importlib.machinery.SourceFileLoader("wh_archiv", str(ROOT / "deploy" / "festpos-wiederherstellen"))
-        spec = importlib.util.spec_from_loader("wh_archiv", loader)
-        wh = importlib.util.module_from_spec(spec)
-        loader.exec_module(wh)
-    finally:
-        del os.environ["FESTPOS_ARCHIV_DIR"], os.environ["FESTPOS_STICK_ORDNER"]
+    # setenv stellt danach den Ordner aus conftest.py wieder her – ein «del» liess später importierte Module auf
+    # /var/lib/festpos zeigen (scheiterte in der CI als normaler Benutzer)
+    monkeypatch.setenv("FESTPOS_ARCHIV_DIR", str(arch))
+    monkeypatch.setenv("FESTPOS_STICK_ORDNER", str(stick))
+    loader = importlib.machinery.SourceFileLoader("wh_archiv", str(ROOT / "deploy" / "festpos-wiederherstellen"))
+    spec = importlib.util.spec_from_loader("wh_archiv", loader)
+    wh = importlib.util.module_from_spec(spec)
+    loader.exec_module(wh)
     from app import backup
     name = "festpos-saison-2026-06-01_2026-09-30.festpos"
     data = backup.pack({"a": b"x"}, PW)

@@ -41,6 +41,7 @@ for _k, _v in (("FESTPOS_RTC_DIR", _ZEIT / "rtc"), ("FESTPOS_CHRONYC", "/nonexis
                ("FESTPOS_FW_WISH", _ZEIT / "firewall" / "modus.json"),    # Firewall (#10): nie /run/festpos
                ("FESTPOS_FW_STAND", _ZEIT / "firewall-stand.json"),
                ("FESTPOS_ARCHIV_DIR", _ZEIT / "archiv"),                   # Saison-Archiv (#12): nie /var/lib
+               ("FESTPOS_DISPLAY_FILE", _ZEIT / "display.json"),           # Auftrag an den Bildschirm am Pi
                ("FESTPOS_OS_STAND", _ZEIT / "os-stand.json"),              # Betriebssystem (#5): nie der Testrechner
                ("FESTPOS_DPKG_STATUS", "/nonexistent/dpkg-status"),
                ("FESTPOS_REBOOT_FLAG", _ZEIT / "reboot-required"),
