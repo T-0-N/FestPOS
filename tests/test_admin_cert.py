@@ -74,3 +74,23 @@ def test_pi_itself_and_phone_port_need_no_extra_certificate(client, monkeypatch)
     assert core.admin_cert_needed(req("192.168.55.200", 8443, {"x-t-cert": "PC"})) is False
     monkeypatch.setattr(core.Config, "phone_port", 0)                               # Entwicklung ohne Zertifikate
     assert core.admin_cert_needed(req("192.168.55.200", 8443)) is False
+
+
+def test_missing_device_ca_names_the_reason_and_the_emergency_way(client, monkeypatch):
+    """Gerätezertifikate an, device-ca.crt fehlt (R52) und «Nur mit Gerätezertifikat» ist ein: Der Pi kann kein
+    Zertifikat prüfen und sperrt auch die Verwaltung. Die Meldung nennt den Grund und den Notweg statt «Zertifikat
+    wählen»; am Pi selbst (SSH-Tunnel) geht die Anmeldung weiter."""
+    from app import core
+    _fake_certs(monkeypatch)
+    assert client.put("/api/admin/settings", auth=AUTH, headers=CERT, json={"admin_cert_only": True}).status_code == 200
+    monkeypatch.setattr(core.Config, "phone_certs_missing", True)
+    monkeypatch.setattr("app.devices.client_cert", lambda request: None)       # ohne CA fragt TLS nicht nach
+    r = client.post("/api/admin/login", json={"name": "admin", "password": "geheim"})
+    assert r.status_code == 403 and r.json()["error_code"] == "admin_ca_missing"
+    assert "device-ca.crt" in r.json()["detail"] and "127.0.0.1:8443" in r.json()["detail"]
+    assert client.get("/api/admin/stats", auth=AUTH).json()["error_code"] == "admin_ca_missing"
+    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), scope={"server": ("127.0.0.1", 8443)}, headers={})
+    assert core.admin_cert_needed(req) is False                                    # Notweg: am Pi / SSH-Tunnel
+    monkeypatch.setattr(core.Config, "phone_certs_missing", False)                 # CA da: die bisherige Meldung
+    r = client.get("/api/admin/stats", auth=AUTH)
+    assert r.status_code == 403 and "error_code" not in r.json() and "Gerätezertifikat" in r.json()["detail"]

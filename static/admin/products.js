@@ -9,6 +9,7 @@ import { bindDelivery, deliveryCard } from "./settings.js";
 import { editDialog } from "./dlg.js";
 import { bindPrices, loadPrices, pricesCard } from "./prices.js";
 import { bindMenus, loadMenus, menusCard } from "./menus.js";
+import { bindPools, loadPools, openPool, poolById, poolList, poolPieces, poolsCard, unitName } from "./pools.js";
 
 document.addEventListener("festpos:products", () => { if (page === "products") RENDER.products(); });
 
@@ -39,7 +40,7 @@ async function drawProducts(seq) {
   if (!await guard(loadBase)) return;
   const { products, categories, printers, vat, take } = CACHE;
   const catName = (id) => categories.find((c) => c.id === id)?.name || t("admin.products.no_category");
-  if (can("catalog")) await Promise.all([loadPrices(products, categories), loadMenus(products)]);   // F7: Zeitpreise, Menüs
+  await Promise.all([loadPools(), ...(can("catalog") ? [loadPrices(products, categories), loadMenus(products)] : [])]);   // F7: Zeitpreise, Menüs
   if (page !== "products" || seq !== renderSeq) return;   // andere Seite oder neueres Zeichnen (REV-048)
   const catVat = (id) => categories.find((c) => c.id === id)?.vat_code || "normal";
   const prodVat = (p) => `<select name="vat" data-f="vat" aria-label="${th("admin.vat.col")}">
@@ -91,12 +92,14 @@ async function drawProducts(seq) {
       </form>
       <p class="hint">${th("admin.products.categories_hint")}</p>
     </div>
+    ${can("stock") ? poolsCard() : ""}
     ${can("admin") ? deliveryCard(CACHE.settings) : ""}
     ${can("catalog") ? pricesCard() : ""}
     ${can("catalog") ? menusCard() : ""}
     ${importCards()}`;
   applyTabs();
   bindPrices(() => RENDER.products());
+  bindPools(() => RENDER.products());
   bindMenus();
   document.querySelectorAll("#main [data-reload]").forEach((b) => b.addEventListener("click", () => RENDER.products()));
   bindImport();
@@ -310,6 +313,8 @@ function delivSummary(p) {
 // ---------- Ausverkauft und Restmenge (app/stock.py)
 function stockSummary(p) {
   if (p.soldout || p.stock === 0) return `<span class="status bad">${th("admin.stock.soldout_short")}</span>`;
+  const pool = p.pool_id ? poolById(p.pool_id) : null;   // aus gemeinsamem Vorrat (pools.js)
+  if (pool) return `${esc(pool.name)} (${th("admin.pool.pieces", { count: poolPieces(pool, p.pool_use / 1000) })})`;
   if (p.stock == null) return "–";
   const low = p.stock_warn != null && p.stock <= p.stock_warn;
   return low ? `<span class="status pending">${esc(p.stock)}</span>` : esc(p.stock);
@@ -354,28 +359,56 @@ function openInfo(p) {
     },
   });
 }
-function openStock(p) {
+async function openStock(p) {
+  // Vorräte nicht geladen: «Ohne Bestand» wäre vorgewählt und Speichern löste das Produkt aus seinem Vorrat
+  if (p.pool_id && !poolById(p.pool_id)) await loadPools();
+  if (p.pool_id && !poolById(p.pool_id)) { toast(t("admin.common.load_failed"), true); return; }
   const dlg = document.createElement("dialog");
   dlg.className = "dlg";
-  const counted = p.stock != null;
+  const pooled = !!poolById(p.pool_id), counted = p.stock != null && !pooled;
   dlg.innerHTML = `<form method="dialog" id="stockform">
     <h3>${th("admin.stock.title", { name: p.name })}</h3>
     <label class="check"><input type="checkbox" name="soldout" ${p.soldout ? "checked" : ""}> <b>${th("admin.stock.soldout")}</b>&nbsp;– ${th("admin.stock.soldout_hint")}</label>
-    <label class="check" style="margin-top:10px"><input type="radio" name="mode" value="off" ${counted ? "" : "checked"}> <b>${th("admin.stock.off")}</b>&nbsp;– ${th("admin.stock.off_hint")}</label>
+    <label class="check" style="margin-top:10px"><input type="radio" name="mode" value="off" ${counted || pooled ? "" : "checked"}> <b>${th("admin.stock.off")}</b>&nbsp;– ${th("admin.stock.off_hint")}</label>
     <label class="check"><input type="radio" name="mode" value="on" ${counted ? "checked" : ""}> <b>${th("admin.stock.on")}</b>&nbsp;– ${th("admin.stock.on_hint")}</label>
+    <label class="check"><input type="radio" name="mode" value="pool" ${pooled ? "checked" : ""}> <b>${th("admin.pool.mode")}</b>&nbsp;– ${th("admin.pool.mode_hint")}</label>
     <fieldset class="form plain stockvals" id="stockvals" style="margin-top:8px">
       <label>${th("admin.stock.left")}<input name="stock" type="number" min="0" max="99999" value="${esc(p.stock ?? "")}" style="width:110px"></label>
       <label>${th("admin.stock.warn")}<input name="warn" type="number" min="0" max="99999" value="${esc(p.stock_warn ?? (counted ? "" : 10))}" style="width:110px"></label>
     </fieldset>
-    <p class="hint">${th("admin.stock.hint")}</p>
+    <fieldset class="form plain stockvals" id="poolvals" style="margin-top:8px">
+      <label>${th("admin.pool.name")}<select name="pool" style="width:220px"></select></label>
+      <label><span id="pooluse-l"></span><input name="use" type="number" step="any" min="0" max="1000" value="${p.pool_use ? p.pool_use / 1000 : ""}" style="width:110px"></label>
+    </fieldset>
+    <p class="hint" id="stockhint">${th("admin.stock.hint")}</p>
     <div class="form dlg-foot">
       <button type="button" class="btn" id="stockcancel">${th("admin.common.cancel")}</button>
       <button type="submit" class="btn pri">${th("admin.common.save")}</button>
     </div></form>`;
   document.body.appendChild(dlg);
   const f = $("#stockform", dlg);
-  const sync = () => { $("#stockvals", dlg).disabled = f.mode.value === "off"; };   // «Ohne Bestand»: Felder grau
-  f.addEventListener("change", sync); sync();
+  // je nach Wahl: Felder der Restmenge («Ohne Bestand»: grau) oder Vorrat und Verbrauch pro Stück
+  const fillPools = (sel) => { f.pool.innerHTML = `${poolList().map((v) => `<option value="${v.id}" ${v.id === sel ? "selected" : ""}>${esc(v.name)}</option>`).join("")}
+    <option value="new">${th("admin.pool.new_opt")}</option>`; };
+  const sync = () => {
+    const pool = f.mode.value === "pool", v = poolById(+f.pool.value);
+    $("#stockvals", dlg).hidden = pool;
+    $("#stockvals", dlg).disabled = f.mode.value !== "on";            // ausgeblendet auch aus: sonst prüft der Browser mit
+    $("#poolvals", dlg).hidden = $("#poolvals", dlg).disabled = !pool;
+    $("#pooluse-l", dlg).textContent = v ? t("admin.pool.use", { unit: unitName(v.unit) }) : t("admin.pool.use_any");
+    const use = +f.use.value;
+    $("#stockhint", dlg).textContent = !pool ? t("admin.stock.hint")
+      : v && use > 0 ? t("admin.pool.now", { left: unitText(v.left, v.unit), count: poolPieces(v, use), name: p.name }) : t("admin.pool.assign_hint");
+  };
+  const newPool = () => openPool(null, async (id) => { await loadPools(); fillPools(id); sync(); });
+  fillPools(p.pool_id);
+  f.addEventListener("input", sync);
+  f.addEventListener("change", (e) => {
+    sync();
+    if (f.mode.value === "pool" && f.pool.value === "new" && (e.target === f.pool || e.target.name === "mode")) newPool();
+  });
+  f.pool.addEventListener("click", () => { if (f.pool.options.length === 1) newPool(); });   // nur «Neuer Vorrat …»: kein change
+  sync();
   dlg.addEventListener("close", () => dlg.remove());
   $("#stockcancel", dlg).addEventListener("click", () => dlg.close());
   f.addEventListener("submit", async (e) => {
@@ -383,10 +416,15 @@ function openStock(p) {
     const on = f.mode.value === "on", n = (x) => (x.value.trim() === "" ? null : Math.round(+x.value));
     const stock = on ? n(f.stock) : null, warn = on ? n(f.warn) : null;
     if (on && (stock == null || !(stock >= 0))) return toast(t("admin.stock.need_left"), true);
-    const r = await guard(() => api("PUT", `/products/${p.id}/stock`, { soldout: f.soldout.checked, stock, stock_warn: warn }),
-      t("admin.common.saved"));
+    const pool = f.mode.value === "pool" ? +f.pool.value || 0 : null;
+    if (pool === 0) return toast(t("admin.pool.need_pool"), true);
+    if (pool && !(+f.use.value > 0)) return toast(t("err.pool.use"), true);
+    const r = await guard(() => api("PUT", `/products/${p.id}/stock`, { soldout: f.soldout.checked, stock, stock_warn: warn,
+      ...(pool ? { pool_id: pool, pool_use: +f.use.value } : {}) }), t("admin.common.saved"));
     if (!r) return;
-    Object.assign(p, { soldout: r.soldout, stock: r.stock, stock_warn: r.stock_warn });
+    const moved = (p.pool_id || null) !== (r.pool_id || null) || (p.pool_use || null) !== (r.pool_use || null);
+    Object.assign(p, { soldout: r.soldout, stock: r.stock, stock_warn: r.stock_warn, pool_id: r.pool_id ?? null, pool_use: r.pool_use ?? null });
+    if (moved) { dlg.close(); RENDER.products(); return; }              // Reiter «Vorräte» nennt die Produkte
     afterMore(p, "stock", `${th("admin.stock.col")}: ${stockSummary(p)}`);
     dlg.close();
   });

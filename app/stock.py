@@ -7,19 +7,20 @@ Pro Produkt (Tabelle products):
               dass zwei Handys gleichzeitig die letzten Stück verkaufen: die zweite Bestellung wird als Ganzes abgelehnt.
   stock_warn  ab dieser Restmenge warnt die Statusanzeige (NULL = nie)
 Nicht verfügbar (Kachel grau, Server lehnt ab) = soldout oder stock = 0. Übungsbestellungen (Testmodus) prüfen mit,
-zählen aber nicht herunter. Ein Storno bucht die Menge nicht zurück (die Küche hat vielleicht schon gekocht) –
-die Restmenge stellt die Festleitung bei Bedarf von Hand richtig.
+zählen aber nicht herunter. Ein Storno bucht nur zurück, was mit «Ware noch da» markiert ist (sonst hat die Küche
+vielleicht schon gekocht). Statt einer eigenen Restmenge kann ein Produkt aus einem gemeinsamen Vorrat zählen
+(app/pools.py, dort auch die Vorschau «reicht bis»).
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import devices
+from . import devices, pools
 from . import ledger_base as lb
 from .core import admin, db, rt
 from .i18n import t
-from .store import Store
+from .store import Store, StoreError
 
 router = APIRouter()                                     # Handy (Gerätezertifikat)
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
@@ -70,17 +71,28 @@ def availability(store: Store) -> dict:
     """Für die Handys (alle paar Sekunden): ausverkaufte Produkte und Restmengen der Produkte mit Bestand."""
     rows = store.query("SELECT id, soldout, stock, stock_warn FROM products WHERE active=1 "
                        "AND (soldout=1 OR stock IS NOT NULL)")
-    return {"soldout": [r["id"] for r in rows if r["soldout"]],                  # von Hand (Restmenge 0 steht in stock)
+    more = pools.for_phone(store)                        # Vorräte und Uhrzeiten, nur wenn in Gebrauch
+    return {**({"more": more} if more else {}),
+            "soldout": [r["id"] for r in rows if r["soldout"]],                  # von Hand (Restmenge 0 steht in stock)
             "stock": {str(r["id"]): r["stock"] for r in rows if r["stock"] is not None},
             "warn": {str(r["id"]): r["stock_warn"] for r in rows if r["stock"] is not None and r["stock_warn"] is not None}}
 
 
 def status_list(store: Store) -> list[dict]:
-    """Für die Statusanzeige: ausverkaufte Produkte und solche, deren Restmenge die Warnschwelle erreicht hat."""
-    rows = store.query("SELECT name, soldout, stock, stock_warn FROM products WHERE active=1 AND (soldout=1 OR "
-                       "stock=0 OR (stock IS NOT NULL AND stock_warn IS NOT NULL AND stock <= stock_warn)) "
-                       "ORDER BY name")
-    return [{"name": r["name"], "soldout": not available(r), "stock": r["stock"]} for r in rows]
+    """Für Statusanzeige und Übersicht: ausverkaufte Produkte, Restmengen und Vorräte (mit unit) an der Warnschwelle
+    oder solche, die voraussichtlich höchstens 30 Minuten reichen. until = Uhrzeit, wenn es eine Vorschau gibt."""
+    fc = pools.product_forecasts(store)
+    rows = store.query("SELECT id, name, soldout, stock, stock_warn FROM products WHERE active=1 AND "
+                       "(soldout=1 OR stock IS NOT NULL) ORDER BY name")
+    out = []
+    for r in rows:
+        f = fc.get(r["id"]) or {}
+        if not available(r) or f.get("low") or (r["stock_warn"] is not None and r["stock"] <= r["stock_warn"]):
+            out.append({"name": r["name"], "soldout": not available(r), "stock": r["stock"],
+                        **({"until": f["until"]} if f else {})})
+    out += [{"name": p["name"], "soldout": False, "stock": p["left"], "unit": p["unit"],
+             **({"until": p["until"]} if "until" in p else {})} for p in pools.load(store) if p["low"]]
+    return out
 
 
 # -- Verwaltung -------------------------------------------------------------------------------------------------
@@ -88,21 +100,36 @@ class StockIn(BaseModel):
     soldout: bool = False
     stock: int | None = Field(default=None, ge=0, le=STOCK_MAX)        # None = ohne Bestand
     stock_warn: int | None = Field(default=None, ge=0, le=STOCK_MAX)   # None = keine Warnung
+    pool_id: int | None = Field(default=None, ge=1)                    # aus diesem Vorrat statt eigener Restmenge
+    pool_use: float | None = Field(default=None, gt=0, le=1000)        # Verbrauch pro Stück in der Einheit des Vorrats
 
 
 @admin_router.put("/products/{pid}/stock")
 async def product_stock(pid: int, s: StockIn, request: Request):
     from .ledger import actor_of                         # spät: ledger braucht orders, orders braucht stock
-    warn = s.stock_warn if s.stock is not None else None
+    stock = None if s.pool_id else s.stock
+    warn = s.stock_warn if stock is not None else None
     name = await db(rt.store.scalar, "SELECT name FROM products WHERE id=?", (pid,))
     if name is None:
         raise HTTPException(404, t("err.product.not_found"))
+    use, pool = None, {}
+    if s.pool_id:
+        pname = await db(rt.store.scalar, "SELECT name FROM stock_pools WHERE id=?", (s.pool_id,))
+        use = pools.milli(s.pool_use or 0)
+        if pname is None:
+            raise HTTPException(404, t("err.pool.unknown"))
+        if use <= 0:
+            raise HTTPException(422, t("err.pool.use"))
+        pool = {"pool": pname, "use": pools.units(use)}
     res = await db(rt.store.batch, [
-        ("UPDATE products SET soldout=?, stock=?, stock_warn=? WHERE id=?", (int(s.soldout), s.stock, warn, pid)),
-        lb.audit_stmt(actor_of(request), "product_stock", product=pid, name=name, soldout=s.soldout, stock=s.stock, warn=warn)])
+        ("UPDATE products SET soldout=?, stock=?, stock_warn=?, pool_id=?, pool_use=? WHERE id=?",
+         (int(s.soldout), stock, warn, s.pool_id, use, pid)),
+        lb.audit_stmt(actor_of(request), "product_stock", product=pid, name=name, soldout=s.soldout, stock=stock, warn=warn,
+                      **pool)])
     if not res[0].rows_affected:
         raise HTTPException(404, t("err.product.not_found"))
-    return {"ok": True, "soldout": int(s.soldout), "stock": s.stock, "stock_warn": warn}
+    return {"ok": True, "soldout": int(s.soldout), "stock": stock, "stock_warn": warn,
+            **({"pool_id": s.pool_id, "pool_use": use} if s.pool_id else {})}
 
 
 # -- Handy mit der Rolle «Festleitung» ------------------------------------------------------------------------
@@ -144,13 +171,23 @@ async def phone_stock(pid: int, s: PhoneStockIn, request: Request):
     info = devices.client_cert(request)
     if not info or await db(lb.device_role, rt.store, info) != "lead":
         raise HTTPException(403, t("err.stock.no_right"))
-    name = await db(rt.store.scalar, "SELECT name FROM products WHERE id=?", (pid,))
-    if name is None:
+    row = await db(rt.store.query_one, "SELECT name, pool_id FROM products WHERE id=?", (pid,))
+    if row is None:
         raise HTTPException(404, t("err.product.not_found"))
-    res = await db(rt.store.batch, [
-        ("UPDATE products SET soldout=?, stock=? WHERE id=?", (1 if s.stock == 0 else 0, s.stock, pid)),
-        lb.audit_stmt(f"device:{lb.device_label(info['name'], _app_name(request))}", "product_stock",
-                      product=pid, name=name, soldout=s.stock == 0, stock=s.stock)])
+    name = row["name"]
+    if row["pool_id"] and s.stock is not None:           # zählt aus dem Vorrat: dort die Menge ändern
+        raise HTTPException(409, t("err.pool.product", name=name))
+    # zur gleichen Zeit in der Verwaltung einem Vorrat zugeteilt: −1 scheitert am CHECK und damit der ganze Batch
+    try:
+        res = await db(rt.store.batch, [
+            ("UPDATE products SET soldout=?, stock=CASE WHEN pool_id IS NULL OR ? IS NULL THEN ? ELSE -1 END WHERE id=?",
+             (1 if s.stock == 0 else 0, s.stock, s.stock, pid)),
+            lb.audit_stmt(f"device:{lb.device_label(info['name'], _app_name(request))}", "product_stock",
+                          product=pid, name=name, soldout=s.stock == 0, stock=s.stock)])
+    except StoreError as e:
+        if "CHECK constraint failed" in str(e) and e.index == 0:
+            raise HTTPException(409, t("err.pool.product", name=name)) from None
+        raise
     if not res[0].rows_affected:
         raise HTTPException(404, t("err.product.not_found"))
     return {"ok": True, **await db(availability, rt.store)}

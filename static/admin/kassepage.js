@@ -168,6 +168,7 @@ RENDER.kasse = async () => {
   const kd = await api("GET", "/kunde").catch(() => null);
   if (!s || view !== "kasse") return;                  // inzwischen andere Seite (REV-048)
   const mode = s.tab_mode || "now";
+  const sw = (k, label, def = "0") => `<label class="sw"><input type="checkbox" ${field(k, "bool", label)} ${(s[k] ?? def) === "1" ? "checked" : ""}><i aria-hidden="true"></i> ${th(label)}</label>`;
   const abrechnen = `
     ${[["now", "admin.tabs.mode_now", "admin.tabs.mode_now_hint"], ["open", "admin.tabs.mode_open", "admin.tabs.mode_open_hint"]].map(([v, l, h]) =>
       `<label class="check"><input type="radio" name="tabmode" value="${v}" ${field("tab_mode", "str", "admin.tabs.card_title")} ${mode === v ? "checked" : ""}> <b>${th(l)}</b>&nbsp;– ${th(h)}</label>`).join("")}
@@ -175,6 +176,7 @@ RENDER.kasse = async () => {
       ${select("tab_who", "str", "admin.tabs.who", s.tab_who || "own_lead", [["own", "admin.tabs.who_own"], ["own_lead", "admin.tabs.who_own_lead"], ["any", "admin.tabs.who_any"]])}
       ${select("tab_idle", "int", "admin.tabs.idle", String(s.tab_idle ?? "45"), ["30", "45", "60", "90", "0"].map((v) => [v, v === "0" ? "admin.tabs.idle_never" : null]))}
     </div>
+    ${sw("tab_move_bon", "admin.tabs.move_bon", "1")}<p class="hint">${th("admin.tabs.move_bon_hint")}</p>
     <div class="form" style="margin-top:6px">
       ${select("stock_check", "str", "admin.kasse.stock_check", s.stock_check || "always", [["always", "admin.kasse.sc_always"], ["stock", "admin.kasse.sc_stock"], ["off", "admin.kasse.sc_off"]])}
       ${select("stock_check_wait", "int", "admin.kasse.stock_wait", String(s.stock_check_wait || 2), [[2, null], [5, null]])}
@@ -188,7 +190,6 @@ RENDER.kasse = async () => {
     <label class="sw"><input type="checkbox" ${field("tips_enabled", "bool", "admin.kasse.tips")} ${s.tips_enabled === "1" ? "checked" : ""}><i aria-hidden="true"></i> ${th("admin.kasse.tips")}</label>
     <p class="hint">${th("admin.kasse.h_tips")}</p>
     ${more("admin.kasse.payment_hint", "admin.kasse.tips_hint")}`;
-  const sw = (k, label, def = "0") => `<label class="sw"><input type="checkbox" ${field(k, "bool", label)} ${(s[k] ?? def) === "1" ? "checked" : ""}><i aria-hidden="true"></i> ${th(label)}</label>`;
   const zusatz = `
     ${sw("selfuse_enabled", "admin.kasse.x_selfuse")}
     <div class="form" style="margin:4px 0 0 28px">${sw("selfuse_quota", "admin.kasse.x_selfuse_quota")}

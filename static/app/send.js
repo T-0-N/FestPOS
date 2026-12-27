@@ -113,10 +113,12 @@ function nbLeave() {
 const nbItems = (lines) => lines.map((l) => `${l.q}× ${l.p.name}`).join(", ");
 function addHist(id, lines, extra, table = S.table, dlines = depotLines(lines)) {   // dlines: gesendete Depotzeilen   // table: der gesendete Tisch (S.table kann sich beim Warten ändern)
   const items = lines.map((l, i) => ({ id: i + 1, pid: l.p.id, name: l.p.name, opt: optText(l), price: l.p.price_cents, qty: l.q }));
+  // für «Letzte Runde nochmals» (order.js): die Auswahl, wie sie im Warenkorb stand; Reihenfolge wie items
+  const round = lines.map((l) => ({ pid: l.p.id, opts: l.opts || [], note: l.note || "", w: l.p.by_weight ? 1 : undefined }));
   dlines.forEach((d) => items.push({ id: items.length + 1, pid: null, depot: d.depot, name: d.name, opt: "", price: d.price, qty: d.qty }));   // F2
   const total = items.reduce((s, i) => s + i.price * i.qty, 0);
   const tabMode = (tabsOn() && !isPick(table)) || undefined;   // Tisch bleibt offen (tabs.js); Mitnehmen: nie
-  history_ = trimHist([{ id, table, items, total, ts: Date.now(), test: S.test || undefined, tabMode, ...extra }, ...history_]);
+  history_ = trimHist([{ id, table, items, round, total, ts: Date.now(), test: S.test || undefined, tabMode, ...extra }, ...history_]);
   store.set("history", history_);
 }
 // Warenkorb leeren, der eben gesendet wurde. Hat sich während des Wartens jemand anders angemeldet (persönliche

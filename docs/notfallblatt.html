@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FestPOS – Notfallblatt</title>
+<style>
+  @page { size: A4; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 190mm; padding: 4mm 0; background: #fff; color: #000; font: 9.7pt/1.27 "Noto Sans", Arial, Helvetica, sans-serif; }
+  @media print { body { padding: 0; } }
+  h1 { margin: 0; font-size: 21pt; line-height: 1.1; }
+  h2 { margin: 2.8mm 0 1.2mm; padding: .7mm 2.5mm; background: #000; color: #fff; font-size: 12.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  p { margin: 1.2mm 0; }
+  ol, ul { margin: 1mm 0; padding-left: 6mm; }
+  li { margin: .5mm 0; }
+  .kopf { display: flex; justify-content: space-between; align-items: end; gap: 6mm; border-bottom: 1.2mm solid #000; padding-bottom: 2mm; }
+  .kopf p { margin: 0; text-align: right; }
+  .felder { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm 8mm; margin-top: 2.5mm; }
+  .felder div { display: flex; align-items: end; gap: 2mm; height: 6.5mm; white-space: nowrap; }
+  .felder i { flex: 1; border-bottom: .3mm solid #000; }
+  table { width: 100%; border-collapse: collapse; }
+  td { border: .3mm solid #000; padding: .8mm 2mm; vertical-align: top; }
+  td:first-child { width: 36%; font-weight: bold; }
+  .zwei { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6mm; }
+  .zwei h3 { margin: 1.5mm 0 0; font-size: 11pt; }
+  .achtung { margin: 2mm 0 0; border: .8mm solid #000; padding: 1.4mm 2.5mm; }
+  code { font: bold 9.6pt "DejaVu Sans Mono", Consolas, monospace; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="kopf"><h1>Notfallblatt FestPOS</h1><p>Je eines an Küche, Bar, Kasse und zu den Pi hängen</p></div>
+<div class="felder">
+  <div>Festleitung, Tel. <i></i></div><div>Technik, Tel. <i></i></div>
+  <div>Pi und Switch stehen <i></i></div><div>Ersatzkarte und USB-Stick <i></i></div>
+  <div>Papierblöcke und Preisliste <i></i></div><div>Umschlag mit Passwörtern bei <i></i></div>
+</div>
+
+<h2>1. Was ist kaputt?</h2>
+<table>
+  <tr><td>Nur ein Handheld zeigt «Offline»</td><td>Näher zum WLAN gehen. Weiter bestellen und kassieren: Es sendet alles selbst nach. Sonst Ersatz-Handheld nehmen und das alte <b>eingeschaltet lassen</b>, bis nichts mehr «wartet».</td></tr>
+  <tr><td>Ein Drucker druckt nicht</td><td>Papier, Deckel, Strom, Netzkabel prüfen. Wartende Bons kommen danach von selbst. Fehlt einer: Verwaltung › Druckaufträge, «unklare» Bons nachdrucken.</td></tr>
+  <tr><td>Alle Handhelds zeigen «Offline»</td><td>Technik rufen. <b>Ab jetzt gilt Teil 2.</b></td></tr>
+  <tr><td>Strom weg</td><td>Handhelds laufen mit Akku weiter. <b>Teil 2.</b></td></tr>
+</table>
+
+<h2>2. Nichts geht mehr: so läuft das Fest weiter</h2>
+<div class="zwei">
+<div>
+  <h3>Service</h3>
+  <ol>
+    <li><b>Zuerst im Verlauf</b> nachsehen: Bei «wartet» in Küche und Bar fragen, ob der Bon da ist. Fehlt er: Zettel schreiben, <b>gross «W» darauf</b> (Bon kommt später noch).</li>
+    <li><b>Neue Bestellung:</b> wie immer tippen, im Warenkorb unten <b>Nachbuchen ohne Bon</b> wählen, dann senden. Das Handheld rechnet Total und Rückgeld.</li>
+    <li>Dazu <b>einen Zettel pro Station</b> schreiben und hinbringen: Tisch, Anzahl, Produkt, Uhrzeit, Name.</li>
+    <li><b>Handheld geht auch nicht:</b> alles auf den Zettel, mit Preisliste rechnen. Auf einen zweiten Zettel für die Kasse zusätzlich Betrag und «bezahlt».</li>
+  </ol>
+</div>
+<div>
+  <h3>Küche und Bar</h3>
+  <ol>
+    <li>Nur nach Zetteln arbeiten, in der Reihenfolge der Uhrzeit.</li>
+    <li>Erledigte Zettel <b>aufspiessen, nicht wegwerfen</b>.</li>
+  </ol>
+  <h3>Kasse</h3>
+  <ol>
+    <li>Nur Bargeld. Karte und TWINT über das Handheld gehen nicht.</li>
+    <li><b>Offene Tische</b> lassen sich jetzt nicht am Handheld abrechnen: Beträge im Verlauf aller beteiligten Handhelds zusammenzählen. Vom Papier nur dazu, was in keinem Verlauf steht. Zettel: Tisch, Betrag, «bezahlt».</li>
+    <li>Zeit aufschreiben: Ausfall von ______ bis ______</li>
+    <li>Handhelds nicht zurücksetzen und in Fully keine Daten löschen: Darin liegen die wartenden Bestellungen.</li>
+  </ol>
+</div>
+</div>
+
+<h2>3. Technik: der Reihe nach</h2>
+<ol>
+  <li><b>Strom und Netz:</b> Leuchten Switch, WLAN-Sender und Pi? Kabel fest? Statusanzeige ansehen.</li>
+  <li><b>Pi ohne Lebenszeichen:</b> Strom kurz ziehen, wieder einstecken, 3 Minuten warten.</li>
+  <li><b>Anlage mit 3 Pi:</b> Fällt einer aus, läuft alles weiter. Kommen <b>zwei</b> nicht zurück: bei beiden den Strom ziehen, dann auf dem letzten <code>sudo festpos-notfall einzelbetrieb</code>. Die anderen erst wieder einschalten, während dieser läuft.</li>
+  <li><b>Anlage mit 1 Pi, Karte defekt:</b> Ersatzkarte einsetzen, starten, neuste Sicherung vom USB-Stick einspielen (Sicherungs-Passwort im Umschlag).</li>
+</ol>
+
+<h2>4. Es läuft wieder</h2>
+<ol>
+  <li>Alle Handhelds ins WLAN bringen und warten, bis nirgends mehr «wartet» steht.</li>
+  <li><b>Küche und Bar:</b> Jetzt kommen Bons von vor dem Ausfall. Jeden mit <b>allen</b> Zetteln vergleichen, auch den offenen. Gibt es einen Zettel mit «W» dazu: Bon anheften, <b>nur einmal ausführen</b>. Ohne Zettel: normal ausführen.</li>
+  <li><b>Kassenzettel</b> am Handheld erfassen, immer mit <b>Nachbuchen ohne Bon</b>. Bezahlte offene Tische danach abrechnen. Erledigte Zettel abhaken.</li>
+  <li>Verwaltung › Druckaufträge: «unklare» Bons beim Drucker prüfen. Zettel bis nach dem Tagesabschluss aufbewahren.</li>
+</ol>
+<p class="achtung"><b>Merksatz:</b> Was auf einem Zettel in die Küche ging, wird am Handheld immer <b>ohne Bon</b> gebucht. Sonst kocht die Küche es zweimal.</p>
+</body>
+</html>

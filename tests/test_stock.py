@@ -35,8 +35,10 @@ def test_stock_counts_down_and_refuses(client, shop):
     # zwei Positionen desselben Produkts (mit/ohne Option) zählen zusammen
     assert _post(client, [{"product_id": wurst, "qty": 1}, {"product_id": wurst, "qty": 1, "note": "scharf"}]).status_code == 200
     st = client.get("/api/phone/status").json()["stock"]
+    st.pop("more", None)                                 # Vorschau «reicht bis»: tests/test_pools.py
     assert st == {"soldout": [], "stock": {str(wurst): 1}, "warn": {str(wurst): 1}}
-    assert client.get("/api/status", auth=AUTH).json()["stock"] == [{"name": "Bratwurst", "soldout": False, "stock": 1}]
+    low = client.get("/api/status", auth=AUTH).json()["stock"]
+    assert [{k: v for k, v in x.items() if k != "until"} for x in low] == [{"name": "Bratwurst", "soldout": False, "stock": 1}]
     # zu viel: ganze Bestellung abgelehnt, keine Bons, Restmenge unverändert
     jobs = _jobs()
     r = _post(client, [{"product_id": shop["Bier 5dl"], "qty": 1}, {"product_id": wurst, "qty": 2}])

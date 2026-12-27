@@ -1,5 +1,6 @@
 """R52: Gerätezertifikate an, aber device-ca.crt fehlt – der Pi sperrt das Bestellen statt es jedem Gerät im WLAN zu
-erlauben. Die Verwaltung läuft weiter und zeigt den Grund; bewusst ohne Gerätezertifikate geht nur mit PHONE_CERTS=0."""
+erlauben. Die Verwaltung läuft weiter und zeigt den Grund (mit «Nur mit Gerätezertifikat»: gesperrt mit eigener
+Meldung, tests/test_admin_cert.py); bewusst ohne Gerätezertifikate geht nur mit PHONE_CERTS=0."""
 from __future__ import annotations
 
 import json

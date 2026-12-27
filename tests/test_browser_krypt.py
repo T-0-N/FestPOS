@@ -49,3 +49,48 @@ def test_card_and_switch_dialog(server, browser, width):  # noqa: F811
     assert "Daten von Pi" in page.inner_text(".todo") and "noch nicht verschlüsselt" in page.inner_text(".todo")
     assert not errs, errs
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [1300, 360])
+@pytest.mark.parametrize("own", [True, False])
+def test_storage_rows(server, browser, width, own):  # noqa: F811
+    """Verschlüsselt: FestPOS-Daten und SD-Karte getrennt; sonst eine Zeile «Speicher frei» – Verwaltung und Status."""
+    gb = 10 ** 9
+    disk = {"disk_free": 1.9 * gb, "disk_total": 2.4 * gb, **({"card_free": 48 * gb, "card_total": 62.5 * gb} if own else {})}
+
+    def fake(key):
+        def handler(route):
+            r = route.fetch()
+            data = r.json()
+            for n in data.get(key) or []:
+                for k in ("card_free", "card_total"):
+                    n["info"].pop(k, None)
+                n["info"].update(disk)
+            route.fulfill(response=r, json=data)
+        return handler
+    ctx = browser.new_context(viewport={"width": width, "height": 900})
+    page = ctx.new_page()
+    errs = _watch(page)
+    page.route("**/api/admin/system", fake("nodes"))
+    page.route("**/api/status", fake("pis"))
+    page.goto(server + "/admin.html#devices/pi")
+    page.fill("#pw", "geheim")
+    page.press("#pw", "Enter")
+    page.click("[data-pi]")
+    page.wait_for_selector(".pi-kv")
+    text = " ".join(" ".join(page.locator(".pi-kv").all_inner_texts()).split())
+    if own:
+        assert "FestPOS-Daten 1.9 GB frei von 2.4 GB SD-Karte 48 GB frei von 62.5 GB" in text and "Speicher frei" not in text, text
+    else:
+        assert "Speicher frei 1.9 GB frei von 2.4 GB" in text and "FestPOS-Daten" not in text, text
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    page.goto(server + "/status.html")
+    page.click("#cluster .item")
+    page.wait_for_selector("#detail-sheet .panel")
+    text = " ".join(page.inner_text("#detail-sheet").split())
+    if own:
+        assert "FestPOS-Daten frei 1.9 GB von 2.4 GB SD-Karte frei 48 GB von 62.5 GB" in text, text
+    else:
+        assert "Speicher frei 1.9 GB von 2.4 GB" in text and "SD-Karte frei" not in text, text
+    assert not errs, errs
+    ctx.close()

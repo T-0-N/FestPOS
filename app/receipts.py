@@ -185,7 +185,7 @@ def _snapshot(store: Store, src: dict, part: int | None, recipient: list[str], b
            "footer": _lines_of(config(store)["footer"], MAX_FOOTER_LINES),
            "vat": vat_on, "vat_number": (store.setting("vat_number", "") or None) if vat_on else None,
            "event": store.setting("event_name", "") or "", "currency": store.setting("currency", "CHF") or "CHF",
-           "table": order["table_label"], "table_word": store.setting("table_word", "Tisch"),
+           "table": (src["tab"] or order)["table_label"], "table_word": store.setting("table_word", "Tisch"),
            "order_no": order["id"], "order_at": order["created_at"],
            "device": lb.device_label(order.get("device_cert"), order.get("device")),
            "payment": pay, "part": part, "recipient": recipient or None, "by": by}
@@ -232,6 +232,7 @@ def _issue_share(store: Store, src: dict, p: dict, *, request_id: str, share: di
     order, key, test = src["first"], src["key"], src["test"]
     person, amount = int(share["person"]), int(share["amount"])
     who = by_user or (f"device:{by_device}" if by_device else "?")
+    same, same_args = _same_orders(src)
     for _ in range(5):
         seq = int(store.scalar("SELECT MAX(COALESCE(MAX(seq), 0), COUNT(*)) FROM receipts WHERE order_uuid=?",
                                (key,)) or 0) + 1
@@ -258,14 +259,16 @@ def _issue_share(store: Store, src: dict, p: dict, *, request_id: str, share: di
                "total_cents": amount, "lines": lines_json, "test": int(test), "data": data_json,
                "digest_v": lb.RECEIPT_DIGEST_V}
         stmts = [("INSERT INTO receipts(no, request_id, order_id, order_uuid, part, lines, total_cents, data, by_user, "
-                  "by_device, printer_id, test, created_at, digest, seq, digest_v) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  "by_device, printer_id, test, created_at, digest, seq, digest_v) "
+                  f"SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE {same}",
                   (no, request_id, order["id"], key, person, lines_json, amount, data_json, by_user, by_device, p["id"],
-                   int(test), ts, lb.receipt_digest(rec), seq, lb.RECEIPT_DIGEST_V)),
-                 _job_stmt(request_id, order["id"], p["id"], ts, False),
-                 lb.audit_stmt(who, "receipt", no=no, order=order["id"], total=amount, part=person, test=test, share=True,
-                               **({"tab": src["tab"]["id"]} if src["tab"] is not None else {}))]
+                   int(test), ts, lb.receipt_digest(rec), seq, lb.RECEIPT_DIGEST_V, *same_args)),
+                 _job_stmt(request_id, order["id"], p["id"], ts, False, if_changed=True),
+                 lb.audit_if_changed_stmt(who, "receipt", no=no, order=order["id"], total=amount, part=person, test=test,
+                                          share=True, **({"tab": src["tab"]["id"]} if src["tab"] is not None else {}))]
         try:
-            store.batch(stmts, transaction=True)
+            if not store.batch(stmts, transaction=True)[0].rows_affected:
+                raise ReceiptError(t("err.tab.changed"), 409)
             break
         except StoreError as e:
             if not e.is_unique_violation:
@@ -277,9 +280,23 @@ def _issue_share(store: Store, src: dict, p: dict, *, request_id: str, share: di
     return _result(store, [store.query_one("SELECT * FROM receipts WHERE request_id=?", (request_id,)) or {}], copy=False)
 
 
-def _job_stmt(request_id: str, order_id: int, printer_id: int, ts: str, copy: bool):
+def _same_orders(src: dict) -> tuple[str, tuple]:
+    """Bedingung im Schreibbefehl: am Tisch sind noch genau die gelesenen Bestellungen. Wird er im selben Moment zu einem
+    anderen gelegt (tabs.py _merge), stünde die Quittung sonst am leeren Tisch und die Positionen wären am neuen
+    nochmals im Original quittierbar."""
+    if src["tab"] is None:
+        return "1", ()
+    tid, ids = src["tab"]["id"], [o["id"] for o in src["orders"]]
+    return ("(SELECT COUNT(*) FROM orders WHERE tab_id=?)=? AND "
+            f"(SELECT COUNT(*) FROM orders WHERE tab_id=? AND id IN ({','.join('?' * len(ids))}))=?",
+            (tid, len(ids), tid, *ids, len(ids)))
+
+
+def _job_stmt(request_id: str, order_id: int, printer_id: int, ts: str, copy: bool, if_changed: bool = False):
+    """if_changed: nur, wenn die Anweisung direkt davor etwas geschrieben hat (wie lb.audit_if_changed_stmt)."""
     return ("INSERT INTO print_jobs(order_id, station_id, printer_id, kind, note, created_at, reprint) "
-            "VALUES (?,?,?,'receipt',?,?,?)", (order_id, printer_id, printer_id, request_id, ts, int(copy)))
+            f"SELECT ?,?,?,'receipt',?,?,? WHERE {'changes() > 0' if if_changed else '1'}",
+            (order_id, printer_id, printer_id, request_id, ts, int(copy)))
 
 
 def issue(store: Store, *, order_id: int | None = None, tab_id: int | None = None, request_id: str,
@@ -315,6 +332,7 @@ def issue(store: Store, *, order_id: int | None = None, tab_id: int | None = Non
             return copies(store, [r["id"] for r in shared], request_id=request_id, by_user=by_user, by_device=by_device)
         raise ReceiptError(t("err.receipt.shared"), 409)
     tab = src["tab"] is not None
+    same, same_args = _same_orders(src)
     # Mehrere Geräte zugleich: «seq» (laufende Nummer pro Bestellung bzw. Tisch, eindeutig) lässt nur die erste Quittung
     # zu, die anderen lesen neu, was noch offen ist – dieselben Positionen werden so nie zweimal im Original quittiert.
     for _ in range(5):
@@ -362,14 +380,15 @@ def issue(store: Store, *, order_id: int | None = None, tab_id: int | None = Non
         digest = lb.receipt_digest(rec)
         stmts = [("INSERT INTO receipts(no, request_id, order_id, order_uuid, part, lines, total_cents, data, by_user, "
                   "by_device, printer_id, test, created_at, digest, seq, digest_v) "
-                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  f"SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE {same}",
                   (no, request_id, order["id"], key, part, lines_json, total, data_json, by_user,
-                   by_device, p["id"], int(test), ts, digest, seq, lb.RECEIPT_DIGEST_V)),
-                 _job_stmt(request_id, order["id"], p["id"], ts, False),
-                 lb.audit_stmt(who, "receipt", no=no, order=order["id"], total=total, part=part, test=test,
-                               **({"tab": src["tab"]["id"]} if tab else {}))]
+                   by_device, p["id"], int(test), ts, digest, seq, lb.RECEIPT_DIGEST_V, *same_args)),
+                 _job_stmt(request_id, order["id"], p["id"], ts, False, if_changed=True),
+                 lb.audit_if_changed_stmt(who, "receipt", no=no, order=order["id"], total=total, part=part, test=test,
+                                          **({"tab": src["tab"]["id"]} if tab else {}))]
         try:
-            store.batch(stmts, transaction=True)
+            if not store.batch(stmts, transaction=True)[0].rows_affected:
+                raise ReceiptError(t("err.tab.changed"), 409)
             break
         except StoreError as e:
             if not e.is_unique_violation:

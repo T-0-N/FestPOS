@@ -29,7 +29,8 @@ _SVC = {"rqlited": "status.svc.rqlited", "festpos-redirect": "status.svc.redirec
 _WARN = {"admin_pw_placeholder": "status.warn.admin_pw", "admin_pw_short": "status.warn.admin_pw",
          "admin_pw_short_locked": "status.warn.admin_pw",
          "backup_none": "status.warn.backup_none", "backup_old": "status.warn.backup_old",
-         "backup_failed": "status.warn.backup_failed"}
+         "backup_failed": "status.warn.backup_failed",
+         "pi_ca_missing": "status.warn.pi_ca_missing", "pi_certs_differ": "status.warn.pi_certs_differ"}
 _WARN_BAD = {"admin_pw_placeholder", "backup_failed"}
 
 
@@ -85,6 +86,11 @@ def _printers(s: dict, problems: list, waits: list) -> str:
             elif code == "printer_error":
                 st, sub = t("status.prn.error"), t("status.prn.restart") + wait
                 problems.append(t("status.prn.p_error", name=p["name"]))
+            elif p.get("reach"):           # Stufe 3: der druckende Pi erreicht ihn nicht, ein anderer schon
+                pi = _pi_label(p["printing_pi"]) if p.get("printing_pi") else "?"
+                others = ", ".join(_pi_label(n) for n in p["reach"])
+                st, sub = t("status.prn.down"), t("status.prn.only_others", pi=pi, others=others) + wait
+                problems.append(t("status.prn.p_only_others", name=p["name"], pi=pi, others=others))
             else:
                 st, sub = t("status.prn.down"), t("status.prn.unreachable") + wait
                 problems.append(t("status.prn.p_down", name=p["name"]))
@@ -274,6 +280,20 @@ def _notice(n: dict | None) -> str:
     return f'<div class="notice">{_e(text)}</div>'
 
 
+def _stock_line(p: dict) -> str:
+    """Ausverkauft, Restmenge oder Vorrat – wie stockLine in status.js."""
+    if p.get("soldout"):
+        return t("status.stock.out", name=p["name"])
+    if p.get("unit") and not p.get("stock"):
+        return t("status.stock.empty", name=p["name"])
+    left = t(UNIT_KEYS[p["unit"]], count=p["stock"]) if p.get("unit") in UNIT_KEYS else p.get("stock")
+    return (t("status.stock.low_until", name=p["name"], count=left, time=p["until"]) if p.get("until") else
+            t("status.stock.low", name=p["name"], count=left))
+
+
+UNIT_KEYS = {"l": "common.unit.l", "pcs": "common.unit.pcs", "port": "common.unit.port"}
+
+
 def content(s: dict) -> str:
     """Nur der Inhalt (Hinweis, Kopf, Spalten, Fuss) – für den Rahmen aus render() und den Teil-Abruf (?teil=1)."""
     problems: list[str] = []
@@ -286,8 +306,7 @@ def content(s: dict) -> str:
     if s.get("security"):
         problems.append(str(s["security"]))
     for p in s.get("stock") or []:
-        waits.append(t("status.stock.out", name=p["name"]) if p.get("soldout") else
-                     t("status.stock.low", name=p["name"], count=p.get("stock")))
+        waits.append(_stock_line(p))
     for w in s.get("warnings") or []:
         if w in _WARN:
             (problems if w in _WARN_BAD else waits).append(t(_WARN[w]))

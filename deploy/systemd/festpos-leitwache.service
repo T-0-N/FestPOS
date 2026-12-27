@@ -1,0 +1,22 @@
+[Unit]
+Description=FestPOS: Leitung abgeben, wenn die App auf dem Leader nicht antwortet
+# nur im Cluster-Betrieb (festpos-node legt /run/festpos/cluster an); siehe festpos-leitwache.py
+After=festpos-node.service rqlited.service
+ConditionPathExists=/run/festpos/cluster
+ConditionPathExists=!/run/festpos/einrichtung
+
+[Service]
+User=festpos
+Group=festpos
+EnvironmentFile=-/etc/festpos/env
+ExecStart=/usr/bin/python3 /usr/local/sbin/festpos-leitwache
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run/festpos
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

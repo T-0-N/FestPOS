@@ -215,6 +215,11 @@ POST /api/admin/invoices/{id}/reminder closing
 POST /api/admin/invoices/camt closing
 POST /api/admin/settlement closing
 PUT /api/admin/products/{id}/stock stock
+GET /api/admin/pools catalog stock
+POST /api/admin/pools stock
+PUT /api/admin/pools/{id} stock
+DELETE /api/admin/pools/{id} stock
+POST /api/admin/pools/{id}/fill stock
 GET /api/admin/tables tables
 POST /api/admin/tables tables
 POST /api/admin/tables/print-qr tables
@@ -241,6 +246,7 @@ POST /api/admin/time/confirm system
 GET /api/admin/time/usb system
 POST /api/admin/system/power system
 POST /api/admin/system/power/cancel system
+POST /api/admin/system/leader system
 POST /api/admin/display/{id}/reboot system
 PUT /api/admin/settings testmode
 POST /api/admin/test-orders/delete testmode
@@ -276,6 +282,7 @@ POST /api/admin/uplink/check devices
 # Kritische Aktionen (T-0-N/FestPOS#9): nur mit frischer Bestätigung (Passwort und ggf. Code, 5 Minuten, twofa.py).
 _CRITICAL = """
 POST /api/admin/handover
+POST /api/admin/system/leader
 DELETE /api/admin/me/passkeys/{id}
 POST /api/admin/update/upload
 POST /api/admin/fully/apk

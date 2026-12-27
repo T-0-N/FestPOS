@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from . import backup, fully, fully_apk, i18n, ledger_base as lb, printer_net, update as update_mod
 from .core import APP_VERSION, Config, Throttle, admin, cluster_info, db, log, require_cluster_secret, rt
+from .store import StoreError
 from .display import _display_cfg, _display_nodes, _display_sync, _display_update, screen_in_use
 
 router = APIRouter()
@@ -49,8 +50,8 @@ PEER_MAX_AGE = 30   # Antwort eines anderen Pi so lange als «live» verwenden (
 # Was in die Datenbank kommt (node_info.<pi>), wenn es sich ändert. Temperatur, freier Speicher und Laufzeit ändern
 # ständig: die gibt es nur live (dieser Pi selbst, die anderen über /api/internal/node). Jeder Schreibzugriff geht
 # über rqlite auf die SD-Karten aller Pi (T9).
-DURABLE = ("version", "kernel", "model", "os", "ip", "upd", "svc", "ram_total", "disk_total", "backup", "apk", "pnet",
-           "harden", "osup", "krypt")
+DURABLE = ("version", "kernel", "model", "os", "ip", "upd", "svc", "ram_total", "disk_total", "card_total", "backup", "apk",
+           "pnet", "harden", "osup", "krypt")
 # Start nur von der SD-Karte, Bluetooth aus, keine Anmeldung an der Konsole: schreibt festpos-haertung (root) bei
 # jedem Start und Update
 HAERTUNG_STATE = os.environ.get("FESTPOS_HAERTUNG_STATE", "/run/festpos-haertung.json")
@@ -178,9 +179,19 @@ def local_info() -> dict:
     try:
         du = shutil.disk_usage(data if os.path.isdir(data) else "/")
         info["disk_total"], info["disk_free"] = du.total, du.free
+        info.update(card_usage(data))
     except OSError:
         pass
     return info
+
+
+def card_usage(data: str, root: str = "/") -> dict:
+    """Ganze SD-Karte (Systempartition): {card_total, card_free} – nur, wenn die Daten in einem eigenen, kleineren
+    Bereich liegen (verschlüsselt, #3). Sonst sind disk_total/disk_free schon die Karte -> {}."""
+    if not os.path.isdir(data) or os.stat(data).st_dev == os.stat(root).st_dev:
+        return {}
+    du = shutil.disk_usage(root)
+    return {"card_total": du.total, "card_free": du.free}
 
 
 _published: dict = {"at": 0.0, "static": None, "info": None}   # at, info: letzte Abfrage; static: zuletzt geschrieben
@@ -228,9 +239,11 @@ def node_report() -> dict:
     """Antwort an die anderen Pi (/api/internal/node): Infos dieses Pi und, wenn er druckt, der Stand der Drucker."""
     info, at = live_info()
     leader = bool(rt.spooler.is_leader) if getattr(rt, "spooler", None) else False
-    from . import update_net
+    from . import leitung, update_net
     return {"node": Config.node, "at": at, "info": info, "leader": leader,
             "printers": rt.monitor.printers_here() if leader else None,
+            "printer_ping": rt.monitor.printer_ping if not leader else None,   # Stufe 3: Drucker, die der Leader nicht erreicht
+            "serve": leitung.serve_report(),                    # kann dieser Pi die Handhelds bedienen? (leitung.py)
             "internet": update_net.keep_report()}               # dauerhaft verbunden / weitergegeben (Internet c)
 
 
@@ -280,6 +293,7 @@ def screen_ram_low(node: str, info: dict) -> bool:
 
 def nodes(info: dict | None = None) -> list[dict]:
     """Alle Pi mit Rolle, Erreichbarkeit und Infos (live bzw. zuletzt gemeldet)."""
+    from . import leitung
     info = cluster_info() if info is None else info
     raw = (info.get("nodes") or {}) if info.get("mode") == "rqlite" else {}
     out = []
@@ -290,7 +304,9 @@ def nodes(info: dict | None = None) -> list[dict]:
         here = n == Config.node
         out.append({"id": n, "here": here, "leader": bool(st.get("leader")) if raw else rt.spooler.is_leader if here else False,
                     "reachable": bool(st.get("reachable")) if raw else True, "info": data, "info_age": age,
-                    "screen_ram_low": screen_ram_low(n, data)})
+                    "screen_ram_low": screen_ram_low(n, data),
+                    # kann er die Handhelds bedienen? ok | ca_missing | ca_differs | srv_differs | None (leitung.py)
+                    "serve": leitung.node_state(n) if len(raw) > 1 else None})
     return out
 
 
@@ -418,6 +434,26 @@ async def system_power(p: PowerIn, request: Request):
                 time.strftime("%H:%M:%S", time.localtime(at)), p.phones)
     return {"action": p.action, "nodes": targets, "at": at, "token": token,
             "phones_at": at - PHONES_BEFORE if cmd else None}
+
+
+@admin_router.post("/system/leader")
+async def system_leader(request: Request):
+    """Knopf «Leitung abgeben» (Stufe 3 des Konzepts «Bedienbarkeit»): Dieser Pi gibt Leitung, Drucken und VIP an einen
+    anderen Pi ab, der sich als bedienbar gemeldet hat. Nur auf dem Pi mit der Leitung (rqlite nimmt das nur dort an)."""
+    from . import leitung
+    from .ledger import actor_of
+    if len(Config.peers) <= 1:
+        raise HTTPException(409, i18n.t("err.leader.single"))
+    if not await db(rt.store.is_leader):
+        raise HTTPException(409, i18n.t("err.leader.not_here"))
+    target = await db(leitung.manual_target)
+    if not target:
+        raise HTTPException(409, i18n.t("err.leader.no_target"))
+    try:
+        to = await db(leitung.transfer, target, actor_of(request), "manual")
+    except StoreError as e:
+        raise HTTPException(503, i18n.t("err.leader.failed")) from e
+    return {"to": to}
 
 
 @admin_router.post("/system/power/cancel")

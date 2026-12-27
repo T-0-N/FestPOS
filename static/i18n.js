@@ -101,3 +101,6 @@ const I18n = (() => {
     get lang() { return code; }, get locale() { return locale; }, has: (k) => msgs[k] != null };
 })();
 const t = I18n.t, th = I18n.th;
+// Menge eines Vorrats mit Einheit (app/pools.py): «4.2 l», «85 Port.»
+const UNIT_KEYS = { l: "common.unit.l", pcs: "common.unit.pcs", port: "common.unit.port" };
+const unitText = (n, unit) => (UNIT_KEYS[unit] ? t(UNIT_KEYS[unit], { count: n }) : String(n));

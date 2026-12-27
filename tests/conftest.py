@@ -42,6 +42,7 @@ for _k, _v in (("FESTPOS_RTC_DIR", _ZEIT / "rtc"), ("FESTPOS_CHRONYC", "/nonexis
                ("FESTPOS_FW_STAND", _ZEIT / "firewall-stand.json"),
                ("FESTPOS_ARCHIV_DIR", _ZEIT / "archiv"),                   # Saison-Archiv (#12): nie /var/lib
                ("FESTPOS_DISPLAY_FILE", _ZEIT / "display.json"),           # Auftrag an den Bildschirm am Pi
+               ("FESTPOS_LEITWACHE_NOTE", _ZEIT / "leitwache.json"),      # Notiz von festpos-leitwache: nie /run
                ("FESTPOS_OS_STAND", _ZEIT / "os-stand.json"),              # Betriebssystem (#5): nie der Testrechner
                ("FESTPOS_DPKG_STATUS", "/nonexistent/dpkg-status"),
                ("FESTPOS_REBOOT_FLAG", _ZEIT / "reboot-required"),
@@ -194,8 +195,8 @@ def load_app():
     from app import (cards, catalog, core, devices, dhcp, display, fully, fully_apk, gast, ledger, mac_change, main, tickets,
                      maintenance, payrexx, payrexx_api, plan, bon_design, printer_net, printers, restore_check, staff, tabs, settings_admin, status, status_simple, stock, system, tables, test_mode, time_admin,
                      sicherheit, firewall, saison, krypt, gateway, umzug, tunnel, twofa, passkey, messages, accounting, analysis, kds, pricing, selfuse, vouchers, depot, menus, update, update_net, uplink_admin, users, web,
-                     betreiber, pruefung, verfahren, mwst, pruefliste, produktinfo, rechnung, uebergabe, abrechnung, einstieg, mitnehmen, kunde, funktionen, freibillette)
-    for mod in (core, devices, dhcp, mac_change, display, fully, fully_apk, uplink_admin, update, update_net, users, twofa, passkey, messages, accounting, analysis, pricing, selfuse, vouchers, depot, menus, sicherheit, firewall, saison, printer_net, system, ledger,
+                     betreiber, pruefung, verfahren, mwst, pruefliste, produktinfo, rechnung, uebergabe, abrechnung, einstieg, mitnehmen, kunde, funktionen, freibillette, leitung, pools)
+    for mod in (core, leitung, devices, pools, dhcp, mac_change, display, fully, fully_apk, uplink_admin, update, update_net, users, twofa, passkey, messages, accounting, analysis, pricing, selfuse, vouchers, depot, menus, sicherheit, firewall, saison, printer_net, system, ledger,
                 test_mode, status, status_simple, kds, betreiber, pruefung, verfahren, mwst, pruefliste, produktinfo, rechnung, uebergabe, abrechnung, einstieg, mitnehmen, kunde, freibillette, tickets, funktionen, stock, settings_admin, printers, catalog, tables, plan, cards, maintenance, restore_check,
                 time_admin, payrexx, payrexx_api, tunnel, web, gast, staff, tabs, bon_design, krypt, gateway, umzug, main):
         importlib.reload(mod)

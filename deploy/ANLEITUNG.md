@@ -375,10 +375,19 @@ danach wieder eine FestPOS-Karte, stellt `festpos-haertung` den Bootloader erneu
   zeigt die Übersicht einen Hinweis; ebenso rot, wenn die Gerätezertifikate aus sind (`PHONE_CERTS=0`) – dann kann
   jedes Gerät im WLAN bestellen.
 - Fehlt `device-ca.crt` auf der Karte, während `PHONE_CERTS=1` gilt (oder fehlt), **sperrt der Pi das Bestellen**: Die
-  Verwaltung läuft, die Übersicht zeigt «Bestellen gesperrt» rot. Auf den Handhelds steht oben rechts rot «Gesperrt»
+  Verwaltung läuft, die Übersicht zeigt «Bestellen gesperrt» rot – **ausser** unter Benutzer › Zugriff ist «Nur mit
+  Gerätezertifikat» eingeschaltet: Ohne CA kann der Pi kein Zertifikat prüfen, darum ist dann auch die Verwaltung
+  gesperrt, und die Anmeldeseite nennt den Grund. Notweg: am PC `ssh -L 8443:127.0.0.1:8443 <benutzer>@<Pi>`, solange
+  die Verbindung offen ist `https://127.0.0.1:8443/admin.html` öffnen (gilt als «am Pi selbst», ohne Zertifikat). Auf den Handhelds steht oben rechts rot «Gesperrt»
   (nicht «Offline» – das WLAN ist in Ordnung und wird nicht neu verbunden), die Details nennen die fehlende Geräte-CA;
   die Bestellungen bleiben im Ausgang. Beheben: `make-certs.sh` erneut ausführen bzw. die Karte mit den Zertifikaten einsetzen und
   neu starten. Nur wer bewusst ohne Gerätezertifikate arbeitet, setzt `PHONE_CERTS=0`.
+- **Mit 3 Pi** gibt ein Pi, dem die Geräte-CA fehlt oder der andere Zertifikate hat als die beiden übrigen, die Leitung
+  nach etwa 20 s selbst an einen bereiten Pi ab – die Handhelds bestellen dann weiter, ohne dass jemand eingreift. Die
+  Übersicht zeigt «Einem Pi fehlt die Geräte-CA» bzw. «unterschiedliche Zertifikate», die Seite des Pi (Geräte & Netz ›
+  Pi) «Handhelds bedienen: nein – …». Trotzdem beheben: Bekommt dieser Pi später die Leitung wieder, gibt er sie zwar
+  gleich ab, aber Drucken und Bestellen stocken jedes Mal kurz. Vor dem Fest auf **jedem** Pi prüfen:
+  `ls -l /etc/festpos/tls/device-ca.crt`.
 
 ## Drucker einrichten (Epson TM-T20III, einmal pro Drucker)
 
@@ -546,6 +555,10 @@ eine andere Karte derselben Seite, bleiben die Eingaben in den übrigen Karten s
    **Kasse & App › Bestell-App:** Bestellverlauf und zuletzt bediente Tische ein/aus, PIN-Sperre, Testmodus, ausserdem:
    - **Produktbilder:** *Keine*, *Klein* (Ecke unten rechts) oder *Gross* (rechts in voller Höhe, Name und Preis
      auf hellem Grund). Die Kacheln bleiben gleich gross.
+   - **«Letzte Runde nochmals» anbieten** (Standard ein): Wählt die Bedienung einen Tisch und der Warenkorb ist leer, steht
+     über den Produkten die letzte Bestellung dieses Handhelds an diesem Tisch (höchstens 4 Stunden alt). **Nochmals** füllt
+     den Warenkorb, gesendet wird erst mit «Senden». Es gelten die heutigen Preise; Ausverkauftes bleibt weg, Artikel nach
+     Gewicht oder mit Pflicht-Lieferzeit wählt man selbst – das Handheld meldet beides.
    - **Wischen wechselt die Kategorie:** im Produktbereich nach links/rechts wischen = nächste/vorherige Kategorie.
    - **Einführung automatisch:** Gibt jemand auf einem Handheld einen (neuen) Gerätenamen ein, startet die Einführung.
    Danach **Wartung › Sicherung**: Sicherungs-Passwort drucken und **Sicherung herunterladen** (mit eigenem Passwort).
@@ -879,6 +892,9 @@ melden selbst: ☰ auf der Tisch-/Platzwahl › **Ausverkauft melden** › Produ
 verfügbar). **Restmenge:** Produkt lange drücken oder rechts **„Stück“** antippen – mit − / + oder 5 / 10 / 20 / 50
 die Anzahl wählen (oder eintippen) und grün **„Noch 7 verfügbar“**; 0 heisst ausverkauft, **„Ohne Restmenge“** verkauft
 wieder ohne Zählen. Der Server zählt bei jeder Bestellung herunter. Die anderen Handhelds sehen es innert 10 Sekunden.
+**Vorräte** (z.B. ein Fass) stehen im gleichen Fenster zuoberst, mit «noch 4.2 l · bis ca. 20:40»: rechts **„+ 50 l“** antippen und
+bestätigen = neues Fass dazugezählt, den Vorrat selbst antippen = Menge richtigstellen. „evtl. leer“ auf einer Kachel
+heisst: laut Zähler ist der Vorrat leer – beim Ausschank nachfragen, bestellen geht weiterhin.
 
 **Senden wartet kurz:** Nach «Senden» steht einen Augenblick „Wird gesendet …“ – der Server prüft den Bestand, erst
 dann geht es zur Kasse. Geht etwas nicht (eben ausverkauft, nur noch 1): die Bedienung bleibt im Warenkorb, ein roter
@@ -890,7 +906,8 @@ das Ausverkaufte in den Warenkorb, **Verwerfen** löscht sie.
 
 **Stornieren am Handheld** (nur Handhelds mit der Rolle „Bedienung + Storno“ oder „Festleitung“, siehe „Kassenbuch“): Kasse oder Verlauf ›
 **Stornieren …** › Menge pro Position, Grund antippen › **CHF … stornieren**. Braucht Verbindung zum Server; an der
-Station kommt ein Storno-Bon. Ohne diese Rolle: Festleitung fragen (Verwaltung › Bestellungen).
+Station kommt ein Storno-Bon. Bei Produkten mit Bestand: **Ware noch da** antippen, wenn die Ware wieder verkauft werden
+kann – sie zählt dann zurück in den Bestand. Ohne diese Rolle: Festleitung fragen (Verwaltung › Bestellungen).
 Danach zeigt der Bon in der Kasse, was noch gilt: teilweise Storniertes mit kleinerer Menge und «1 storniert» darunter,
 ganz Storniertes durchgestrichen mit «storniert» statt Betrag; bei **Einzeln** lässt sich nur noch wählen, was gilt.
 Am **offenen Tisch** geht es beim **Abrechnen** genauso – das Fenster zeigt die Positionen aller Bestellungen am Tisch,
@@ -976,6 +993,23 @@ der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden
   **Nachschub:** Die Übersicht der Verwaltung nennt unter «Zu erledigen» alle knappen und ausverkauften Produkte, und
   Handhelds mit der Rolle Festleitung melden einmal mit Vibration «Nachschub: Bratwurst – nur noch 8» (nach dem
   Auffüllen über die Schwelle meldet es beim nächsten Mal wieder).
+- **Gemeinsamer Vorrat** – wenn mehrere Produkte vom selben Fass oder Karton zählen (Bier 3dl und 5dl):
+  1. Verwaltung › Produkte › Reiter **Vorräte** › «+ Vorrat»: Name, Einheit (Liter, Stück, Portionen), «Noch da»,
+     «Warnen ab» und «Auffüllen mit» (z.B. 50 = Knopf «+ 50 l» für ein neues Fass; leer = kein Knopf).
+  2. Bei jedem Produkt: Bearbeiten › **Bestand** › «Aus gemeinsamem Vorrat», Vorrat wählen und Verbrauch pro Stück
+     eintragen (Bier 3dl = 0.3, Bier 5dl = 0.5).
+  - Ab «Warnen ab» zeigen die Kacheln, wie viele es noch gibt («noch 14» kleine, «noch 8» grosse).
+  - Ein Vorrat **sperrt nie**: Schaum und Verschüttetes zählt niemand, die Menge ist eine Schätzung. Bei 0 warnen
+    Statusanzeige, Übersicht und Festleitung, bestellt werden kann weiterhin. Ist wirklich nichts mehr da: Produkt
+    «Ausverkauft» melden. Weicht die Menge ab: beim Bearbeiten «Noch da» richtigstellen.
+  - Die Menge beim Bearbeiten nur ändern, wenn sie falsch ist – sonst zählt sie im Hintergrund einfach weiter.
+  - Die CSV-Datei der Produkte enthält Vorräte nicht. Steht dort bei einem Produkt eine Zahl unter `bestand`, bekommt
+    es diese eigene Restmenge und zählt nicht mehr aus dem Vorrat; leer lässt den Vorrat, wie er ist.
+- **Reicht bis ca. 20:40** – für Vorräte und Produkte mit Restmenge, aus dem Verkauf der letzten 60 Minuten: im Reiter
+  Vorräte, in der Übersicht, auf der Statusanzeige und bei der Festleitung am Handheld (nicht auf den Kacheln). Ist
+  «Warnen ab» ausgefüllt, wird auch gewarnt, wenn es voraussichtlich **höchstens 30 Minuten** reicht. Unter 5
+  verkauften Stück gibt es keine Zeit; Pausen kennt die Vorschau nicht, gleich nach einem Ansturm nennt sie eine zu
+  frühe Zeit. Übungen und ohne Bon Nachgebuchtes zählen dabei nicht.
 - **Zeitpreise / Happy Hour** – Verwaltung › Produkte › Reiter **Zeitpreise** (Recht «Produkte»): «+ Zeitpreis» mit
   Name (z.B. «Happy Hour»), Produkt oder Kategorie, Tagen, Von–Bis und festem Preis oder Rabatt in %. Während eine
   Regel gilt, zeigen die Handhelds den Namen auf der Kachel und den alten Preis durchgestrichen; der Pi bucht den
@@ -1018,8 +1052,10 @@ der Liste, bis jemand sie korrigiert oder verwirft – auch wenn es viele werden
   «Ab 16 Jahren – Alter prüfen» im Blatt zuoberst, und beim Senden fragt das Handheld «Alter prüfen» mit den
   betroffenen Positionen («Ab 16: 2× Bier 5dl»). «Alter geprüft – senden» sendet, «Zurück» lässt die Bestellung
   zum Anpassen offen. Ausgeschaltet steht die Altersgrenze nur unten bei den Allergenen.
-- Übungen im Testmodus zählen nicht. Ein **Storno bucht nicht zurück** (die Küche hat vielleicht schon gekocht):
-  Restmenge bei Bedarf von Hand richtigstellen. Nachschub: neue Restmenge eintragen.
+- Übungen im Testmodus zählen nicht. Ein **Storno bucht nur mit «Ware noch da» zurück** (sonst hat die Küche vielleicht
+  schon gekocht): am Handheld und in der Verwaltung bei jeder Position mit Restmenge oder Vorrat, bei Menüs samt
+  Bestandteilen. Zurück geht es dorthin, woraus beim Verkauf gezählt wurde, auch wenn das Produkt inzwischen anders
+  zählt. Nachschub: neue Restmenge eintragen bzw. Vorrat auffüllen.
 - Am Handheld: Rolle **Festleitung** (Verwaltung › Geräte & Netz › Handhelds & PC › Rolle, ab Festleitung) – darf stornieren und
   ausverkauft melden (☰ › Ausverkauft melden). Wieder freigeben setzt eine Restmenge 0 auf „ohne Bestand“.
 
@@ -1229,6 +1265,16 @@ Fehlermeldungen, die gespeichert werden (z.B. bei Druckaufträgen), stehen in de
 
 ## Störungen
 
+**Notfallblatt für den Totalausfall:** `docs/notfallblatt.html` im Browser öffnen und drucken (eine Seite A4,
+schwarz-weiss). Darauf steht, wie das Fest ohne Pi auf Papier weiterläuft, was die Technik der Reihe nach prüft und wie
+danach nachgebucht wird, ohne dass Küche und Bar alles zweimal bekommen. Vor dem Anlass:
+- Telefonnummern und Standorte von Hand eintragen, je ein Blatt an Küche, Bar, Kasse und zu den Pi hängen. Passwörter
+  gehören nicht darauf, nur, wer den Umschlag hat.
+- Pro Station Papierblöcke, Stifte und eine gedruckte Preisliste bereitlegen (Verwaltung › Produkte › Import & Export ›
+  Preisliste, in Excel drucken).
+- Kasse & App › Kasse › **Nachbuchen ohne Bon** auf «alle Bedienungen» lassen – das Blatt baut darauf.
+- Einmal üben: ein Handheld in den Flugmodus, bestellen, «Nachbuchen ohne Bon» senden, Flugmodus wieder aus.
+
 **Drucker fällt aus – automatische Regel** (Verwaltung › Geräte & Netz › Drucker, pro Drucker „Wenn nicht erreichbar“):
 - *weiter warten*: Bons bleiben in der Warteschlange, bis der Drucker wieder da ist (bisheriges Verhalten).
 - *Bons umleiten auf …*: nach der eingestellten Zeit druckt der gewählte Drucker die Bons, mit dem Balken
@@ -1366,6 +1412,12 @@ enthält nur noch die Zertifikate. Wer am PC einen neuen Wert einträgt (z.B. `C
 überschreibt einfach `im-container`: beim nächsten Start gilt der neue Wert und wandert in den verschlüsselten
 Bereich. Ebenso neue Schlüssel von `festpos-zertifikate` oder einer Sicherung.
 
+**Grösse:** Der verschlüsselte Bereich ist beim Anlegen 15 % der Karte gross (2 bis 8 GB, bei vielen Daten mehr). Sind
+darin beim Start weniger als 30 % oder 1 GB frei, vergrössert ihn der Pi selbst, wenn möglich um mindestens die Hälfte. Auf
+der Karte bleiben immer 3 GB frei; ist sie schon recht voll, wächst er weniger oder gar nicht. Schlüssel und Ausdruck bleiben gültig, der Start dauert kaum länger. Fällt dabei der Strom
+aus, macht der nächste Start es fertig. Meldet die Statusanzeige «Speicher wird knapp», den Pi also einmal neu starten; hilft
+das nicht, ist die Karte voll (Protokoll: `journalctl -u festpos-krypt`).
+
 **Wiederherstellungs-Schlüssel:** Pro Pi gibt es einen (8 Gruppen à 4 Zeichen). Er öffnet die Karte, wenn der Pi
 defekt ist. Ausdrucken und **zusammen mit dem Sicherungs-Passwort** aufbewahren, nicht beim Pi.
 
@@ -1445,6 +1497,9 @@ dafür braucht es aber einen Router zwischen den Netzen. Ohne das schützen Fire
 | Situation | Was tun |
 |---|---|
 | 1 Pi fällt aus | Nichts. Die anderen übernehmen in 1–3 s. |
+| Pi mit der Leitung kann die Handhelds nicht bedienen (Geräte-CA fehlt, andere Zertifikate) | Nichts sofort: Er gibt die Leitung nach etwa 20 s an einen bereiten Pi ab (Protokoll «Leitung an anderen Pi abgegeben», Grund z.B. `ca_missing`). Danach Zertifikate auf seine Karte kopieren und ihn neu starten. |
+| App auf dem Pi mit der Leitung antwortet nicht (Statusanzeige über ihn tot, Bons kommen nicht) | Nichts sofort: `festpos-leitwache` gibt die Leitung nach 60 s an einen anderen Pi ab, dessen App antwortet (Protokoll mit Grund `app_down`, Journal `journalctl -u festpos-leitwache`). Antwortet auf keinem anderen Pi die App, bleibt die Leitung. Danach auf dem betroffenen Pi `journalctl -u festpos` ansehen. |
+| Drucker «nicht erreichbar», Statusanzeige: «Pi A erreicht ihn nicht, Pi B schon» | Kabel bzw. Switch-Port von Pi A prüfen (der Drucker selbst ist in Ordnung). Sofort weiter: Geräte & Netz › Pi › Pi A › **Leitung an anderen Pi abgeben** – ein Bon, der gerade gedruckt wird, gilt danach als «unklar» (Druckaufträge prüfen). |
 | 1 Pi vom Netz abgeschnitten (Kabel, Switch-Port) | Nichts. Er sieht nach wenigen Sekunden keinen Leader mehr und gibt die VIP ab, die anderen beiden machen weiter. Kabel wieder rein: Er holt sich den neuen Stand. |
 | SD-Karte defekt | Pi aus, Ersatzkarte mit gleichem Buchstaben rein, Pi an. Holt sich alle Daten selbst. Die Ersatzkarte schreibt ein anderer Pi: Geräte & Netz › Pi › **SD-Karte schreiben** (USB-Kartenleser) › Buchstabe des defekten Pi. Ohne Kartenleser: **Ersatzkarte vorbereiten** › Kartenpaket, Ordner auf die Boot-Partition einer mit `setup.sh` eingerichteten Karte. Die alte Karte danach nicht mehr einsetzen. |
 | «SD-Karte schreiben» findet den Leser nicht | Leser direkt am Pi einstecken (nicht über einen Hub), andere Karte versuchen. Gesperrte Geräte zeigen den Grund: Systemplatte, USB-SSD (kein Wechselmedium), Sicherungs- oder Update-Stick, zu klein. Abgebrochen oder gescheitert: Die Karte ist leer und startet nicht – einfach nochmals schreiben. Protokoll «SD-Karte schreiben gescheitert» mit Code; Einzelheiten `journalctl -u festpos-karte`. |
@@ -1637,6 +1692,16 @@ Gewähr.
 - **Wer darf einen offenen Tisch abrechnen:** nur das Handheld, das ihn eröffnet hat / dazu Handhelds mit der Rolle
   Festleitung / jedes Handheld. Bestellen darf jedes Handheld an jedem Tisch. Der Tisch gehört dem Gerät (Geräte-ID; bleibt
   beim Erneuern des Zertifikats).
+- **Tisch wechseln:** offenen Tisch wählen › **Tisch wechseln** › neue Nummer › grün «Tisch 12 → 18». Bestellungen und
+  Zahlungen kommen mit, am alten Tisch beginnt danach ein neuer. Ist am neuen Tisch schon einer offen, zeigt das Handheld
+  beide Beträge und fragt, ob es **zusammenlegen** soll – danach gibt es nur noch eine Rechnung, trennen lässt sich das nicht
+  mehr. Darf, wer den Tisch abrechnen darf, beim Zusammenlegen beide; nur mit Verbindung. Hat der Tisch, der dazukommt, schon
+  eine Quittung oder eine Kartenzahlung über Payrexx, geht Zusammenlegen nicht: separat abrechnen oder umgekehrt zusammenlegen.
+  Küchenmonitor, Nachdrucke und Bestellliste zeigen den neuen Tisch; im CSV und in der Prüfsumme bleibt der Tisch, an dem
+  bestellt wurde.
+- **Bon für Küche und Bar, wenn ein offener Tisch wechselt** (Standard ein): kurzer Bon «Bisher Tisch 12, neu Tisch 18» an
+  jede Station mit Bons dieses Tisches aus den letzten 2 Stunden. Ohne Küchenmonitor weiss FestPOS nicht, was schon serviert
+  ist – der Bon kommt dann manchmal unnötig.
 - **Hinweis «lange nichts bestellt»** nach 30/45/60/90 Minuten (oder nie): im Tischplan und in der Verwaltung orange.
 - **Verwaltung › Betrieb › Offene Tische** (ab Festleitung): alle offenen Tische mit Handheld, seit wann, letzte
   Bestellung, bezahlt, offen. **Übergeben** an ein anderes Handheld (Akku leer, Schichtwechsel), **Abrechnen** (der Rest
@@ -2001,6 +2066,10 @@ Abweichung, Temperatur, Bildschirm und FestPOS-Version, darunter Uhrzeit, «Alle
 Zertifikate (zugeklappt, Zustand im Titel). Die Netzwerkgeräte stehen unter Netz & Internet. **Pi antippen** öffnet seine Unterseite: Zustand
 (Modell, System, Version, Laufzeit, Temperatur, Speicher, RAM, Dienste, Uhrzeit, RTC-Batterie, Sicherung), **Bildschirm
 am Pi** und **Pi … neu starten / herunterfahren** nur diesen Pi; «‹ Alle Pi» führt zurück.
+
+**Speicher:** Sind die Daten verschlüsselt, stehen zwei Zeilen: «FestPOS-Daten» ist der verschlüsselte Bereich (seine
+Grösse steht beim Kapitel «Daten verschlüsselt»), «SD-Karte» die ganze Karte mit Betriebssystem und diesem Bereich. Unverschlüsselt
+gibt es nur «Speicher frei» (die Karte). Die Statusanzeige warnt nach dem Bereich mit den FestPOS-Daten (unter 15 %).
 
 **Arbeitsspeicher:** Bei «RAM frei» steht zusätzlich der tiefste Wert seit dem Start der App («am wenigsten frei: …»,
 alle 10 Sekunden gemessen). Am vollsten Festtag nach dem Tagesabschluss nachschauen: Bleiben 600–700 MB oder mehr frei,

@@ -92,7 +92,8 @@ async function openOrder(id) {
         <td class="num">${i.qty}</td><td class="num">${chf(i.price_cents)}</td>
         <td class="num">${i.cancelled ? `<span class="neg">${i.cancelled}</span>` : ""}</td>
         ${edit && anyLeft ? `<td class="num">${left(i) > 0 ? `<input type="number" class="sq" data-line="${i.line_no}" data-price="${i.price_cents}"
-          min="0" max="${left(i)}" value="0" aria-label="${th("admin.orders.storno_qty", { name: i.name })}">` : ""}</td>` : ""}</tr>`).join("")}
+          min="0" max="${left(i)}" value="0" aria-label="${th("admin.orders.storno_qty", { name: i.name })}">
+          ${i.counted ? `<label class="check sback"><input type="checkbox" data-back="${i.line_no}"> ${th("app.storno.back")}</label>` : ""}` : ""}</td>` : ""}</tr>`).join("")}
     </tbody></table></div>
     <div class="ordsum">
       <span>${th("admin.orders.total")}</span><b>${chf(o.total_cents)}</b>
@@ -144,14 +145,21 @@ async function openOrder(id) {
     dlg.addEventListener("change", sync);
     $("#sqall", dlg).addEventListener("click", () => { $$(".sq", dlg).forEach((x) => { x.value = x.max; }); sync(); });
     $("#sgo", dlg).addEventListener("click", async () => {
-      const lines = $$(".sq", dlg).map((x) => ({ line_no: +x.dataset.line, qty: Math.min(+x.max, Math.max(0, Math.floor(+x.value || 0))) }))
-        .filter((x) => x.qty > 0);
+      const lines = $$(".sq", dlg).map((x) => ({ line_no: +x.dataset.line, qty: Math.min(+x.max, Math.max(0, Math.floor(+x.value || 0))),
+        ...($(`[data-back="${x.dataset.line}"]`, dlg)?.checked ? { back: true } : {}) })).filter((x) => x.qty > 0);
       if (!lines.length || !$("#sreason", dlg).value) return;
       if (!confirm(t("admin.orders.storno_confirm", { amount: chf(sum()), no: orderNo(id) }))) return;
       $("#sgo", dlg).disabled = true;
+      let unclear = false;                            // keine klare Antwort: vielleicht schon gebucht
       const r = await guard(() => api("POST", `/orders/${id}/storno`, { client_uuid: cid, lines, reason: $("#sreason", dlg).value,
-        note: $("#snote", dlg).value.trim() }));
-      if (!r) { sync(); return; }
+        note: $("#snote", dlg).value.trim() }).catch((e) => { unclear = !e.status || e.status >= 500; throw e; }));
+      if (!r) {
+        // wiederholen nur mit genau derselben Auswahl: unter dieser Nummer nähme der Server eine andere nicht mehr an
+        $$(".sq, [data-back], #sqall, #sreason, #snote", dlg).forEach((x) => { x.disabled = unclear; });
+        if (unclear) toast(t("app.storno.retry_hint"), true);
+        sync();
+        return;
+      }
       toast(t(r.printer_ids?.length ? "admin.orders.storno_done_bon" : "admin.orders.storno_done", { amount: chf(r.amount_cents) }));
       refresh();
     });

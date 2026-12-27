@@ -1,6 +1,6 @@
 /* FestPOS – Verwaltung › Geräte & Netz › Reiter «Pi»: Pi im Cluster, Herunterfahren / Neu starten, Zertifikate; eigenes Passwort.
    «Auf 3 Pi erweitern» / «Ersatzkarte vorbereiten»: expand.js (T8). */
-import { $, api, can, esc, fmtDate, forgetLogin, guard, piName } from "./core.js";
+import { $, api, can, esc, fmtDate, forgetLogin, guard, piName, toast } from "./core.js";
 import { inDays, pageHead, refreshTimer, RENDER, showLogin, view } from "./shell.js";
 import { renderDisplay } from "./settings.js";
 import { loadTime, piClock, setTimeChanged, timeActions } from "./clock.js";
@@ -112,6 +112,15 @@ function systemCard(system, cluster, disp) {
       <p class="hint">${th("admin.cardw.open_hint")}</p></div>` : ""}
   </div>`;
 }
+// Kann der Pi die Handhelds bedienen? (app/leitung.py)
+const SERVE_KEY = { ok: "admin.system.serve_ok", ca_missing: "admin.system.serve_ca_missing",
+  ca_differs: "admin.system.serve_ca_differs", srv_differs: "admin.system.serve_srv_differs" };
+// Knopf «Leitung abgeben»: Leitung, Drucken und VIP an einen anderen bedienbaren Pi
+async function giveLeader() {
+  if (!confirm(t("admin.system.leader_q"))) return;
+  const r = await guard(() => api("POST", "/system/leader"));
+  if (r) { toast(t("admin.system.leader_done", { pi: piName(r.to) })); RENDER.system(); }
+}
 // Unterseite eines Pi: Zustand, Bildschirm (nur Admin), neu starten / herunterfahren (ab Festleitung)
 function piPage(n, system) {
   const i = n.info || {}, lead = can("system"), adm = can("admin"), c = piClock(n.id);
@@ -127,19 +136,23 @@ function piPage(n, system) {
         ${row("admin.system.model", esc(i.model || "–"))}${row("admin.system.os", esc([i.os, i.kernel && t("admin.system.kernel", { version: i.kernel })].filter(Boolean).join(" · ") || "–"))}
         ${row("admin.system.version", esc(i.version || "–"))}${row("admin.system.uptime", esc(fmtUptime(i.boot)))}</dl>
       <dl class="pi-kv">${row("admin.system.temp", i.temp != null ? `${esc(i.temp)} °C` : "–")}
-        ${row("admin.system.disk", esc(of(i.disk_free, i.disk_total)))}${row("admin.system.ram", esc(of(i.ram_free, i.ram_total)) + (i.ram_low != null ? ` <span class="hint">· ${th("admin.system.ram_low", {
+        ${row(i.card_total ? "admin.system.disk_data" : "admin.system.disk", esc(of(i.disk_free, i.disk_total)))}
+        ${i.card_total ? row("admin.system.disk_card", esc(of(i.card_free, i.card_total))) : ""}${row("admin.system.ram", esc(of(i.ram_free, i.ram_total)) + (i.ram_low != null ? ` <span class="hint">· ${th("admin.system.ram_low", {
           free: fmtBytes(i.ram_low), time: I18n.fmtTime(i.ram_low_at * 1000, { weekday: "short", hour: "2-digit", minute: "2-digit" }) })}</span>` : ""))}
         ${row("admin.system.services", svcCell(n))}
         ${c ? row("admin.time.c_time", `${c.time} <span class="status ${c.bad ? "bad" : "ok"}">${c.diff}</span> · ${c.start} · ${c.zone}`) : ""}
         ${c ? row("admin.time.c_battery", c.battery) : ""}${row("admin.system.backup", bak ? esc(bak) : null)}
-        ${hardenRows(i.harden, row)}</dl></div>${hardenBox(n, many)}
+        ${hardenRows(i.harden, row)}${row("admin.system.serve", n.serve ? `<span class="status ${n.serve === "ok" ? "ok" : "bad"}">${th(SERVE_KEY[n.serve] || "admin.system.serve_ok")}</span>` : null)}</dl></div>${hardenBox(n, many)}
       ${n.screen_ram_low ? `<div class="warnbox"><p>${th("admin.display.ram_warn")}</p></div>` : ""}</div>
     ${adm ? `<div class="card" id="dispcard"><h3>${th("admin.display.title_one")}</h3>
       <div id="disp-body" class="hint">${th("admin.common.loading")}</div></div>` : ""}
     ${lead ? `<div class="card"><h3>${th("admin.system.power_title")}</h3><div class="form">
       <button class="btn" data-power="reboot" data-node="${esc(many ? n.id : "all")}">${th("admin.system.reboot_one", { node: piName(n.id) })}</button>
       <button class="btn danger" data-power="poweroff" data-node="${esc(many ? n.id : "all")}">${th("admin.system.poweroff_one", { node: piName(n.id) })}</button></div>
-      <p class="hint">${th(many ? "admin.system.one_hint" : "admin.system.hint")}</p></div>` : ""}`;
+      <p class="hint">${th(many ? "admin.system.one_hint" : "admin.system.hint")}</p>
+      ${many && n.leader && n.here ? `<div class="form"><button type="button" class="btn" id="leader-go">${th("admin.system.leader_give")}</button></div>
+        <p class="hint">${th("admin.system.leader_hint")}</p>` : ""}
+      ${many && n.leader && !n.here ? `<p class="hint">${th("admin.system.leader_elsewhere")}</p>` : ""}</div>` : ""}`;
 }
 export function openPower(action, node) {
   const nodes = SYSTEM?.nodes || [];
@@ -258,6 +271,7 @@ RENDER.system = async () => {
   if (one) {                                           // Unterseite eines Pi
     $("#main").innerHTML = piPage(one, system);
     $("[data-pi-back]").addEventListener("click", () => { OPEN_PI = null; RENDER.system(); scrollTo(0, 0); });
+    $("#leader-go")?.addEventListener("click", giveLeader);
     if (adm) renderDisplay(one.id);
     return;
   }

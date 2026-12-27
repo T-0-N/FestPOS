@@ -494,6 +494,8 @@ def apply(store: Store, plan: ImportPlan) -> dict:
                              "color": ("color", "?"), "stock": ("stock", "?"), "stock_warn": ("stock_warn", "?"),
                              "soldout": ("soldout", "?"), "allergens": ("allergens", "?"), "min_age": ("min_age", "?")}[k]
                 sets.append(f"{col}={expr}")
+                if k == "stock" and v is not None:          # eigene Restmenge: zählt nicht mehr aus einem Vorrat
+                    sets.append("pool_id=NULL, pool_use=NULL")
                 params.append(int(v) if isinstance(v, bool) else v)
             stmts.append((f"UPDATE products SET {', '.join(sets)} WHERE id=?", (*params, r.product_id)))
     stmts += [("UPDATE products SET active=0 WHERE id=?", (r.product_id,)) for r in plan.deactivate]

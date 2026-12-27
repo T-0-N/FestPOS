@@ -52,11 +52,12 @@ async function askHistory(ids) {
     // die Zeitgrenze von api() endet mit den Kopfzeilen – auch das Lesen der Antwort begrenzen, sonst blockierte eine
     // hängende Antwort die Warteschlange (CodeRabbit zu PR 81)
     const late = new Promise((_, no) => setTimeout(() => no(new Error("timeout")), wait));
-    const states = (await Promise.race([r.json(), late])).states || {}, now = Date.now();
+    const j = await Promise.race([r.json(), late]), states = j.states || {}, now = Date.now();
     for (const h of history_) {
       const st = states[h.id];
       if (!st || h.status !== "sent") continue;
       h.srv = st;
+      if (j.tables?.[h.id]) h.table = j.tables[h.id];   // Tisch gewechselt (tabs.js) – auch von einem anderen Handheld
       if (st !== "gone") delete h.goneAt;
       else if (!h.goneAt) h.goneAt = now;
     }
@@ -125,11 +126,24 @@ function saveDevName() {
 // ausverkauft); lange drücken oder «Stück» = Restmenge eingeben (Punkt 5)
 function soldoutBody() {
   if (S.stockEdit) return stockEditBody();
-  const list = [...products()].sort((a, b) => catSort(a.category_id) - catSort(b.category_id));
+  const list = [...products()].sort((a, b) => catSort(a.category_id) - catSort(b.category_id)), vs = pools();
+  const until = S.boot?.stock_more?.until || {}, soon = new Set(S.boot?.stock_more?.soon || []);
+  const color = (p) => p?.color || catColor(p?.category_id);
+  // mit Uhrzeit («noch 64 · bis ca. 21:50»): zweite Zeile unter dem Namen, sonst rechts wie bisher
+  const state = (left, time, warn) => (time ? `<small${warn ? ' class="soon"' : ""}>${th("app.stock.left_until", { left, time })}</small>`
+    : `<small${warn ? ' class="soon"' : ""}>${th("app.stock.tag_left", { count: left })}</small>`);
+  const prodState = (p) => (soldOut(p) ? `<small>${th("app.stock.tag_soldout")}</small>` : p.stock != null ? state(p.stock, until[p.id], stockLow(p) || soon.has(p.id))
+    : poolOf(p) ? `<small>${th("app.stock.from_pool", { count: poolLeft(p) })}</small>` : `<small>${th("app.stock.available")}</small>`);
   return `<h2>${th("app.stock.title")}</h2><p class="muted small">${th("app.stock.hint")}</p>
-    <div class="soldlist">${list.map((p) => `<div class="soldrow-w"><button class="soldrow" data-act="soldout-toggle" data-id="${p.id}" aria-pressed="${soldOut(p)}" style="--c:${p.color || catColor(p.category_id)}">
-      <span>${esc(p.name)}</span><small>${soldOut(p) ? th("app.stock.tag_soldout") : p.stock != null ? th("app.stock.tag_left", { count: p.stock }) : th("app.stock.available")}</small></button>
-      <button class="soldqty" data-act="stock-edit" data-id="${p.id}" aria-label="${th("app.stock.qty_for", { name: p.name })}">${th("app.stock.qty_btn")}</button></div>`).join("")
+    ${vs.length ? `<h3 class="sold-h">${th("app.stock.pools")}</h3><div class="soldlist">${vs.map((v) => `<div class="soldrow-w">
+      <button class="soldrow${v.until ? " two" : ""}" data-act="pool-edit" data-id="${v.id}" style="--c:${color(products().find((p) => p.pool_id === v.id))}">
+        <span>${esc(v.name)}</span>${state(unitText(v.left, v.unit), v.until, v.low)}</button>
+      ${v.refill ? `<button class="soldqty" data-act="pool-fill" data-id="${v.id}">+ ${esc(unitText(v.refill, v.unit))}</button>`
+        : `<button class="soldqty" data-act="pool-edit" data-id="${v.id}">${th("app.stock.pool_btn")}</button>`}</div>`).join("")}</div>
+    <h3 class="sold-h">${th("app.stock.products")}</h3>` : ""}
+    <div class="soldlist">${list.map((p) => `<div class="soldrow-w"><button class="soldrow${until[p.id] && !soldOut(p) ? " two" : ""}" data-act="soldout-toggle" data-id="${p.id}" aria-pressed="${soldOut(p)}" style="--c:${color(p)}">
+      <span>${esc(p.name)}</span>${prodState(p)}</button>
+      ${poolOf(p) ? "" : `<button class="soldqty" data-act="stock-edit" data-id="${p.id}" aria-label="${th("app.stock.qty_for", { name: p.name })}">${th("app.stock.qty_btn")}</button>`}</div>`).join("")
       || `<p class="empty">${th("app.settings.no_pricelist")}</p>`}</div>
     <div class="actions"><button class="alt" data-act="settings">${th("app.common.back")}</button></div>`;
 }
@@ -139,12 +153,56 @@ function refreshSoldout() { const el = $("#soldoutsheet"); if (el) el.innerHTML 
 function openStockEdit(id) {
   const p = productById(id);
   if (!p) return;
+  if (poolOf(p)) { openPoolEdit(p.pool_id); return; }             // lange drücken: Menge steht beim Vorrat
   S.stockEdit = { id, v: soldOut(p) ? 0 : p.stock ?? "" };
   if (!$("#soldoutsheet")) openSheet('<div id="soldoutsheet"></div>');
   refreshSoldout();
   $("#stockin")?.focus();
 }
+// Gemeinsamer Vorrat (app/pools.py): Menge richtigstellen oder auffüllen (mit Rückfrage – ein neues Fass zählt dazu)
+function openPoolEdit(id) {
+  const v = poolById(id);
+  if (!v) return;
+  S.stockEdit = { pool: id, v: v.left };
+  if (!$("#soldoutsheet")) openSheet('<div id="soldoutsheet"></div>');
+  refreshSoldout();
+}
+function openPoolFill(id) {
+  const v = poolById(id);
+  if (!v?.refill) return;
+  S.stockEdit = { pool: id, fill: v.refill, key: uuid() };        // gleiche Nummer bei Wiederholung: zählt nur einmal
+  refreshSoldout();
+}
+function poolFillBody() {
+  const E = S.stockEdit, v = poolById(E.pool);
+  if (!v) return "";
+  const add = unitText(E.fill, v.unit), sum = Math.round((v.left + E.fill) * 1000) / 1000;
+  return `<h2>${esc(v.name)}</h2><p>${th("app.stock.fill_ask", { add, left: unitText(v.left, v.unit), sum: unitText(sum, v.unit) })}</p>
+    <div class="actions"><button class="go" data-act="pool-fill-ok">${th("app.stock.fill_ok", { add })}</button>
+      <button class="alt" data-act="stock-back">${th("app.common.back")}</button></div>`;
+}
+async function savePool(what) {
+  const E = S.stockEdit, v = E?.pool && poolById(E.pool), sent = E?.v;
+  if (!v || soldBusy) return;
+  soldBusy = true;
+  try {
+    const r = await api(`/api/phone/pools/${v.id}/${what}`, { method: "POST",
+      body: JSON.stringify(what === "fill" ? { key: E.key, add: E.fill } : { left: +E.v }) });
+    let j = {};
+    try { j = await r.json(); } catch { /* egal */ }
+    if (!r.ok) { toast(typeof j.detail === "string" ? j.detail : t("app.net.error_status", { status: r.status }), true); return; }
+    if (S.stockEdit === E && E.v === sent) S.stockEdit = null;
+    applyStock(j);
+    if (!S.stockEdit) refreshSoldout();                // inzwischen anderes offen oder weitergetippt: Feld behalten
+    buzz(15);
+    const now = poolById(v.id);
+    if (now) toast(t("app.stock.qty_saved", { name: now.name, count: unitText(now.left, now.unit) }));
+  } catch { toast(t("app.stock.offline"), true); }
+  finally { soldBusy = false; }
+}
 function stockEditBody() {
+  if (S.stockEdit.fill) return poolFillBody();
+  if (S.stockEdit.pool) return poolEditBody();
   const E = S.stockEdit, p = productById(E.id), v = E.v === "" ? null : +E.v, ok = v != null && v >= 0;
   return `<h2>${esc(p?.name || "")}</h2><p class="muted small">${th("app.stock.qty_hint")}</p>
     <div class="qty stockq"><button data-act="stock-q" data-d="-1" aria-label="${th("app.common.less")}" ${!v ? "disabled" : ""}>${ICON.minus}</button>
@@ -156,10 +214,22 @@ function stockEditBody() {
       ${p?.stock != null || soldOut(p) ? `<button class="alt" data-act="stock-none">${th("app.stock.qty_none")}</button>` : ""}
       <button class="alt" data-act="stock-back">${th("app.common.back")}</button></div>`;
 }
+function poolEditBody() {
+  const E = S.stockEdit, v = poolById(E.pool), ok = E.v !== "" && +E.v >= 0;
+  if (!v) return "";
+  return `<h2>${esc(v.name)}</h2><p class="muted small">${th("app.stock.pool_hint")}</p>
+    <div class="qty stockq"><button data-act="stock-q" data-d="-1" aria-label="${th("app.common.less")}" ${+E.v ? "" : "disabled"}>${ICON.minus}</button>
+      <input id="stockin" type="number" inputmode="decimal" step="any" min="0" max="99999" value="${esc(String(E.v))}" aria-label="${th("app.stock.pool_label")}" enterkeyhint="done">
+      <button data-act="stock-q" data-d="1" aria-label="${th("app.common.more")}">${ICON.plus}</button></div>
+    <div class="actions">
+      <button class="go" data-act="stock-save" ${ok ? "" : "disabled"}>${ok ? th("app.stock.pool_save", { left: unitText(+E.v, v.unit) }) : th("app.stock.pool_enter")}</button>
+      <button class="alt" data-act="stock-back">${th("app.common.back")}</button></div>`;
+}
 function stockInput() {
   const el = $("#stockin");
   if (!el || !S.stockEdit) return;
-  S.stockEdit.v = el.value === "" ? "" : Math.max(0, Math.min(99999, Math.floor(+el.value) || 0));
+  const n = Math.max(0, Math.min(99999, +el.value || 0));       // Vorrat: auch 4.2 l, Restmenge: ganze Stück
+  S.stockEdit.v = el.value === "" ? "" : S.stockEdit.pool ? Math.round(n * 1000) / 1000 : Math.floor(n);
   const btns = $("#soldoutsheet .actions");
   const fresh = document.createElement("div");
   fresh.innerHTML = stockEditBody();

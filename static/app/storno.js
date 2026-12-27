@@ -29,7 +29,7 @@ function tabStornoData(d) {
   const paid = {};
   d.payments.filter((p) => !p.undone_at).forEach((p) => Object.entries(p.items || {}).forEach(([k, q]) => { paid[k] = (paid[k] || 0) + q; }));
   return { closed: !!d.closed_at, tab: d, items: d.items.map((i) => ({ line_no: i.id, product_id: i.pid, name: i.name, options: i.opt, note: "",
-    price_cents: i.price, qty: i.qty + (i.cancelled || 0), cancelled: i.cancelled || 0, paid: Math.min(i.qty, paid[i.id] || 0) })) };
+    price_cents: i.price, qty: i.qty + (i.cancelled || 0), cancelled: i.cancelled || 0, counted: i.counted, paid: Math.min(i.qty, paid[i.id] || 0) })) };
 }
 // Stand des Tisches in die Kasse übernehmen (nach dem Storno oder wenn inzwischen anderswo storniert wurde)
 // asOf: wann der Stand d beim Server angefragt wurde. Eine Zahlung, die erst danach bestätigt wurde, fehlt darin noch –
@@ -97,12 +97,14 @@ async function openStorno() {
       if (S.view === "pay") VIEWS.pay();
     }
   }
-  S.storno = { id: h.id, tab: h.tab, uuid: uuid(), d, sel: {}, reason: null, note: "", busy: false };
+  S.storno = { id: h.id, tab: h.tab, uuid: uuid(), d, sel: {}, back: {}, reason: null, note: "", busy: false, sent: null };
   refreshStorno();
 }
 const stornoLeft = (i) => i.qty - i.cancelled - (i.paid || 0);
-// Gewählte Produkte mit Restmenge: ein Storno bucht sie nicht zurück (die Küche hat vielleicht schon gekocht, stock.py)
-const stornoStock = () => S.storno.d.items.some((i) => (S.storno.sel[i.line_no] || 0) > 0 && productById(i.product_id)?.stock != null);
+// «Ware noch da» (app/pools.py, counted vom Server): nur bei gewählten Positionen mit Restmenge oder Vorrat. Aus = der
+// Bestand bleibt, die Küche hat vielleicht schon gekocht
+const stornoBack = (i) => !!i.counted && (S.storno.sel[i.line_no] || 0) > 0;
+const stornoStock = () => S.storno.d.items.some(stornoBack);
 const stornoSum = () => S.storno.d.items.reduce((s, i) => s + (S.storno.sel[i.line_no] || 0) * i.price_cents, 0);
 function stornoHTML() {
   const E = S.storno, d = E.d, h = S.pay;
@@ -120,18 +122,20 @@ function stornoHTML() {
     ${d.items.map((i) => {
       const left = stornoLeft(i), q = E.sel[i.line_no] || 0, sub = [i.options, i.note].filter(Boolean).join(", ");
       return `<div class="row${left ? "" : " gone"}">
-        <span class="nm">${i.qty}× ${esc(i.name)}${sub ? `<small>${esc(sub)}</small>` : ""}${i.cancelled ? `<small>${th("app.storno.already", { count: i.cancelled })}</small>` : ""}${i.paid ? `<small>${th("app.storno.paid", { count: i.paid })}</small>` : ""}</span>
+        <span class="nm">${i.qty}× ${esc(i.name)}${sub ? `<small>${esc(sub)}</small>` : ""}${i.cancelled ? `<small>${th("app.storno.already", { count: i.cancelled })}</small>` : ""}${i.paid ? `<small>${th("app.storno.paid", { count: i.paid })}</small>` : ""}${stornoBack(i)
+          ? `<button class="chip still" data-act="storno-back" data-l="${i.line_no}" aria-pressed="${!!E.back[i.line_no]}" ${E.sent ? "disabled" : ""}>${E.back[i.line_no] ? "✓ " : ""}${th("app.storno.back")}</button>` : ""}</span>
         ${left ? `<div class="qty">
-          <button data-act="storno-q" data-l="${i.line_no}" data-d="-1" ${q ? "" : "disabled"} aria-label="${th("app.common.less")}">${ICON.minus}</button>
+          <button data-act="storno-q" data-l="${i.line_no}" data-d="-1" ${q && !E.sent ? "" : "disabled"} aria-label="${th("app.common.less")}">${ICON.minus}</button>
           <output>${q}</output>
-          <button data-act="storno-q" data-l="${i.line_no}" data-d="1" ${q < left ? "" : "disabled"} aria-label="${th("app.common.more")}">${ICON.plus}</button>
+          <button data-act="storno-q" data-l="${i.line_no}" data-d="1" ${q < left && !E.sent ? "" : "disabled"} aria-label="${th("app.common.more")}">${ICON.plus}</button>
         </div>` : ""}</div>`;
     }).join("")}
-    <button class="link" data-act="storno-all">${th(all ? "app.storno.none" : "app.storno.all")}</button>
+    ${E.sent ? `<p class="warnnote" id="storno-sent">${th("app.storno.retry_hint")}</p>`
+      : `<button class="link" data-act="storno-all">${th(all ? "app.storno.none" : "app.storno.all")}</button>`}
     ${stornoStock() ? `<p class="muted" id="storno-stock">${th("app.storno.stock_hint")}</p>` : ""}
     <div class="optg${E.reason ? "" : " todo"}"><div class="optg-h">${th("app.storno.reason")}</div>
-      <div class="optg-c">${STORNO_REASONS.map(([v, k]) => `<button class="chip" data-act="storno-reason" data-v="${v}" aria-pressed="${E.reason === v}">${th(k)}</button>`).join("")}</div></div>
-    <label class="field">${th("app.storno.note")}<input id="stornonote" value="${esc(E.note)}" maxlength="80" autocomplete="off" enterkeyhint="done"></label>
+      <div class="optg-c">${STORNO_REASONS.map(([v, k]) => `<button class="chip" data-act="storno-reason" data-v="${v}" aria-pressed="${E.reason === v}" ${E.sent ? "disabled" : ""}>${th(k)}</button>`).join("")}</div></div>
+    <label class="field">${th("app.storno.note")}<input id="stornonote" value="${esc(E.note)}" maxlength="80" autocomplete="off" enterkeyhint="done" ${E.sent ? "disabled" : ""}></label>
     <div class="actions">
       <button class="go danger" data-act="storno-ok" ${sum > 0 && E.reason && !E.busy ? "" : "disabled"}>${
         sum <= 0 ? th("app.storno.pick") : !E.reason ? th("app.storno.pick_reason") : th("app.storno.ok", { cur: cur(), amount: chf(sum) })}</button>
@@ -148,12 +152,19 @@ function refreshStorno() {
 }
 function stornoQty(line, d) {
   const E = S.storno, it = E?.d.items.find((i) => i.line_no === line);
-  if (!it) return;
+  if (!it || E.sent) return;
   E.sel[line] = Math.max(0, Math.min(stornoLeft(it), (E.sel[line] || 0) + d));
   buzz(8);
   refreshStorno();
 }
+function stornoStill(line) {
+  if (!S.storno || S.storno.busy || S.storno.sent) return;
+  S.storno.back[line] = !S.storno.back[line];
+  buzz(8);
+  refreshStorno();
+}
 function stornoAll() {
+  if (S.storno.sent) return;
   const E = S.storno, open = E.d.items.filter((i) => stornoLeft(i) > 0);
   const all = open.every((i) => (E.sel[i.line_no] || 0) === stornoLeft(i));
   E.sel = all ? {} : Object.fromEntries(open.map((i) => [i.line_no, stornoLeft(i)]));
@@ -163,15 +174,18 @@ function stornoAll() {
 async function stornoOk() {
   const E = S.storno;
   if (!E || E.busy || !E.reason) return;
-  const lines = Object.entries(E.sel).filter(([, q]) => q > 0).map(([l, q]) => ({ line_no: +l, qty: q }));
+  const lines = Object.entries(E.sel).filter(([, q]) => q > 0).map(([l, q]) => ({ line_no: +l, qty: q,
+    ...(E.back[l] && E.d.items.some((i) => i.line_no === +l && i.counted) ? { back: true } : {}) }));
   if (!lines.length) return;
   E.busy = true; refreshStorno();
+  // ohne klare Antwort (Netz weg, Serverfehler) kann der Server schon gebucht haben: dann gilt beim Wiederholen genau
+  // das Gleiche – unter derselben Nummer nähme er eine geänderte Auswahl nicht mehr an
   let r = null, msg = t("app.storno.offline");
   const note = E.note.trim().slice(0, 80), asOf = Date.now();
   try {
     r = E.tab
       ? await api(`/api/tabs/${E.tab}/storno`, { method: "POST", timeout: 12000, body: JSON.stringify({
-        client_uuid: E.uuid, lines: lines.map((l) => ({ id: l.line_no, qty: l.qty })), reason: E.reason, note }) })
+        client_uuid: E.uuid, lines: lines.map(({ line_no, ...l }) => ({ id: line_no, ...l })), reason: E.reason, note }) })
       : await api("/api/orders/storno", { method: "POST", timeout: 12000, body: JSON.stringify({
         client_uuid: E.uuid, order_uuid: E.id, lines, reason: E.reason, note }) });
   } catch { r = null; }
@@ -194,6 +208,7 @@ async function stornoOk() {
     if (S.view === "pay") render();
     return;
   }
+  E.sent = !r || r.status >= 500;
   if (r) {
     msg = t("app.net.error_status", { status: r.status });
     try { const j = await r.json(); if (typeof j.detail === "string") msg = j.detail; } catch { /* egal */ }

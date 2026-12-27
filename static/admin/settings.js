@@ -311,6 +311,9 @@ async function renderPhoneSettings(tab) {
         ${th("admin.settings.show_history")}</label>
       <label class="check"><input type="checkbox" class="opt-flag" data-k="show_recent_tables" data-type="bool" data-label="admin.settings.phones" ${s.show_recent_tables !== "0" ? "checked" : ""}>
         ${th("admin.settings.show_recent", { many: w.many })}</label>
+      <label class="check"><input type="checkbox" class="opt-flag" data-k="last_round" data-type="bool" data-label="admin.settings.last_round" ${s.last_round !== "0" ? "checked" : ""}>
+        ${th("admin.settings.last_round")}</label>
+      <p class="hint">${th("admin.settings.last_round_hint")}</p>
       <label class="check"><input type="checkbox" class="opt-flag" data-k="swipe_categories" data-type="bool" data-label="admin.settings.swipe" ${s.swipe_categories !== "0" ? "checked" : ""}>
         ${th("admin.settings.swipe")}</label>
       <label class="check"><input type="checkbox" class="opt-flag" data-k="tutorial_auto" data-type="bool" data-label="admin.settings.tutorial_auto" ${s.tutorial_auto !== "0" ? "checked" : ""}>

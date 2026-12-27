@@ -190,3 +190,34 @@ def test_open_table_nachbuchen_from_einzeln_and_total_after_send(server, browser
     tid = _open_tabs(c)["15"]["id"]
     c.post(f"/api/admin/tabs/{tid}/settle", auth=AUTH, json={"payment": "cash"})
     c.put("/api/admin/settings", auth=AUTH, json={"tab_mode": "now"})
+
+
+def test_offline_as_on_the_emergency_sheet(server, browser):  # noqa: F811
+    """docs/notfallblatt.html: Pi weg, Handheld mit Preisliste – «Nachbuchen ohne Bon» geht trotzdem bis zur Kasse und
+    druckt nichts nach, wenn der Pi zurück ist; eine gewöhnliche Bestellung wartet im Verlauf und druckt dann."""
+    base, c = server
+    c.put("/api/admin/settings", auth=AUTH, json={"tab_mode": "now", "nachbuchen": "all"})
+    def orders():
+        return {o["id"]: o for o in c.get("/api/admin/orders?scope=all", auth=AUTH).json()["orders"]}
+    before = orders()
+    ctx, page, errs = _phone(browser, base)
+    _open_table(page, "8")
+    ctx.set_offline(True)
+    page.locator(".grid .tile").nth(0).click()
+    page.click('[data-act="cart"]')
+    page.click('.sheet [data-act="send"]')                                           # gewohnt gesendet: wartet
+    page.wait_for_selector(".pay-view")
+    page.wait_for_timeout(700)                                                       # Doppeltipp-Schutz der Kasse
+    page.click('.pay-view [data-act="done"]')
+    _type_table(page, "9")
+    page.locator(".grid .tile").nth(1).click()
+    page.click('[data-act="cart"]')
+    page.click('.sheet [data-act="nb-on"]')
+    page.click('.sheet [data-act="send"]')
+    page.wait_for_selector(".pay-view")                                              # Total und Rückgeld wie immer
+    assert orders().keys() == before.keys()
+    ctx.set_offline(False)
+    _until(page, "JSON.parse(localStorage.getItem('festpos.outbox')).length === 0")
+    new = [o for i, o in orders().items() if i not in before]
+    assert sorted((o["table_label"], len(_jobs(c, o["id"]))) for o in new) == [("8", 1), ("9", 0)]     # je genau einmal
+    ctx.close()

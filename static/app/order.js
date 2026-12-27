@@ -19,7 +19,7 @@ function renderOrder() {
   S.slide = 0;
   app.innerHTML = `<section class="view${nbOn() ? " nb-mode" : ""}">
     ${header(esc(tableTitle(S.table)), counterOn() && isPick(S.table) ? { named: true } : { back: true })}
-    <div class="ordhead">${nbBandHTML()}${counterSegHTML()}${depotRowHTML()}
+    <div class="ordhead">${nbBandHTML()}${counterSegHTML()}${depotRowHTML()}${againHTML()}
     ${cs.length ? `<nav class="cats" aria-label="${th("app.order.categories")}"><div class="cat-row">
       ${cs.map((c) => `<button class="cat" style="--c:${c.color}" data-act="cat" data-id="${c.id}" aria-pressed="${c.id === S.cat}">${esc(c.name)}</button>`).join("")}
       ${uncategorized.length ? `<button class="cat" data-act="cat" data-id="none" aria-pressed="${S.cat === "none"}">${th("app.order.other_cat")}</button>` : ""}
@@ -87,10 +87,10 @@ function tileHTML(p) {
   const q = qtyOf(p.id);
   const img = imgMode() !== "none" && p.image_id;
   const out = soldOut(p);
-  return `<button class="tile${q ? " on" : ""}${img ? " has-img" : ""}${out ? " soldout" : ""}" style="--c:${p.color || catColor(p.category_id)}" data-act="add" data-id="${p.id}" data-st="${stockSig(p)}">
+  return `<button class="tile${q ? " on" : ""}${img ? " has-img" : ""}${out ? " soldout" : ""}" style="--c:${p.color || catColor(p.category_id)}" data-act="add" data-id="${p.id}" data-st="${esc(stockSig(p))}">
     <span class="nm">${esc(p.name)}${hasInfo(p) ? ` <i class="infotag" title="${th("app.info.tile")}">i</i>` : ""}</span>
     ${allowedOf(p).length === 1 && isLater(allowedOf(p)[0]) ? `<span class="whentag">⏱ ${esc(allowedOf(p)[0])}</span>` : ""}
-    ${out ? `<span class="stocktag out">${th("app.stock.tag_soldout")}</span>` : stockLow(p) ? `<span class="stocktag">${th("app.stock.tag_left", { count: p.stock })}</span>` : ""}
+    ${out ? `<span class="stocktag out">${th("app.stock.tag_soldout")}</span>` : stockTag(p) ? `<span class="stocktag">${esc(stockTag(p))}</span>` : ""}
     ${S.boot?.menus?.includes(p.id) ? `<span class="menutag">${th("app.menu.tag")}</span>` : ""}${depotTagHTML(p)}
     ${p.promo != null && p.base_price_cents !== p.price_cents ? `<span class="promotag">${esc(p.promo || t("app.order.promo"))}</span>` : ""}
     <span class="pr">${p.promo != null && p.base_price_cents > p.price_cents ? `<s>${chf(p.base_price_cents)}</s> ` : ""}${p.by_weight ? th("app.weight.tile", { price: chf(p.price_cents) }) : chf(p.price_cents)}${configurable(p) ? `<i class="optico${needsOpts(p) || needsWhen(p) ? " req" : ""}" title="${th("app.order.opts_hint")}">${ICON.opts}</i>` : ""}</span>
@@ -98,6 +98,61 @@ function tileHTML(p) {
     <span class="q">${q}</span>
     <span class="minus" data-act="sub" data-id="${p.id}" role="button" aria-label="${th("app.order.one_less")}">${ICON.minus}</span>
   </button>`;
+}
+
+// ---------- «Letzte Runde nochmals» (Verwaltung › Kasse & App › Bestell-App): bei leerem Warenkorb die letzte Bestellung
+// dieses Handhelds an diesem Tisch anbieten. Füllt nur den Warenkorb, gesendet wird wie immer – geht darum auch offline.
+const ROUND_MAX = 4 * 3600 * 1000;                    // älter: wohl andere Gäste
+function lastRound() {
+  if (!S.boot?.last_round || S.tour || nbOn() || !S.table || isPick(S.table) || TK_TABLE.test(S.table)) return null;
+  const tbl = String(S.table).toLowerCase(), now = Date.now();
+  for (const h of history_) {                         // neueste zuerst
+    if (String(h.table).toLowerCase() !== tbl || !!h.test !== !!S.test || h.nb || h.status === "rejected" || !h.round) continue;
+    if (now - h.ts > ROUND_MAX) return null;
+    if (h.srv === "gone" || h.srv === "storno") continue;
+    // Tisch seither abgerechnet (offene Tische): die Gäste sind gegangen
+    if (h.srv === "tab_done" || h.srv === "closed") return null;
+    if (h.tabMode && tabsOn() && h.status === "sent" && (TABS.got || 0) > h.ts && !tabFor(S.table)?.order_ids.includes(h.order_id)) return null;
+    const lines = h.round.map((l, i) => ({ ...l, name: h.items[i].name, q: h.items[i].qty - (h.cut?.[h.items[i].id] || 0) }))
+      .filter((l) => l.q > 0);                        // Storniertes nicht nochmals
+    if (lines.length) return { ts: h.ts, lines };
+  }
+  return null;
+}
+function againHTML() {
+  const r = cartCount() ? null : lastRound();
+  if (!r) return "";
+  return `<div class="again" id="again"><div><small>${th("app.again.title", { time: I18n.fmtTime(r.ts) })}</small>
+    <b>${r.lines.map((l) => `${l.q}× ${esc(l.name)}`).join(" · ")}</b></div>
+    <button data-act="again">${th("app.again.button")}</button></div>`;
+}
+// Optionen von damals: gibt es sie noch, und ist gewählt, was heute Pflicht ist?
+function roundFits(p, l) {
+  if (!p || p.by_weight || l.w || needsWhen(p)) return false;   // Gewicht und Pflicht-Lieferzeit jedes Mal neu
+  const o = optsOf(p), sets = o.groups.map((g, gi) => g.choices.map((c) => optLabel(o, gi, c)));
+  return l.opts.every((x) => sets.some((s) => s.includes(x))) && (!l.note || o.free)
+    && o.groups.every((g, gi) => !g.required || l.opts.some((x) => sets[gi].includes(x)))
+    && o.groups.every((g, gi) => g.multi || l.opts.filter((x) => sets[gi].includes(x)).length <= 1);
+}
+function takeRound() {
+  const r = lastRound();
+  if (!r || cartCount()) return;
+  let missing = 0;
+  for (const l of r.lines) {
+    const p = productById(l.pid);
+    if (!roundFits(p, l)) { missing += l.q; continue; }
+    const when = defaultWhenOf(p), key = lineKey(p.id, l.opts, l.note, when);
+    const c = S.cart[key] || { pid: p.id, q: 0, opts: l.opts, note: l.note, when: isLater(when) ? when : null };
+    c.q = Math.min(999, c.q + l.q);
+    S.cart[key] = c;
+  }
+  S.check = null;
+  const adjusted = autoAdjust();                      // Ausverkauftes weg, Mengen auf die Restmenge (speichert)
+  S.check = adjusted ? { problems: [], adjusted } : null;
+  buzz(20);
+  render();
+  const parts = [adjusted ? t("app.check.adjusted_toast", { text: adjusted }) : "", missing ? t("app.again.missing", { count: missing }) : ""].filter(Boolean);
+  toast(parts.length ? parts.join(" ") : t("app.again.done"), !!parts.length);
 }
 
 function updateTile(id) {
@@ -116,6 +171,8 @@ function updateBar() {
   cnt.textContent = n ? t("app.cart.show_n", { count: n }) : t("app.cart.nothing");
   tot.textContent = `${cur()} ${chf(cartTotal())}`;
   snd.disabled = n === 0;
+  const ag = $("#again");                           // bleibt stehen (sonst springen die Kacheln unter dem Finger), aber gesperrt
+  if (ag) { ag.classList.toggle("off", n > 0); $("button", ag).disabled = n > 0; }
 }
 // Menge einer Position ändern (key) – ohne key: Produkt ohne Optionen bzw. zuletzt hinzugefügte Position
 function changeQty(pid, d, key = null) {

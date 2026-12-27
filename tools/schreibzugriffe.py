@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -28,15 +26,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tests.conftest import RQLITED, RqliteNode, free_port, wait_for  # noqa: E402  (setzt auch die Testumgebung)
+from tests.conftest import RQLITED, wait_for  # noqa: E402  (setzt auch die Testumgebung)
 from tests.fake_printer import FakePrinter  # noqa: E402
-from tests.tls_util import make_certs  # noqa: E402
+from tests.pi_cluster import AUTH, NODES, PiCluster  # noqa: E402
 
 import httpx2 as httpx  # noqa: E402
 
-NODES = ("a", "b", "c")
-PASSWORD = "geheim"
-AUTH = ("admin", PASSWORD)
 KEYS = "key='printer_state' OR key LIKE 'node_info.%' OR key LIKE 'display_status.%'"
 
 
@@ -144,36 +139,12 @@ def main() -> int:
     if not Path(RQLITED).exists():
         print("rqlited fehlt (tools/setup-dev.sh)")
         return 2
-    for k in ("NO_PROXY", "no_proxy"):                  # die «Pi» nie über einen Proxy (auch nicht die Apps)
-        os.environ[k] = ",".join(x for x in (os.environ.get(k), "127.0.0.1,127.0.0.2,127.0.0.3") if x)
     tmp = Path(tempfile.mkdtemp(prefix="festpos-schreib-"))
-    ca, cert, key = make_certs(tmp)
-    ports = [(free_port(), free_port()) for _ in NODES]
-    join = [f"127.0.0.1:{r}" for _, r in ports]
-    rq_nodes = [RqliteNode(n, tmp / n, h, r, join) for n, (h, r) in zip(NODES, ports)]
-    apps: list[subprocess.Popen] = []
+    pi = PiCluster(tmp)
+    rq_nodes = pi.rq
     try:
-        rq_nodes[0].start(found=True)
-        wait_for(rq_nodes[0].store().is_leader, 15, "Gründer wird Leader")
-        for nd in rq_nodes[1:]:
-            nd.start()
-        wait_for(lambda: all(x["reachable"] for x in rq_nodes[0].store().cluster_info()["nodes"].values()) and
-                 len(rq_nodes[0].store().cluster_info()["nodes"]) == 3, 30, "Cluster komplett")
-        web = free_port()
-        peers = ",".join(f"https://127.0.0.{i}:{web}" for i in (1, 2, 3))
-        for i, (n, nd) in enumerate(zip(NODES, rq_nodes), start=1):
-            env = {**os.environ, "FESTPOS_DB": f"rqlite://127.0.0.1:{nd.http_port}", "FESTPOS_NODE": n,
-                   "NODE_IP": f"127.0.0.{i}", "FESTPOS_PEERS": peers, "FESTPOS_CA": str(ca),
-                   "FESTPOS_CLUSTER_SECRET": "messung-gemeinsam", "FESTPOS_ADMIN_PASSWORD": PASSWORD,
-                   "FESTPOS_STATIC": str(ROOT / "static"), "FESTPOS_DATA": str(tmp), "FESTPOS_TLS_KEY": str(key)}
-            apps.append(subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", f"127.0.0.{i}",
-                                          "--port", str(web), "--ssl-certfile", str(cert), "--ssl-keyfile", str(key),
-                                          "--log-level", "warning"], cwd=ROOT, env=env,
-                                         stdout=open(tmp / f"app-{n}.log", "wb"), stderr=subprocess.STDOUT))
-        clients = {n: httpx.Client(base_url=f"https://127.0.0.{i}:{web}", verify=str(ca), timeout=10, trust_env=False)
-                   for i, n in enumerate(NODES, start=1)}
-        for c in clients.values():
-            wait_for(lambda c=c: c.get("/api/health").json().get("ready"), 60, "App bereit")
+        pi.start()
+        clients = dict(zip(NODES, pi.clients))
         printer = Printer()
         a = clients["a"]
         for nm in ("Getränkeausgabe", "Küche"):
@@ -194,15 +165,7 @@ def main() -> int:
         ok = paper_check(printer, clients)
         return 0 if ok else 1
     finally:
-        for p in apps:
-            p.terminate()
-        for p in apps:
-            try:
-                p.wait(10)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        for nd in rq_nodes:
-            nd.stop()
+        pi.stop()
 
 
 if __name__ == "__main__":

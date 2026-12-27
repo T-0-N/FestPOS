@@ -109,7 +109,8 @@ def ready_for(store: Store, cert_name: str | None) -> list[dict]:
     if not on:
         return []
     rows = store.query(
-        f"SELECT d.order_id, d.station_id, o.table_label, o.pickup_no, o.counter, p.name FROM kds_done d JOIN orders o ON o.id=d.order_id "
+        f"SELECT d.order_id, d.station_id, {lb.TABLE_SQL} AS table_label, o.pickup_no, o.counter, p.name "
+        "FROM kds_done d JOIN orders o ON o.id=d.order_id "
         f"JOIN printers p ON p.id=d.station_id WHERE o.device_cert=? AND d.done_at>=? "
         f"AND d.station_id IN ({','.join('?' * len(on))}) ORDER BY d.done_at", (cert_name, _since(READY_NOTIFY_MIN / 60), *on))
     return [{"id": f"{r['order_id']}:{r['station_id']}", "table": r["table_label"], "pickup": r["pickup_no"],
@@ -131,7 +132,8 @@ def board(store: Store, station: int) -> dict:
     test_print = store.setting("test_print", "0") == "1"
     since = _since(WINDOW_H)
     items = store.query(
-        "SELECT i.id, i.order_id, i.qty, i.name, i.options, i.note, i.delivery, i.line_no, o.table_label, o.pickup_no, o.counter, o.created_at, "
+        f"SELECT i.id, i.order_id, i.qty, i.name, i.options, i.note, i.delivery, i.line_no, {lb.TABLE_SQL} AS table_label, "
+        "o.pickup_no, o.counter, o.created_at, "
         "o.test, o.device, o.device_cert, COALESCE((SELECT SUM(ci.qty) FROM cancellation_items ci WHERE ci.item_id=i.id), 0) "
         "AS gone, EXISTS (SELECT 1 FROM kds_item_done x WHERE x.item_id=i.id) AS ok "
         "FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.printer_id=? AND o.created_at>=? "
@@ -153,7 +155,8 @@ def board(store: Store, station: int) -> dict:
         if not it["ok"]:                                 # E8: offene Mengen pro Produkt (abgehakte zählen nicht)
             summary[it["name"]] += left
     # Abholanzeige: gleiche Regeln wie die Karten (keine Übung ohne Testdruck, nichts Nachgebuchtes, nur diese Station)
-    ready = store.query("SELECT d.order_id, d.done_at, o.table_label, o.pickup_no, o.counter FROM kds_done d JOIN orders o ON o.id=d.order_id "
+    ready = store.query(f"SELECT d.order_id, d.done_at, {lb.TABLE_SQL} AS table_label, o.pickup_no, o.counter "
+                        "FROM kds_done d JOIN orders o ON o.id=d.order_id "
                         "WHERE d.station_id=? AND d.done_at>=? AND o.no_print=0 AND (o.test=0 OR ?) "
                         "AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.printer_id=d.station_id AND i.qty > "
                         "COALESCE((SELECT SUM(ci.qty) FROM cancellation_items ci WHERE ci.item_id=i.id), 0)) "

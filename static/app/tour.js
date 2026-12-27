@@ -10,7 +10,7 @@
 function tourSteps() {
   const w = W(), c0 = cats()[0]?.id, inFirst = (p) => cats().length === 0 || p.category_id === c0;
   const catOf = (p) => p.category_id ?? (cats().length ? "none" : null);
-  const stockP = products().find((p) => soldOut(p) || stockLow(p));
+  const stockP = products().find((p) => soldOut(p) || stockTag(p));
   const whenP = times().length > 1 && products().find((p) => allowedOf(p).length > 0);
   const askTest = testCfg().enabled && !S.test;
   return [

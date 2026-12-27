@@ -2,7 +2,7 @@
 "use strict";
 
 // ------------------------------------------------------------------ Eingaben (ein Listener für alles)
-const VIEWS = { table: renderTable, order: renderOrder, pay: renderPay, history: renderHistory, tickets: renderTickets };
+const VIEWS = { table: renderTable, order: renderOrder, pay: renderPay, history: renderHistory, tickets: renderTickets, move: renderMove };
 let swipeAt = 0;
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
@@ -46,6 +46,11 @@ document.addEventListener("click", (e) => {
     case "tab-order": tabOrder(b.dataset.t); break;                       // offener Tisch: weiter bestellen
     case "tab-pay": openTabPay(+b.dataset.id); break;
     case "tab-pay-table": openTabPayFor(b.dataset.t); break;
+    case "tab-move": openMove(+b.dataset.id); break;                      // Tisch wechseln, zusammenlegen (tabs.js)
+    case "mv-digit": moveDigit(b.dataset.d); break;
+    case "mv-pick": moveInput(b.dataset.t); break;
+    case "mv-go": moveGo({ force: !!b.dataset.force, merge: b.dataset.merge ? +b.dataset.merge : null }); break;
+    case "again": takeRound(); break;                                     // «Letzte Runde nochmals» (order.js)
     case "table-force": closeSheet(); setTable(b.dataset.t, true); break;
     case "table-retry": closeSheet(); S.input = ""; if (S.view === "table") refreshTableInput(); break;
     case "zoom": setZoom(+b.dataset.z); break;
@@ -199,6 +204,7 @@ document.addEventListener("click", (e) => {
     case "storno": openStorno(); break;
     case "storno-q": stornoQty(+b.dataset.l, +b.dataset.d); break;
     case "storno-all": stornoAll(); break;
+    case "storno-back": stornoStill(+b.dataset.l); break;
     case "storno-reason": if (S.storno) { S.storno.reason = b.dataset.v; buzz(8); refreshStorno(); } break;
     case "storno-ok": stornoOk(); break;
     // Einstellungen
@@ -213,11 +219,14 @@ document.addEventListener("click", (e) => {
     case "ready-ok": readyOk(b.dataset.ids || ""); break;            // T65 E11: «fertig» gesehen
     case "soldout-toggle": toggleSoldout(id); break;
     case "stock-edit": openStockEdit(id); break;
-    case "stock-q": if (S.stockEdit) { S.stockEdit.v = Math.max(0, (+S.stockEdit.v || 0) + +b.dataset.d); buzz(8); refreshSoldout(); } break;
+    case "stock-q": if (S.stockEdit) { S.stockEdit.v = Math.max(0, Math.round(((+S.stockEdit.v || 0) + +b.dataset.d) * 1000) / 1000); buzz(8); refreshSoldout(); } break;
     case "stock-set": if (S.stockEdit) { S.stockEdit.v = +b.dataset.v; buzz(8); refreshSoldout(); } break;
-    case "stock-save": if (S.stockEdit && S.stockEdit.v !== "") saveStock(+S.stockEdit.v); break;
+    case "stock-save": if (S.stockEdit && S.stockEdit.v !== "") { if (S.stockEdit.pool) savePool("left"); else saveStock(+S.stockEdit.v); } break;
     case "stock-none": saveStock(null); break;
     case "stock-back": S.stockEdit = null; refreshSoldout(); break;
+    case "pool-edit": openPoolEdit(id); break;                       // gemeinsamer Vorrat: Menge richtigstellen
+    case "pool-fill": openPoolFill(id); break;                       // … auffüllen (neues Fass)
+    case "pool-fill-ok": savePool("fill"); break;
     case "settings-more": openSettingsMore(); break;
     case "history": if (historyOn()) { go("history"); checkHistory(); } break;
     // Testmodus
@@ -261,7 +270,7 @@ document.addEventListener("pointerdown", (e) => {
   if (S.tour || S.locked) return;
   const g = S.view === "order" && swipeOn() && e.isPrimary ? e.target.closest(".grid.swipe") : null;
   swipe = g ? { x: e.clientX, y: e.clientY, t0: Date.now(), g, dir: null } : null;
-  const sold = e.target.closest(".soldrow");          // «Ausverkauft melden»: lange drücken = Restmenge eingeben
+  const sold = e.target.closest('.soldrow[data-act="soldout-toggle"]');          // «Ausverkauft melden»: lange drücken = Restmenge eingeben
   if (sold) {
     const sid = +sold.dataset.id;
     longPress = { x: e.clientX, y: e.clientY, fired: false,

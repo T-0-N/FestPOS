@@ -9,6 +9,8 @@ Server (tab_payments), damit ein anderes Handy, die Festleitung und der Tagesabs
   * Bestellen darf jedes Handy an jedem Tisch – die Bestellung kommt auf den offenen Tisch.
   * Abrechnen (Einstellung tab_who): own = nur das Handy, dem der Tisch gehört; own_lead = dazu Handys mit der Rolle
     Festleitung; any = jedes Handy. Die Verwaltung (ab Festleitung) darf immer übergeben, abrechnen und ausbuchen.
+  * Tisch wechseln (move): ein anderer, freier Tisch – oder zusammenlegen, wenn dort schon einer offen ist. Darf, wer
+    abrechnen darf (beim Zusammenlegen beide Tische). Die Bestellung selbst ändert sich nicht (Prüfsumme).
   * Umsatz zählt wie bisher bei der Bestellung; im Tagesabschluss wird die Zahlart der Bestellungen eines Tisches nach
     seinen Zahlungen aufgeteilt (ledger.summarize). Der Tagesabschluss geht erst, wenn kein Tisch mehr offen ist.
 """
@@ -16,12 +18,13 @@ from __future__ import annotations
 
 import json
 import uuid as uuid_mod
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
-from . import devices
+from . import devices, pools
 from . import ledger_base as lb
 from .core import admin, db, rt
 from .i18n import t
@@ -167,7 +170,8 @@ def _public(tab: dict, sums: dict, me: str | None = None) -> dict:
     return {"id": tab["id"], "table": tab["table_label"], "owner_name": tab.get("owner_name") or "",
             "mine": bool(me) and tab.get("owner") == me, "opened_at": tab["opened_at"], "closed_at": tab.get("closed_at"),
             "close_reason": tab.get("close_reason"), "test": bool(tab["test"]),
-            **{k: sums[k] for k in ("orders", "total", "storno", "net", "paid", "tip", "open", "open_cash", "last_at")}}
+            **{k: sums[k] for k in ("orders", "total", "storno", "net", "paid", "tip", "open", "open_cash", "last_at",
+                                 "order_ids")}}   # order_ids: «Letzte Runde» nur vom jetzigen Tisch (static/app/order.js)
 
 
 def open_tabs(store: Store, *, test: bool | None = None, me: str | None = None) -> list[dict]:
@@ -185,9 +189,15 @@ def count_open(store: Store) -> int:
                             "(SELECT tab_id FROM orders WHERE tab_id IS NOT NULL)") or 0)
 
 
-def _merged(store: Store, orders: list[dict]) -> tuple[list[dict], dict[int, list[dict]]]:
+# Reihenfolge der Bestellungen am Tisch: dazugelegte (tab_seq, beim Zusammenlegen) nach den damaligen, vor allen späteren –
+# so behalten die Positionen des Tisches, an den gelegt wurde, ihre Nummern
+_RANK = "(SELECT COALESCE(o.tab_seq, o.id) FROM orders o WHERE o.id=order_items.order_id)"
+
+
+def _merged(store: Store, orders: list[dict], late: set[int] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
     """Positionen aller Bestellungen zusammengefasst (Produkt, Optionen, Preis). Ganz stornierte bleiben mit qty 0 in der
     Liste: die Nummern (id) ändern sich so nie – «Einzeln» bezahlte Stück zeigen auf die Nummer. cancelled = storniert.
+    late: diese Bestellungen kommen nach allen anderen (Stand nach dem Zusammenlegen).
     Zweiter Wert: pro Nummer die Bestellpositionen dahinter (order_id, line_no, left = noch nicht storniert)."""
     oids = [o["id"] for o in orders]
     if not oids:
@@ -200,8 +210,9 @@ def _merged(store: Store, orders: list[dict]) -> tuple[list[dict], dict[int, lis
     merged: dict[tuple, dict] = {}
     parts: dict[int, list[dict]] = {}
     nb = {o["id"] for o in orders if o.get("no_print")}
-    for i in store.query(f"SELECT id, order_id, line_no, product_id, name, price_cents, qty, options FROM order_items "
-                         f"WHERE order_id IN ({marks}) ORDER BY order_id, line_no, id", tuple(oids)):
+    rows = store.query(f"SELECT id, order_id, line_no, product_id, name, price_cents, qty, options FROM order_items "
+                         f"WHERE order_id IN ({marks}) ORDER BY {_RANK}, order_id, line_no, id", tuple(oids))
+    for i in sorted(rows, key=lambda r: r["order_id"] in (late or ())):       # stabil: sonst gleiche Reihenfolge
         gone = min(i["qty"], cancelled.get(i["id"], 0))
         # nachgebucht ohne Bon: eigene Position (in der Kasse markiert); neue Positionen kommen immer hinten dazu,
         # die Nummern der bisherigen (Einzeln bezahlt) bleiben
@@ -223,7 +234,10 @@ def detail(store: Store, tab_id: int, me: str | None = None) -> dict:
     sums = _sums(store, [tab_id])[tab_id]
     orders = store.query("SELECT id, client_uuid, created_at, total_cents, device, device_cert, no_print FROM orders "
                          "WHERE tab_id=? ORDER BY id", (tab_id,))
-    items, _ = _merged(store, orders)
+    items, parts = _merged(store, orders)
+    stocked = pools.returnable(store, [o["id"] for o in orders])   # Storno: hier «Ware noch da» anbieten
+    for i in items:
+        i["counted"] = any(p["left"] > 0 and (p["order_id"], p["line_no"]) in stocked for p in parts[i["id"]])
     pays = store.query("SELECT key, amount_cents, payment, tip_cents, part, items, by_device, by_user, created_at, undone_at "
                        "FROM tab_payments WHERE tab_id=? ORDER BY id", (tab_id,))
     for p in pays:
@@ -393,6 +407,126 @@ def transfer(store: Store, *, tab_id: int, owner: str, owner_name: str, by: str,
         raise TabError(t("err.tab.changed"), 409)
 
 
+MOVE_BON_MIN = 120                     # Tischwechsel: Bon nur an Stationen mit Bons aus so vielen Minuten
+
+
+def _move_bon(store: Store, tab: dict, new: str, ts: str) -> list[Stmt]:
+    """Kurzer Bon «Tisch 12 -> 18» an jede Station mit neueren Bons dieses Tisches – ausser am Monitor schon alles fertig.
+    Muss im Batch direkt nach dem Protokoll stehen: nur wenn der Wechsel wirklich geschah (changes())."""
+    if store.setting("tab_move_bon", "1") != "1":
+        return []
+    since = (datetime.fromisoformat(ts) - timedelta(minutes=MOVE_BON_MIN)).isoformat(timespec="seconds")
+    recent = ("o.tab_id=? AND o.created_at>=? AND j.kind IN ('table','single') AND j.status<>'cancelled' AND NOT EXISTS "
+              "(SELECT 1 FROM kds_done d WHERE d.order_id=j.order_id AND d.station_id=j.station_id)")
+    oids: dict[int, list[int]] = {}
+    for r in store.query("SELECT DISTINCT j.station_id AS s, j.order_id AS o FROM print_jobs j JOIN orders o ON "
+                         f"o.id=j.order_id WHERE {recent} ORDER BY j.order_id", (tab["id"], since)):
+        oids.setdefault(r["s"], []).append(r["o"])
+    if not oids:
+        return []
+    rows = [(ids[-1], st, st, json.dumps({"from": tab["table_label"], "to": new, "orders": ids}, ensure_ascii=False), ts)
+            for st, ids in oids.items()]
+    return [("INSERT INTO print_jobs(order_id, station_id, printer_id, kind, note, created_at) "
+             "SELECT column1, column2, column3, 'move', column4, column5 FROM (VALUES "
+             + ",".join("(?,?,?,?,?)" for _ in rows) + ") WHERE changes()=1 RETURNING station_id",
+             tuple(x for r in rows for x in r))]
+
+
+def move(store: Store, *, tab_id: int, table: str, by: str, merge: int | None = None) -> dict:
+    """Offenen Tisch an einen anderen Tisch legen. Dort frei: der Tisch heisst neu (gleiche Kennung, Quittungen und
+    Zahlungen bleiben). Dort offen: nur mit merge = Nummer jenes offenen Tisches (vom Handheld bestätigt), sonst 409.
+    -> {tab, printers}"""
+    from .orders import OrderError, _check_table
+    if merge is not None and store.scalar("SELECT 1 FROM tabs WHERE id=? AND merged_into=?", (tab_id, merge)):
+        return {"tab": merge, "printers": []}                # schon zusammengelegt (Antwort ging verloren)
+    tab = _open_tab(store, tab_id)
+    try:
+        label = _check_table(store, " ".join(table.split()), bool(tab["test"]))
+    except OrderError as e:
+        raise TabError(str(e)) from None
+    key = open_key(label, bool(tab["test"]))
+    if key == tab["open_key"]:                              # schon dort (Antwort ging verloren, Doppeltipp)
+        return {"tab": tab_id, "printers": []}
+    other = store.query_one("SELECT * FROM tabs WHERE open_key=?", (key,))
+    if merge is not None:
+        if not other or other["id"] != merge:
+            raise TabError(t("err.tab.changed"), 409)
+        return _merge(store, tab, other, by)
+    if other:
+        raise TabError(t("err.tab.move_occupied", table=other["table_label"]), 409)
+    ts = now_iso()
+    bon = _move_bon(store, tab, label, ts)
+    try:
+        res = store.batch([("UPDATE tabs SET table_label=?, open_key=? WHERE id=? AND closed_at IS NULL AND open_key=?",
+                            (label, key, tab_id, tab["open_key"])),
+                           _if_changed(lb.audit_stmt(by, "tab_move", tab=tab_id, before=tab["table_label"], table=label,
+                                                     test=bool(tab["test"]))), *bon], transaction=True)
+    except StoreError as e:
+        if e.is_unique_violation:                          # dort hat eben jemand bestellt
+            raise TabError(t("err.tab.move_occupied", table=label), 409) from None
+        raise
+    if not res[0].rows_affected:
+        _open_tab(store, tab_id)
+        raise TabError(t("err.tab.changed"), 409)
+    return {"tab": tab_id, "printers": [r["station_id"] for r in res[2].rows] if bon else []}
+
+
+def _merge(store: Store, tab: dict, to: dict, by: str) -> dict:
+    """tab zu to legen: Bestellungen und Zahlungen wechseln, tab ist danach geschlossen («merged»). «Einzeln» bezahlte
+    Stück zeigen auf die Nummer der Position (_merged): sie werden auf die Nummern am neuen Tisch umgerechnet.
+    Nicht möglich mit Quittungen oder Kartenzahlungen über Payrexx an tab – diese gehören fest zu diesem Tisch."""
+    from .receipts import tab_key
+    a, b = tab["id"], to["id"]
+    fixed = ("(EXISTS (SELECT 1 FROM receipts WHERE order_uuid=?) OR EXISTS (SELECT 1 FROM payrexx_payments WHERE tab_id=? "
+             "AND status IN ('waiting','confirmed')))", (tab_key(tab), a))
+    if store.scalar(f"SELECT {fixed[0]}", fixed[1]):
+        raise TabError(t("err.tab.merge_fixed", table=tab["table_label"]), 409)
+    pays = store.query("SELECT key, items, undone_at FROM tab_payments WHERE tab_id=? ORDER BY id", (a,))
+    sums = _sums(store, [a, b])
+    orders = store.query("SELECT id, no_print, tab_id, tab_seq FROM orders WHERE tab_id IN (?,?) ORDER BY id", (a, b))
+    mine = [o for o in orders if o["tab_id"] == a]
+    # nach allen bisherigen, vor der nächsten Bestellung – und untereinander in der bisherigen Reihenfolge
+    last = max([o["tab_seq"] or o["id"] for o in orders], default=0)
+    ranks = [(last + n * 1e-6, o["id"]) for n, o in enumerate(sorted(mine, key=lambda o: (o["tab_seq"] or o["id"], o["id"])), 1)]
+    old, old_parts = _merged(store, mine)
+    after = {(p["order_id"], p["line_no"]): mid
+             for mid, ps in _merged(store, orders, late={o["id"] for o in mine})[1].items() for p in ps}
+    # jede Position von tab liegt ganz in einer am neuen Tisch (gleiches Produkt, Optionen, Preis)
+    new_id = {str(i["id"]): str(after[(p["order_id"], p["line_no"])]) for i in old for p in old_parts[i["id"]][:1]}
+    ts = now_iso()
+    same_a, args_a = _same_state(a, sums[a])
+    same_b, args_b = _same_state(b, sums[b])
+    stmts: list[Stmt] = [
+        ("UPDATE tabs SET closed_at=?, closed_by=?, close_reason='merged', merged_into=?, open_key=NULL "
+         "WHERE id=? AND closed_at IS NULL "
+         f"AND open_key=? AND EXISTS (SELECT 1 FROM tabs WHERE id=? AND open_key=?) AND {same_a} AND {same_b} "
+         "AND (SELECT COUNT(*) FROM tab_payments WHERE tab_id=?)=? AND (SELECT COUNT(*) FROM tab_payments WHERE tab_id=? "
+         f"AND undone_at IS NULL)=? AND NOT {fixed[0]}",
+         (ts, by, b, a, tab["open_key"], b, to["open_key"], *args_a, *args_b, a, len(pays), a,
+          sum(1 for p in pays if p["undone_at"] is None), *fixed[1])),
+        _if_changed(lb.audit_stmt(by, "tab_merge", tab=b, before=tab["table_label"], table=to["table_label"],
+                                  net=sums[a]["net"], paid=sums[a]["paid"], test=bool(tab["test"])))]
+    bon = _move_bon(store, tab, to["table_label"], ts)
+    stmts += bon
+    done = ("EXISTS (SELECT 1 FROM tabs WHERE id=? AND close_reason='merged')", (a,))
+    for p in pays:
+        try:
+            items = json.loads(p["items"]) if p["items"] else {}
+        except ValueError:
+            items = {}
+        if items:
+            stmts.append((f"UPDATE tab_payments SET tab_id=?, items=? WHERE key=? AND tab_id=? AND {done[0]}",
+                          (b, json.dumps({new_id.get(k, k): q for k, q in items.items()}), p["key"], a, *done[1])))
+    stmts += [(f"UPDATE tab_payments SET tab_id=? WHERE tab_id=? AND {done[0]}", (b, a, *done[1])),
+              *((f"UPDATE orders SET tab_id=?, tab_seq=? WHERE id=? AND tab_id=? AND {done[0]}", (b, rank, oid, a, *done[1]))
+                for rank, oid in ranks)]
+    res = store.batch(stmts, transaction=True)
+    if not res[0].rows_affected:
+        _open_tab(store, a)
+        raise TabError(t("err.tab.changed"), 409)
+    return {"tab": b, "printers": [r["station_id"] for r in res[2].rows] if bon else []}
+
+
 def unpaid(store: Store, *, tab_id: int, by_user: str, note: str | None) -> list[int]:
     """Gäste sind ohne zu bezahlen gegangen: alles Offene als Storno «Nicht bezahlt» (ohne Storno-Bons), dann zu.
     Nur ohne Zahlung – sonst einzelne Positionen in den Bestellungen stornieren und den Rest abrechnen."""
@@ -429,11 +563,12 @@ def unpaid(store: Store, *, tab_id: int, by_user: str, note: str | None) -> list
 
 
 def storno(store: Store, *, tab_id: int, lines: dict[int, int], reason: str, note: str | None, by_device: str,
-           client_uuid: str) -> dict:
+           client_uuid: str, back: set[int] | None = None) -> dict:
     """Storno am offenen Tisch (Handy mit Storno-Recht): lines = {Nummer der zusammengefassten Position: Menge}. Gebucht
     wird auf die Bestellungen dahinter, die neueste zuerst – je Bestellung ein Storno mit Storno-Bon wie gewohnt, alles
     in EINEM Batch. Nicht stornierbar: Stück, die schon eine Person «Einzeln» bezahlt hat, und mehr als noch offen ist
-    (sonst wäre zu viel bezahlt). Gleiche client_uuid nochmals: nichts Neues, Betrag wie beim ersten Mal."""
+    (sonst wäre zu viel bezahlt). Gleiche client_uuid nochmals: nichts Neues, Betrag wie beim ersten Mal.
+    back: Nummern mit «Ware noch da» (ledger.cancel)."""
     from . import ledger
     # nur Stornos dieses Tisches mit genau diesem Präfix (kein LIKE: «%» oder «_» in der Nummer zählen nicht als Muster)
     pre = f"{client_uuid}:"
@@ -463,6 +598,7 @@ def storno(store: Store, *, tab_id: int, lines: dict[int, int], reason: str, not
     items, parts = _merged(store, orders)
     by_id = {i["id"]: i for i in items}
     plan: dict[int, dict[int, int]] = {}                   # order_id -> {line_no: Menge}
+    goods: dict[int, set[int]] = {}                        # order_id -> Positionen mit «Ware noch da»
     amount = 0
     for mid, qty in lines.items():
         it = by_id.get(mid)
@@ -477,6 +613,8 @@ def storno(store: Store, *, tab_id: int, lines: dict[int, int], reason: str, not
             if take > 0:
                 plan.setdefault(part["order_id"], {})
                 plan[part["order_id"]][part["line_no"]] = plan[part["order_id"]].get(part["line_no"], 0) + take
+                if mid in (back or ()):
+                    goods.setdefault(part["order_id"], set()).add(part["line_no"])
                 qty -= take
     if not plan:
         raise TabError(t("err.ledger.nothing_left"), 422)
@@ -497,7 +635,8 @@ def storno(store: Store, *, tab_id: int, lines: dict[int, int], reason: str, not
     for oid in sorted(plan):
         try:
             r = ledger.cancel(store, order_id=oid, lines=plan[oid], reason=reason, note=note, by_device=by_device,
-                              client_uuid=f"{client_uuid}:{oid}", guard=guard, collect=stmts)
+                              client_uuid=f"{client_uuid}:{oid}", guard=guard, collect=stmts,
+                              back=goods.get(oid))
         except ledger.LedgerError as e:
             raise TabError(str(e), 409) from None
         printers.update(r["printer_ids"])
@@ -620,9 +759,32 @@ async def phone_close(tab_id: int, request: Request):
         raise _http(e) from None
 
 
+class MoveIn(BaseModel):
+    table: str = Field(min_length=1, max_length=24)
+    merge: int | None = Field(default=None, ge=1)          # Nummer des dort offenen Tisches: zusammenlegen (bestätigt)
+
+
+@router.post("/api/tabs/{tab_id}/move", dependencies=[Depends(devices.phone_only)])
+async def phone_move(tab_id: int, x: MoveIn, request: Request):
+    """Tisch wechseln oder zusammenlegen – wer abrechnen darf, beim Zusammenlegen an beiden Tischen."""
+    info, me = await _phone(request)
+    await _check_right(tab_id, info)
+    if x.merge is not None:
+        await _check_right(x.merge, info)
+    try:
+        res = await db(move, rt.store, tab_id=tab_id, table=x.table, merge=x.merge,
+                       by=f"device:{info['name'] if info else '?'}")
+    except TabError as e:
+        raise _http(e) from None
+    for pid in res["printers"]:
+        rt.spooler.notify(pid)
+    return await db(detail, rt.store, res["tab"], me)
+
+
 class TabStornoLine(BaseModel):
     id: int = Field(ge=1)
     qty: int = Field(ge=1, le=999)
+    back: bool = False                                          # «Ware noch da»
 
 
 class TabStornoIn(BaseModel):
@@ -644,7 +806,8 @@ async def phone_storno(tab_id: int, x: TabStornoIn, request: Request):
         lines[ln.id] = lines.get(ln.id, 0) + ln.qty
     try:
         res = await db(storno, rt.store, tab_id=tab_id, lines=lines, reason=x.reason, note=x.note or None,
-                       by_device=lb.device_label(info["name"], _app_name(request)), client_uuid=x.client_uuid)
+                       by_device=lb.device_label(info["name"], _app_name(request)), client_uuid=x.client_uuid,
+                       back={ln.id for ln in x.lines if ln.back})
     except TabError as e:
         raise _http(e) from None
     for pid in res["printer_ids"]:

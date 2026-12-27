@@ -25,7 +25,7 @@ bash-completion	1:2.16.0-7	all
 binutils	2.44-3	arm64
 binutils-aarch64-linux-gnu	2.44-3	arm64
 binutils-common	2.44-3	arm64
-bluez	5.82-1.1+rpt2	arm64
+bluez	5.82-1.1+rpt3	arm64
 bluez-firmware	1.2-13+rpt3	all
 bsdextrautils	2.41.5-0+deb13u1	arm64
 bsdutils	1:2.41.5-0+deb13u1	arm64
@@ -34,8 +34,8 @@ busybox	1:1.37.0-6+b9	arm64
 bzip2	1.0.8-6	arm64
 ca-certificates	20250419+deb13u1	all
 cage	0.3.1-1~bpo13+1+rpt2	arm64
-chromium	1:156.0.8078.149-1~deb13u1+rpt1	arm64
-chromium-common	1:156.0.8078.149-1~deb13u1+rpt1	arm64
+chromium	1:156.0.8078.159-1~deb13u1+rpt1	arm64
+chromium-common	1:156.0.8078.159-1~deb13u1+rpt1	arm64
 chrony	4.6.1-3+deb13u2	arm64
 cifs-utils	2:7.4-1+deb13u2	arm64
 cloud-guest-utils	0.33-1	all
@@ -191,7 +191,7 @@ libblockdev-part3	3.3.0-2.1	arm64
 libblockdev-swap3	3.3.0-2.1	arm64
 libblockdev-utils3	3.3.0-2.1	arm64
 libblockdev3	3.3.0-2.1	arm64
-libbluetooth3	5.82-1.1+rpt2	arm64
+libbluetooth3	5.82-1.1+rpt3	arm64
 libboost-filesystem1.83.0	1.83.0-4.2	arm64
 libboost-log1.83.0	1.83.0-4.2	arm64
 libboost-program-options1.83.0	1.83.0-4.2	arm64
@@ -380,7 +380,7 @@ libngtcp2-crypto-gnutls8	1.11.0-1+deb13u1	arm64
 libnl-3-200	3.7.0-2	arm64
 libnl-genl-3-200	3.7.0-2	arm64
 libnl-route-3-200	3.7.0-2	arm64
-libnm0	1.52.1-1+rpt4	arm64
+libnm0	1.52.1-1+rpt5	arm64
 libnpth0t64	1.8-3	arm64
 libnspr4	2:4.36-1	arm64
 libnss-mdns	0.15.1-4+b1	arm64
@@ -463,7 +463,7 @@ libstdc++-14-dev	14.2.0-19	arm64
 libstdc++6	14.2.0-19	arm64
 libsystemd-shared	257.13-1~deb13u1	arm64
 libsystemd0	257.13-1~deb13u1	arm64
-libtalloc2	2:2.4.3+samba4.22.11+dfsg-0+deb13u2	arm64
+libtalloc2	2:2.6.0+samba4.22.11+dfsg-0+deb13u3	arm64
 libtasn1-6	4.20.0-2+deb13u1	arm64
 libteamdctl0	1.31-1+b2	arm64
 libtensorflow-lite2.20.0	2.20.0-1+rpt1	arm64
@@ -497,7 +497,7 @@ libwayland-client0	1.24.0-2~bpo13+1~rpt1	arm64
 libwayland-cursor0	1.24.0-2~bpo13+1~rpt1	arm64
 libwayland-egl1	1.24.0-2~bpo13+1~rpt1	arm64
 libwayland-server0	1.24.0-2~bpo13+1~rpt1	arm64
-libwbclient0	2:4.22.11+dfsg-0+deb13u2	arm64
+libwbclient0	2:4.22.11+dfsg-0+deb13u3	arm64
 libwebp7	1.5.0-0.1	arm64
 libwlroots-0.20	0.20.2-1+rpt5	arm64
 libwrap0	7.6.q-36	arm64
@@ -560,7 +560,7 @@ linux-libc-dev	1:6.18.65-1+rpt1	all
 linux-sysctl-defaults	4.12.1	all
 locales	2.41-12+rpt2+deb13u6	all
 login	1:4.16.0-2+really2.41.5-0+deb13u1	arm64
-login.defs	1:4.17.4-2+deb13u1	all
+login.defs	1:4.17.5-0+deb13u1	all
 logrotate	3.22.0-1+b2	arm64
 logsave	1.47.2-3+b12	arm64
 lsb-release	12.1-1	all
@@ -585,8 +585,8 @@ netbase	6.5	all
 netcat-openbsd	1.229-1	arm64
 netplan-generator	1.1.2-7+rpt1	arm64
 netplan.io	1.1.2-7+rpt1	arm64
-network-manager	1.52.1-1+rpt4	arm64
-network-manager-l10n	1.52.1-1+rpt4	all
+network-manager	1.52.1-1+rpt5	arm64
+network-manager-l10n	1.52.1-1+rpt5	all
 nftables	1.1.3-1	arm64
 ntfs-3g	1:2022.10.3-5+deb13u3	arm64
 openssh-client	1:10.0p1-7+deb13u4	arm64
@@ -597,7 +597,7 @@ openssl-provider-legacy	3.5.10-1~deb13u1+rpt1	arm64
 p7zip-full	16.02+transitional.1	all
 pahole	1.30-1	arm64
 parted	3.6-5+deb13u1	arm64
-passwd	1:4.17.4-2+deb13u1	arm64
+passwd	1:4.17.5-0+deb13u1	arm64
 pastebinit	1.7.1-1+~rpt2	all
 patch	2.8-2+deb13u1	arm64
 pci.ids	0.0~2025.06.09-1	all
@@ -720,7 +720,7 @@ sqv	1.3.0-3+b2	arm64
 ssh	1:10.0p1-7+deb13u4	all
 ssh-import-id	5.10-3	all
 strace	6.13+ds-1	arm64
-sudo	1.9.16p2-3+deb13u5	arm64
+sudo	1.9.16p2-3+deb13u9	arm64
 systemd	257.13-1~deb13u1	arm64
 systemd-sysv	257.13-1~deb13u1	arm64
 systemd-zram-generator	1.2.1-2	arm64

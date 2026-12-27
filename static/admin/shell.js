@@ -23,7 +23,7 @@ const PAGES = [
 const GROUPS = { op: "admin.nav.g_op", prep: "admin.nav.g_prep", sys: "admin.nav.g_sys" };
 // Reiter innerhalb einer Seite: [Reiter, Text, Recht(e)]. Die Karten tragen data-in="<reiter>".
 const TABS = {
-  products: [["products", "admin.tab.products", ["catalog", "stock"]], ["categories", "admin.tab.categories", "catalog"], ["delivery", "admin.tab.delivery", "admin"],
+  products: [["products", "admin.tab.products", ["catalog", "stock"]], ["pools", "admin.pool.title", "stock"], ["categories", "admin.tab.categories", "catalog"], ["delivery", "admin.tab.delivery", "admin"],
     ["prices", "admin.tab.prices", "catalog"], ["menus", "admin.tab.menus", "catalog"], ["import", "admin.tab.import", "catalog"]],
   pos: [["event", "admin.tab.host", "admin"], ["kasse", "admin.tab.kasse", "admin"], ["app", "admin.tab.app", ["admin", "testmode"]], ["bon", "admin.tab.bons", "admin"]],
   tickets: [["settings", "admin.tickets.t_settings", "tickets"], ["shows", "admin.tickets.shows", "tickets"],

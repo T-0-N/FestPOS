@@ -990,3 +990,7 @@ input[type="file"]::file-selector-button:hover { background: var(--surface); }
 .fb-hit:hover { stroke: var(--hi); stroke-width: .35; stroke-dasharray: 1 .6; }
 .fb-hit.sel { stroke: var(--hi); stroke-width: .6; fill: color-mix(in srgb, var(--hi) 10%, transparent); }
 .fb-over { color: var(--bad); font-weight: 600; }
+
+/* Bestand am Produkt: Restmenge oder gemeinsamer Vorrat; Storno: «Ware noch da» unter der Menge */
+.stockvals[hidden] { display: none; }
+.sback { margin-top: 4px; justify-content: flex-end; white-space: nowrap; }

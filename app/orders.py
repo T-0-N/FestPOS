@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from . import ledger_base as lb, stock
+from . import ledger_base as lb, pools, stock
 from .i18n import t
 from .options import check_choices, clean_choice_list, clean_note, label_choices, loads as load_options
 from .print_service import JobSpec, money, plan_jobs
@@ -261,12 +261,12 @@ def _plan(goods: list[dict], comps: list[dict], tickets: list[dict], g: _Goods, 
 
 def _line_stmts(client_uuid: str, items: list[dict]) -> list[Stmt]:
     return [(f"INSERT INTO order_items(order_id, product_id, name, price_cents, qty, printer_id, single_ticket, sort, "
-             f"line_no, options, note, category, cat_sort, delivery, vat_code, vat_bp, depot_id, menu_line, grams, ticket_id) "
-             f"VALUES ({_OID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             f"line_no, options, note, category, cat_sort, delivery, vat_code, vat_bp, depot_id, menu_line, grams, ticket_id, "
+             f"stock_from, stock_use) VALUES ({_OID},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
              (client_uuid, i["product_id"], i["name"], i["price_cents"], i["qty"], i["printer_id"],
               int(i["single_ticket"]), i["sort"], i["line_no"], i["options"], i["note"], i["category"],
               i["cat_sort"], i["delivery"], i["vat_code"], i["vat_bp"], i.get("depot_id"), i.get("menu_of"),
-              i.get("grams"), i.get("ticket_id"))) for i in items]
+              i.get("grams"), i.get("ticket_id"), *i.get("stock_src", (None, None)))) for i in items]
 
 
 def _job_stmts(client_uuid: str, jobs: list[JobSpec], ts: str) -> list[Stmt]:
@@ -443,6 +443,9 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
             stmts.append(lb.audit_stmt(f"device:{lb.device_label(device_cert, device) or '?'}", "price_diff",
                                        uuid=client_uuid, table=table_label, booked=total, at_phone=client_total,
                                        test=bool(test)))
+        if not test:                                       # woraus gezählt wird, für «Ware noch da» beim Storno
+            for i in items:
+                i["stock_src"] = pools.source(g.products.get(i["product_id"]))
         stmts += _line_stmts(client_uuid, items)
         # Restmenge herunterzählen (nicht bei Übungen). Reicht sie inzwischen nicht mehr (anderes Handy war schneller),
         # schlägt der CHECK (stock >= 0) fehl und die ganze Bestellung wird nicht angelegt – keine Bons.
@@ -450,6 +453,8 @@ def create_order(store: Store, *, client_uuid: str, table_label: str,
         stock_at = len(stmts)                              # nur ein CHECK in DIESEN Befehlen heisst «Restmenge reicht nicht»
         stmts += [("UPDATE products SET stock = stock - ? WHERE id=? AND stock IS NOT NULL", (g.need[pid], pid))
                   for pid in counted]
+        if not test:
+            stmts += pools.take_stmts(g.products, g.need)      # gemeinsamer Vorrat: zählt nur, sperrt nie
         stmts += _job_stmts(client_uuid, jobs, ts)
         who = f"device:{lb.device_label(device_cert, device) or '?'}"
         stmts += _note_stmts(client_uuid, table_label, who, test, opt_problems, gaps)

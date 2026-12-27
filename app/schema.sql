@@ -72,7 +72,26 @@ CREATE TABLE IF NOT EXISTS products (
     min_age       INTEGER,                                   -- T57: Altersgrenze 16 | 18, NULL = keine
     vat_code_takeaway TEXT,                                  -- T52: Satz beim Mitnehmen (NULL = wie Kategorie bzw. vor Ort)
     by_weight     INTEGER NOT NULL DEFAULT 0,                -- T68: 1 = nach Gewicht, price_cents = Preis pro kg
-    ean           TEXT                                       -- T67: Strichcode (nur Ziffern, app/ean.py), eindeutig
+    ean           TEXT,                                      -- T67: Strichcode (nur Ziffern, app/ean.py), eindeutig
+    pool_id       INTEGER,                                   -- zählt aus diesem Vorrat (stock_pools) statt aus stock
+    pool_use      INTEGER                                    -- Verbrauch pro Stück in Tausendsteln der Einheit
+);
+
+CREATE TABLE IF NOT EXISTS stock_pools (                      -- gemeinsamer Vorrat, z.B. ein Fass (app/pools.py)
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,          -- nie wieder vergeben: order_items.stock_from zeigt darauf
+    name         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    unit         TEXT    NOT NULL DEFAULT 'l',                -- l | pcs | port
+    left_milli   INTEGER NOT NULL DEFAULT 0,                  -- noch da, in Tausendsteln (4.2 l = 4200), nie unter 0
+    warn_milli   INTEGER,                                     -- ab hier warnen (NULL = nie)
+    refill_milli INTEGER,                                     -- Knopf «+ 50 l» (NULL = kein Knopf)
+    created_at   TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stock_fills (                      -- Auffüllen: doppelt gesendet zählt nur einmal
+    pool_id      INTEGER NOT NULL,
+    key          TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL,
+    PRIMARY KEY (pool_id, key)
 );
 
 -- Tischplan (app/plan.py): area_id = Bereich, px/py/pw/ph = Lage und Grösse im Plan (Plan ist 1000 breit,
@@ -123,7 +142,8 @@ CREATE TABLE IF NOT EXISTS orders (
     pickup_no    INTEGER,                                     -- T52: Abholnummer beim Mitnehmen (pro Festtag ab 1)
     pickup_day   TEXT,                                        -- T52: Festtag der Abholnummer (YYYY-MM-DD)
     counter      INTEGER,                                     -- T66: 1 = Theke, vor Ort (Abholnummer ohne Mitnehmen)
-    invoice_to   TEXT                                         -- T58: Rechnung an (Name, vom Handheld)
+    invoice_to   TEXT,                                        -- T58: Rechnung an (Name, vom Handheld)
+    tab_seq      REAL                                         -- Tische zusammengelegt: Reihenfolge am neuen Tisch (app/tabs.py)
 );
 
 -- Offene Tische (app/tabs.py, Einstellung «Tisch offen lassen»): Bestellungen sammeln sich am Tisch, abgerechnet
@@ -136,10 +156,11 @@ CREATE TABLE IF NOT EXISTS tabs (
     opened_at    TEXT    NOT NULL,
     closed_at    TEXT,
     closed_by    TEXT,
-    close_reason TEXT,                                        -- paid | unpaid
+    close_reason TEXT,                                        -- paid | unpaid | merged (zu einem anderen Tisch gelegt)
     test         INTEGER NOT NULL DEFAULT 0,
     open_key     TEXT    UNIQUE,                              -- «0:12» solange offen, danach NULL
-    uuid         TEXT                                         -- bleibende Kennung (Quittungen über den Tisch: «tab:…»)
+    uuid         TEXT,                                        -- bleibende Kennung (Quittungen über den Tisch: «tab:…»)
+    merged_into  INTEGER                                      -- close_reason merged: zu diesem Tisch gelegt
 );
 
 -- Zahlungen an offenen Tischen (auf dem Server, damit Übergeben, Festleitung und Tagesabschluss stimmen)
@@ -198,7 +219,9 @@ CREATE TABLE IF NOT EXISTS order_items (
     depot_id      INTEGER,                                   -- Depot-Zeile (app/depot.py, F2): ohne Produkt, Bon, MWST
     menu_line     INTEGER,                                   -- Bestandteil des Menüs in dieser Zeile (app/menus.py), Preis 0
     grams         INTEGER,                                   -- T68: Gewicht (Produkt nach Gewicht), price_cents = dafür
-    ticket_id     TEXT                                       -- T69: Ticket (ticket_seats.id), ein Platz pro Position
+    ticket_id     TEXT,                                      -- T69: Ticket (ticket_seats.id), ein Platz pro Position
+    stock_from    INTEGER,                                   -- woraus gezählt: NULL = nichts, 0 = Restmenge, sonst Vorrat
+    stock_use     INTEGER                                    -- Verbrauch pro Stück beim Verkauf (Vorrat, Tausendstel)
 );
 
 -- Druck-Warteschlange. Der Bon wird erst beim Drucken aus order/order_items gerendert,
@@ -213,7 +236,7 @@ CREATE TABLE IF NOT EXISTS print_jobs (
     order_id    INTEGER REFERENCES orders(id) ON DELETE CASCADE,
     station_id  INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
     printer_id  INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
-    kind        TEXT    NOT NULL,                             -- 'table' | 'single' | 'test' | 'qr' | 'storno' | 'pickup' | 'ticket'
+    kind        TEXT    NOT NULL,                             -- 'table' | 'single' | 'test' | 'qr' | 'storno' | 'pickup' | 'ticket' | 'move'
     item_id     INTEGER REFERENCES order_items(id) ON DELETE CASCADE,
     n           INTEGER NOT NULL DEFAULT 1,
     of_n        INTEGER NOT NULL DEFAULT 1,
@@ -281,7 +304,8 @@ CREATE TABLE IF NOT EXISTS cancellation_items (
     cancellation_id INTEGER NOT NULL REFERENCES cancellations(id) ON DELETE CASCADE,
     item_id         INTEGER NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
     qty             INTEGER NOT NULL CHECK (qty > 0),
-    amount_cents    INTEGER NOT NULL
+    amount_cents    INTEGER NOT NULL,
+    stock_back      INTEGER NOT NULL DEFAULT 0                -- «Ware noch da»: so viele zählen wieder in den Bestand
 );
 
 -- Tagesabschluss: fortlaufende Nummer, Summen, Kassensturz, Prüfsumme (verkettet mit dem vorherigen).
@@ -425,6 +449,8 @@ INSERT OR IGNORE INTO settings(key, value) VALUES ('event_name', 'Vereinsfest');
 INSERT OR IGNORE INTO settings(key, value) VALUES ('currency', 'CHF');
 INSERT OR IGNORE INTO settings(key, value) VALUES ('show_history', '1');
 INSERT OR IGNORE INTO settings(key, value) VALUES ('show_recent_tables', '1');
+INSERT OR IGNORE INTO settings(key, value) VALUES ('last_round', '1');
+INSERT OR IGNORE INTO settings(key, value) VALUES ('tab_move_bon', '1');
 INSERT OR IGNORE INTO settings(key, value) VALUES ('table_word', 'Tisch');
 INSERT OR IGNORE INTO settings(key, value) VALUES ('tables_mode', 'free');
 INSERT OR IGNORE INTO settings(key, value) VALUES ('delivery_times', 'Sofort, Pause, Schluss');

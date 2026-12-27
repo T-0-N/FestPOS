@@ -171,6 +171,11 @@ def keyed_hash(data: bytes) -> str:
     return f"{key_id()}:{hmac.new(_key(), data, hashlib.sha256).hexdigest()}"
 
 
+# Tisch zum Anzeigen (Monitor, Bons, Listen): Bestellungen eines offenen Tisches folgen ihm beim Wechseln und Zusammenlegen
+# (app/tabs.py move). orders.table_label bleibt, wie bestellt wurde – es steht in der Prüfsumme der Bestellung.
+TABLE_SQL = "COALESCE((SELECT mt.table_label FROM tabs mt WHERE mt.id=o.tab_id), o.table_label)"
+
+
 def order_body(order: dict, items: list[dict]) -> dict:
     body = {"uuid": order["client_uuid"], "at": order["created_at"], "table": order["table_label"],
             "device": order.get("device"), "test": int(bool(order.get("test"))), "total": order["total_cents"],

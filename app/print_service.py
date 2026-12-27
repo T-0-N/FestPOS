@@ -1028,6 +1028,33 @@ def render_warn_bon(device: PrinterCfg, *, event_name: str, text: str, created_a
     return b.beep().cut().build()
 
 
+def render_move_bon(device: PrinterCfg, station: PrinterCfg, *, event_name: str, old: str, new: str, orders: list[int],
+                    created_at: str, table_word: str = "Tisch", test: bool = False) -> bytes:
+    """Tisch gewechselt (app/tabs.py move): Küche und Bar bringen, was noch aussteht, an den neuen Tisch."""
+    lang, word = device.lang, table_word_of(table_word, device.lang)
+    b = _bon(device.chars_per_line)
+    w = b.width
+    b.align("left")
+    if test:
+        _test_banner(b, lang)
+    b.invert().bold().size(2, 2)
+    for chunk in _wrap(t("bon.move.title", lang, word=word).upper(), w // 2 - 2):
+        b.line(f" {chunk} ".center(w // 2))
+    b.size().bold(False).invert(False)
+    b.columns(event_name or "", station.name)
+    for chunk in _wrap(t("bon.move.old", lang, word=word, table=old), w):
+        b.size(1, 2).line(chunk).size()
+    b.size(2, 2).bold()
+    for chunk in _wrap(t("bon.move.new", lang, word=word.upper(), table=new), w // 2):
+        b.line(chunk)
+    b.bold(False).size()
+    b.rule("-")
+    for chunk in _wrap(t("bon.move.orders", lang, list=", ".join(f"#{o:04d}" for o in orders)), w):
+        b.line(chunk)
+    b.columns(_hm(created_at), "")
+    return b.beep().cut().build()
+
+
 def render_password_bon(device: PrinterCfg, *, password: str, node: str, when: str) -> bytes:
     """Sicherungs-Passwort (T8) – geht direkt an den Drucker, nie über die Warteschlange (sonst stünde es in
     print_jobs und damit in der Datenbank aller Pi)."""
@@ -1287,7 +1314,7 @@ def _job_receipt(store: Store, job: dict, device: PrinterCfg) -> bytes:
 
 
 def _job_storno(store: Store, job: dict, device: PrinterCfg, station: PrinterCfg) -> bytes:
-    c = store.query_one("SELECT c.*, o.table_label, o.test, o.pickup_no, o.counter FROM cancellations c JOIN orders o ON o.id=c.order_id "
+    c = store.query_one(f"SELECT c.*, {lb.TABLE_SQL} AS table_label, o.test, o.pickup_no, o.counter FROM cancellations c JOIN orders o ON o.id=c.order_id "
                         "WHERE c.client_uuid=?", (job["note"],))
     if c is None:
         raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
@@ -1307,6 +1334,14 @@ def _job_storno(store: Store, job: dict, device: PrinterCfg, station: PrinterCfg
                              test=bool(c["test"]),
                              lang=device.lang, design=design,
                              images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])))
+
+
+def _job_move(store: Store, job: dict, device: PrinterCfg, station: PrinterCfg) -> bytes:
+    note = json.loads(job["note"] or "{}")
+    test = store.scalar("SELECT test FROM orders WHERE id=?", (job["order_id"],))
+    return render_move_bon(device, station, event_name=store.setting("event_name"), old=str(note.get("from") or "?"),
+                           new=str(note.get("to") or "?"), orders=[int(o) for o in note.get("orders") or []],
+                           created_at=job["created_at"], table_word=store.setting("table_word", "Tisch"), test=bool(test))
 
 
 def _job_pickup(store: Store, job: dict, device: PrinterCfg, order: dict, common: dict, cancelled: dict[int, int]) -> bytes:
@@ -1347,7 +1382,7 @@ def _job_ticket(store: Store, job: dict, device: PrinterCfg, order: dict, common
 
 def _job_order(store: Store, job: dict, device: PrinterCfg, station: PrinterCfg) -> bytes:
     """Bons zu einer Bestellung: Sammelbon, Einzelbon, Abholbon, Ticket."""
-    order = store.query_one("SELECT * FROM orders WHERE id=?", (job["order_id"],))
+    order = store.query_one(f"SELECT o.*, {lb.TABLE_SQL} AS table_now FROM orders o WHERE o.id=?", (job["order_id"],))
     if order is None:
         raise ValueError(t("srv.job.order_missing", id=job["order_id"]))
     from . import bon_design                         # Bon-Baukasten: Bausteine, Bilder, Name von «Sofort»
@@ -1356,7 +1391,7 @@ def _job_order(store: Store, job: dict, device: PrinterCfg, station: PrinterCfg)
     common = dict(event_name=store.setting("event_name"), currency=store.setting("currency", "CHF"),
                   design=design, images=bon_design.load_images(store, bon_design.image_ids(design["blocks"])),
                   now_label=delivery_times(store)[0],
-                  table=order["table_label"], order_id=order["id"], created_at=order["created_at"],
+                  table=order["table_now"], order_id=order["id"], created_at=order["created_at"],
                   # persönliche Anmeldung (app/staff.py): nur der Vorname (bei gleichen Vornamen mit Kürzel)
                   device_name=order["device"] if order.get("staff_id") else
                   lb.device_label(order.get("device_cert"), order["device"]),
@@ -1409,6 +1444,8 @@ def render_job(store: Store, job: dict, printers: dict[int, PrinterCfg]) -> byte
         return _job_receipt(store, job, device)
     if job["kind"] == "storno":
         return _job_storno(store, job, device, station)
+    if job["kind"] == "move":
+        return _job_move(store, job, device, station)
     return _job_order(store, job, device, station)
 
 
@@ -1438,6 +1475,9 @@ def job_label(j: dict, table_word: str = "Tisch") -> str:
                  order=no, word=word, table=j.get("table_label") or "?") + (t("admin.jobs.copy_suffix") if j.get("reprint") else "")
     if j["kind"] == "storno":
         return test + t("admin.jobs.kind_storno", no=no, word=word, table=j.get("table_label") or "?")
+    if j["kind"] == "move":
+        note = json.loads(j.get("note") or "{}")
+        return test + t("admin.jobs.kind_move", word=word, old=note.get("from") or "?", new=note.get("to") or "?")
     if j["kind"] == "ticket":                        # T69
         return test + t("admin.jobs.kind_ticket", no=no, item=j.get("item_name") or "?")
     if j["kind"] == "table":
@@ -1450,7 +1490,7 @@ def list_jobs(store: Store, status: str | None = None, limit: int = 200) -> list
     where, params = ("WHERE j.status = ?", (status,)) if status else ("", ())
     rows = store.query(f"""
         SELECT j.id, j.kind, j.status, j.attempts, j.last_error, j.error_code, j.created_at, j.printed_at,
-               j.order_id, j.claimed_by, j.note, j.n, j.of_n, j.delivery, j.reprint, o.table_label, o.test, o.pickup_no, o.counter,
+               j.order_id, j.claimed_by, j.note, j.n, j.of_n, j.delivery, j.reprint, {lb.TABLE_SQL} AS table_label, o.test, o.pickup_no, o.counter,
                i.name AS item_name, p.name AS printer, s.name AS station,
                (SELECT r.no FROM receipts r WHERE j.kind='receipt' AND r.request_id=j.note) AS receipt_no
         FROM print_jobs j
@@ -1808,7 +1848,7 @@ class PrintSpooler:
         Monitor der Station offen, gehen sie an den Ersatzdrucker (fail_target) – ebenso alles andere (Quittung,
         Testbon …). Ohne Ersatzdrucker: Bestellbons bleiben nur am Monitor, alles andere scheitert sichtbar."""
         from .kds import monitor_alive
-        pid, order_bon = prow["id"], job["kind"] in ("table", "single", "storno")
+        pid, order_bon = prow["id"], job["kind"] in ("table", "single", "storno", "move")
         if order_bon and await self._db(monitor_alive, self.store, job["station_id"]):
             await self._db(self.store.execute,
                 "UPDATE print_jobs SET status='done', last_error=?, error_code='monitor' WHERE id=? AND status='pending' "

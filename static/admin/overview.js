@@ -23,6 +23,9 @@ const WARN_KEY = {
   phone_certs_missing: "admin.warn.phone_certs_missing", // device-ca.crt fehlt: Bestellen gesperrt
   raft_tls_off: "admin.warn.raft_tls_off",             // 3 Pi ohne Verschlüsselung untereinander
   secret_unreadable: "admin.warn.secret_unreadable",   // gespeichertes Geheimnis mit diesem CLUSTER_SECRET nicht lesbar
+  pi_ca_missing: "admin.warn.pi_ca_missing",           // einem anderen Pi fehlt die Geräte-CA (leitung.py)
+  pi_certs_differ: "admin.warn.pi_certs_differ",       // die Pi haben unterschiedliche Zertifikate
+  printer_other_pi: "admin.warn.printer_other_pi",     // druckender Pi erreicht einen Drucker nicht, ein anderer schon
 };
 const WARN_BAD = new Set(["admin_pw_placeholder", "admin_pw_short_locked", "backup_failed", "phone_certs_off", "phone_certs_missing",
   "secret_unreadable"]);
@@ -75,6 +78,12 @@ function msgCard(m) {
     <p class="hint">${th("admin.msg.hint")}</p>
     ${act.length || old.length ? `<ul class="msg-list">${[...act, ...old].map(line).join("")}</ul>` : ""}</form>`;
 }
+// Nachschub: ausverkauft, Restmenge oder Vorrat (unit) – mit Uhrzeit, wenn es eine Vorschau gibt (app/pools.py)
+function stockText(p) {
+  if (p.soldout) return t("admin.overview.stock_out", { name: p.name });
+  const count = unitText(p.stock, p.unit);
+  return p.until ? t("admin.overview.stock_until", { name: p.name, count, time: p.until }) : t("admin.overview.stock_left", { name: p.name, count });
+}
 RENDER.overview = async (refresh = false) => {
   const [stats, printers, sys, system, sec, msgs, first] = await Promise.all([
     guard(() => api("GET", "/stats")), guard(() => api("GET", "/printers")),
@@ -95,8 +104,8 @@ RENDER.overview = async (refresh = false) => {
   const todo = [
     stats.certs_expiring ? ["warn", "", th("admin.overview.certs_expiring", { count: stats.certs_expiring }) + show("devices/list")] : null,
     can(["catalog", "stock"]) && stats.stock_low?.length ? ["warn", "stock-low", th("admin.overview.stock_low", {
-      list: stats.stock_low.map((p) => (p.soldout ? t("admin.overview.stock_out", { name: p.name }) : t("admin.overview.stock_left", { name: p.name, count: p.stock }))).join(", ") })
-      + show("products/products")] : null,
+      list: stats.stock_low.map(stockText).join(", ") })
+      + show(stats.stock_low.every((p) => p.unit) && can("stock") ? "products/pools" : "products/products")] : null,
     // T87: persönliche Anmeldung ausgeschaltet – Vorstellung wechseln braucht jetzt die Ticketing-PIN (bis «Gesehen»)
     can("tickets") && stats.ticket_lock_note ? ["warn", "tk-lock-note", `${th("admin.tickets.lock_note", { at: fmtTime(stats.ticket_lock_note.at),
       by: stats.ticket_lock_note.by || "?" })} – <a href="#tickets/settings" data-page="tickets/settings">${th("admin.tickets.t_settings")}</a>

@@ -136,6 +136,7 @@ class Monitor:
         self.cluster: tuple[float, dict] | None = None   # (Zeit, Mitglieder/Erreichbarkeit der Pi) – siehe core.cluster_info
         self._cluster_task: asyncio.Task | None = None
         self.peers: dict[str, dict] = {}         # anderer Pi -> {at, data} (Antwort von /api/internal/node, T9)
+        self.printer_ping: dict[str, bool] = {}  # Stufe 3: Drucker, die der druckende Pi nicht erreicht – Ping von hier
         self._peers_down: set[str] = set()       # Adressen, die zuletzt nicht antworteten (nur fürs Journal)
         self._peers_task: asyncio.Task | None = None
         self._printers_at = 0.0                  # wann dieser Pi die Drucker zuletzt selbst abgefragt hat
@@ -439,6 +440,7 @@ class Monitor:
             self._printers_at = time.time()
         else:
             self.printers = await asyncio.to_thread(self.leader_printers)
+            await self._ping_printers(printers)
         if here and getattr(self, "_printer_ok", None):
             for pid, r in self.printers.items():
                 if r.get("ok"):
@@ -529,6 +531,13 @@ class Monitor:
         for (k, ip), ok in zip(items, res):
             if k in self.devices and self.devices[k].get("ip") == ip:
                 self.devices[k]["ping"] = ok
+
+    async def _ping_printers(self, printers: list[dict]) -> None:
+        """Stufe 3 (nur Warnung): Drucker, die der druckende Pi nicht erreicht, von hier aus anpingen. Nur ein Ping –
+        an Port 9100 fragt nur der druckende Pi (sonst stören sich Abfrage und Senden)."""
+        down = [p for p in printers if p.get("enabled") and (self.printers.get(p["id"]) or {}).get("online") is False]
+        res = await asyncio.gather(*(self._ping(p["host"]) for p in down))
+        self.printer_ping = {str(p["id"]): ok for p, ok in zip(down, res) if ok is not None}
 
     @staticmethod
     async def _printer(p: dict) -> dict:

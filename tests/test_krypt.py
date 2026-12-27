@@ -26,7 +26,7 @@ from pathlib import Path
 a = sys.argv[1:]
 mapdir = Path(os.environ["FAKE_MAPDIR"])
 with open(os.environ["FAKE_LOG"], "a") as f:
-    f.write("cryptsetup " + " ".join(x for x in a if x.startswith(("open", "close", "lu", "status", "--test"))) + "\n")
+    f.write("cryptsetup " + " ".join(x for x in a if x.startswith(("open", "close", "lu", "status", "resize", "--test"))) + "\n")
 h = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
 opt = lambda n: a[a.index(n) + 1]
 pos, i = [], 0
@@ -40,7 +40,7 @@ while i < len(a):
     i += 1
 def load(f):
     try:
-        return json.loads(Path(f).read_text())
+        return json.loads(Path(f).read_text().rstrip("\0"))      # verlängert: Nullen dahinter
     except Exception:
         return None
 def save(f, d):
@@ -63,6 +63,9 @@ if cmd == "open":
     (mapdir / pos[2]).write_text(pos[1]); sys.exit(0)
 if cmd == "close":
     (mapdir / pos[1]).unlink(missing_ok=True); sys.exit(0)
+if cmd == "resize":
+    d = load((mapdir / pos[1]).read_text())
+    sys.exit(1 if os.environ.get("FAKE_RESIZE_FAIL") else 0 if h(opt("--key-file")) in d["slots"] else 2)
 if cmd == "status":
     sys.exit(0 if (mapdir / pos[1]).exists() else 4)
 sys.exit(9)
@@ -147,7 +150,8 @@ def pi(tmp_path):
            "FESTPOS_CRYPTSETUP": _exe(tools / "cryptsetup", FAKE_CS), "FESTPOS_MKFS": _exe(tools / "mkfs.ext4", FAKE_MKFS),
            "FESTPOS_MOUNT": _exe(tools / "mount", FAKE_MOUNT), "FESTPOS_UMOUNT": _exe(tools / "umount", FAKE_UMOUNT),
            "FESTPOS_OTP": _exe(tools / "rpi-otp-private-key", FAKE_OTP),
-           "FESTPOS_SYSTEMCTL": _exe(tools / "systemctl", FAKE_LOGGER), "FESTPOS_FSTRIM": _exe(tools / "fstrim", FAKE_LOGGER),
+           "FESTPOS_SYSTEMCTL": _exe(tools / "systemctl", FAKE_LOGGER), "FESTPOS_RESIZE2FS": _exe(tools / "resize2fs", FAKE_LOGGER),
+           "FESTPOS_KRYPT_GROW": "1", "FESTPOS_FSTRIM": _exe(tools / "fstrim", FAKE_LOGGER),
            "FESTPOS_KRYPT_HEALTH": health.as_uri(), "FESTPOS_KRYPT_WAIT": "1"}
 
     def run(*args, stdin: str = "") -> tuple[subprocess.CompletedProcess, dict]:
@@ -175,7 +179,7 @@ def pi(tmp_path):
 
 
 def slots(pi) -> list[str]:
-    return json.loads((pi["kdir"] / "daten.luks").read_text())["slots"]
+    return json.loads((pi["kdir"] / "daten.luks").read_text().rstrip("\0"))["slots"]
 
 
 def sha(b: bytes) -> str:
@@ -480,3 +484,94 @@ def test_new_pi_mount_failure_stays_unencrypted(pi):
     assert p.returncode == 0 and st["state"] == "aus" and st["error"] == "mount", p.stdout + p.stderr
     assert (pi["data"] / "einrichtung" / "start.json").exists() and not (pi["kdir"] / "daten.luks").exists()
     assert not (pi["kdir"] / "vorlaeufig.key").exists()
+
+
+def test_card_usage_only_for_own_filesystem(monkeypatch, tmp_path):
+    """Ganze Karte nur melden, wenn die Daten in einem eigenen Bereich liegen (verschlüsselt)."""
+    from types import SimpleNamespace
+
+    from app import system
+    real = os.stat
+    dev = {"/karte": 1, str(tmp_path): 2}
+    monkeypatch.setattr(system.os, "stat",
+                        lambda p, **kw: SimpleNamespace(st_dev=dev[str(p)]) if str(p) in dev else real(p, **kw))
+    monkeypatch.setattr(system.os.path, "isdir", lambda p: str(p) == str(tmp_path))
+    monkeypatch.setattr(system.shutil, "disk_usage", lambda p: SimpleNamespace(total=64, free=50))
+    assert system.card_usage(str(tmp_path), "/karte") == {"card_total": 64, "card_free": 50}
+    dev[str(tmp_path)] = 1                                  # gleiches Dateisystem: disk_total ist schon die Karte
+    assert system.card_usage(str(tmp_path), "/karte") == {}
+    assert system.card_usage("/fehlt", "/karte") == {}
+
+
+# ------------------------------------------------------------------ Datenbereich wächst
+def _helper():
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    loader = SourceFileLoader("festpos_krypt", str(HELPER))
+    mod = module_from_spec(spec_from_loader("festpos_krypt", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def test_growth_only_when_low_and_card_has_room():
+    k = _helper()
+    g, m = k.GIB, k.MIB
+    assert k.grundgroesse(58 * g) == 8 * g and k.grundgroesse(8 * g) == 2 * g and 4 * g < k.grundgroesse(29 * g) < 5 * g
+    size, total = 2400 * m, 2300 * m
+    assert k.neue_groesse(size, total, 1800 * m, 58 * g, 50 * g) == 0              # genug frei
+    assert k.neue_groesse(size, total, 900 * m, 58 * g, 50 * g) == 8 * g           # unter 1 GiB: Grundgrösse der Karte
+    assert k.neue_groesse(8 * g, 8 * g, 2 * g, 58 * g, 40 * g) == 12 * g           # unter 30 %: die Hälfte dazu
+    assert k.neue_groesse(8 * g, 8 * g, 2 * g, 58 * g, 4 * g) == 9 * g             # 3 GiB der Karte bleiben frei
+    assert k.neue_groesse(8 * g, 8 * g, 0, 58 * g, 3 * g) == 0                     # Karte voll: nicht
+
+
+@pytest.fixture
+def grown_pi(pi):
+    pi["run"]("--oeffnen")
+    pi["run"]("--bestaetigen")
+    pi["reboot"]()
+    pi["file"], pi["env"]["FESTPOS_KRYPT_GROW"] = pi["kdir"] / "daten.luks", str(3 << 20)
+    pi["before"] = pi["file"].stat().st_size
+    pi["log"].write_text("")
+    return pi
+
+
+def test_container_grows_at_start(grown_pi):
+    pi = grown_pi
+    p, st = pi["run"]("--oeffnen")
+    assert p.returncode == 0 and st["state"] == "aktiv" and st["size"] == 3 << 20, p.stdout + p.stderr
+    log = pi["log"].read_text()
+    assert log.index("cryptsetup resize") < log.index("resize2fs") and not (pi["kdir"] / "waechst").exists()
+    assert (pi["data"] / "einrichtung" / "start.json").exists()
+    pi["reboot"]()
+    pi["log"].write_text("")
+    p, st = pi["run"]("--oeffnen")                               # schon so gross: nichts mehr zu tun
+    assert p.returncode == 0 and st["size"] == 3 << 20 and "resize" not in pi["log"].read_text()
+
+
+def test_interrupted_growth_is_finished_at_next_start(grown_pi):
+    pi = grown_pi
+    pi["env"]["FAKE_RESIZE_FAIL"] = "1"
+    p, st = pi["run"]("--oeffnen")
+    assert p.returncode == 0 and st["state"] == "aktiv" and (pi["kdir"] / "waechst").exists()     # Start läuft weiter
+    assert "resize2fs" not in pi["log"].read_text()
+    pi["reboot"]()
+    p, st = pi["run"]("--oeffnen")                               # geöffnet gilt die ganze Datei: nur noch das Dateisystem
+    assert p.returncode == 0 and "resize2fs" in pi["log"].read_text() and not (pi["kdir"] / "waechst").exists()
+
+
+def test_growth_interrupted_before_extending_happens_at_next_start(grown_pi):
+    """Strom weg nach dem Merker, bevor die Datei länger ist: der nächste Start vergrössert, nicht erst der übernächste."""
+    pi = grown_pi
+    (pi["kdir"] / "waechst").write_text("1")
+    p, st = pi["run"]("--oeffnen")
+    assert p.returncode == 0 and st["size"] == 3 << 20 and "cryptsetup resize" in pi["log"].read_text()
+    assert not (pi["kdir"] / "waechst").exists()
+
+
+def test_growth_without_space_keeps_old_size(grown_pi):
+    pi = grown_pi
+    pi["env"]["FESTPOS_KRYPT_GROW"] = str(1 << 60)
+    p, st = pi["run"]("--oeffnen")
+    assert p.returncode == 0 and st["state"] == "aktiv" and st["size"] == pi["before"]
+    assert not (pi["kdir"] / "waechst").exists() and "resize" not in pi["log"].read_text()

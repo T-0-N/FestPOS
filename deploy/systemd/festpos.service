@@ -7,6 +7,9 @@ Requires=festpos-node.service
 Wants=rqlited.service
 # Ersteinrichtung (keine festpos.conf, T11): dann läuft festpos-einrichtung.service statt der App
 ConditionPathExists=!/run/festpos/einrichtung
+# nie aufgeben: stürzt die App wiederholt ab, weiter neu starten (sonst bliebe der Pi ohne App; auf dem Leader
+# gibt festpos-leitwache dann die Leitung ab)
+StartLimitIntervalSec=0
 
 [Service]
 User=festpos

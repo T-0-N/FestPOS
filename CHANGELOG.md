@@ -8,6 +8,66 @@ Neue Einträge zuerst unter «Unveröffentlicht» sammeln; beim Release wird dar
 
 ## [Unveröffentlicht]
 
+## [1.4.0]
+
+### Beim Update beachten
+- **Zuerst alle Pi aktualisieren, dann Vorräte anlegen:** Ein Pi mit älterer Version kennt den gemeinsamen Vorrat nicht und
+  zählt nichts davon ab.
+- **Neu ab Werk eingeschaltet:** «Letzte Runde nochmals» am Handheld (Kasse & App › Bestell-App) und der Bon für Küche und
+  Bar beim Tischwechsel (Kasse › Abrechnen). Beides lässt sich dort ausschalten.
+- **Warnung nach Zeit:** Produkte mit «Warnen ab» melden sich jetzt auch dann als knapp, wenn die Restmenge noch darüber
+  liegt, beim jetzigen Verkauf aber voraussichtlich höchstens 30 Minuten reicht.
+
+### Neu
+- **Letzte Runde nochmals:** Bei leerem Warenkorb steht über den Produkten die letzte Bestellung dieses Handhelds am gleichen
+  Tisch; «Nochmals» füllt den Warenkorb. Ein- und ausschalten unter Kasse & App › Bestell-App (Standard ein).
+- **Tisch wechseln und zusammenlegen:** Ein offener Tisch kommt mit Bestellungen und Zahlungen an einen anderen Tisch; ist
+  dort schon einer offen, werden beide nach Rückfrage zusammengelegt. Küche und Bar bekommen dazu einen kurzen Bon (Kasse ›
+  Abrechnen, Standard ein).
+- **Gemeinsamer Vorrat:** Mehrere Produkte zählen vom selben Fass oder Karton (Produkte › Vorräte; Verbrauch pro Stück am
+  Produkt unter Bestand). Bei 0 wird nur gewarnt, nicht gesperrt. Die Festleitung füllt am Handheld mit «+ 50 l» auf.
+- **Vorschau «reicht bis ca. 20:40»** für Vorräte und Restmengen: Verwaltung, Statusanzeige und Festleitung am Handheld. Mit
+  «Warnen ab» wird auch gewarnt, wenn es voraussichtlich höchstens 30 Minuten reicht.
+- **«Ware noch da» beim Storno:** pro Position wählbar, zählt wieder in den Bestand. Ohne Auswahl bleibt es wie bisher.
+- **Notfallblatt:** `docs/notfallblatt.html`, eine Seite A4 zum Aufhängen für den Totalausfall: auf Papier weiterarbeiten,
+  Technik der Reihe nach, danach nachbuchen.
+- **Lasttest:** `tools/lasttest.py` spielt am PC einen vollen Abend mit vielen Handhelds, Papierende und dem Ausfall eines
+  Pi durch und prüft, dass keine Bestellung und kein Bon verloren geht oder doppelt kommt.
+- **Bedienbar bleiben mit 3 Pi:** Bisher behielt ein Pi die Leitung (und die VIP), auch wenn er die Handhelds nicht
+  bedienen konnte – alle Handhelds waren gesperrt bzw. «offline» und konnten selbst nichts tun. Jetzt melden sich die
+  Pi alle 10 s ihren Zustand (ohne Schreibzugriff auf die Karte), und:
+  - Fehlt dem Pi mit der Leitung die Geräte-CA oder hat er andere Zertifikate als die beiden übrigen, gibt er die
+    Leitung nach etwa 20 s selbst an einen bereiten Pi ab (höchstens einmal in 2 Minuten, mit Protokolleintrag; erst,
+    wenn rqlite die Abgabe bestätigt, sonst «gescheitert» und beim nächsten Mal ein anderer Pi).
+  - Antwortet die App auf dem Pi mit der Leitung 60 s nicht, gibt der neue Dienst `festpos-leitwache` die Leitung an
+    einen Pi ab, dessen App antwortet;
+    die App gibt das Neustarten nach Abstürzen nie mehr auf.
+  - Erreicht der druckende Pi einen Drucker nicht, ein anderer Pi aber schon (Ping), zeigen Statusanzeige und Übersicht
+    das an – ohne automatischen Wechsel. Neu in Geräte & Netz › Pi: **Leitung an anderen Pi abgeben** (mit Bestätigung)
+    und die Zeile «Handhelds bedienen».
+  - Hinweise in Übersicht und Statusanzeige, wenn einem Pi die Geräte-CA fehlt oder die Pi unterschiedliche
+    Zertifikate haben.
+- **Verschlüsselter Datenbereich wächst mit:** Ist er beim Start knapp (weniger als 30 % oder 1 GB frei) und hat die Karte
+  Platz, vergrössert ihn der Pi selbst – auf einer 64-GB-Karte zuerst auf 8 GB. Schlüssel im Chip und
+  Wiederherstellungs-Schlüssel bleiben gültig; fällt dabei der Strom aus, macht der nächste Start es fertig. Neu
+  verschlüsselte Pi beginnen mit 15 % der Karte (2 bis 8 GB, bei vielen Daten mehr) statt mit rund 2 GB.
+
+### Geändert
+- **Speicher eines Pi in zwei Zeilen:** Bei verschlüsselten Daten zeigen Verwaltung (Geräte & Netz › Pi) und Statusanzeige
+  «FestPOS-Daten» (der verschlüsselte Bereich mit fester Grösse) und «SD-Karte» (die ganze Karte) getrennt. Bisher stand
+  dort nur der verschlüsselte Bereich, z.B. 2.4 GB auf einer 64-GB-Karte.
+- **Verwaltung ohne Geräte-CA:** Fehlt einem Pi `device-ca.crt` und ist «Nur mit Gerätezertifikat» (Benutzer ›
+  Zugriff) eingeschaltet, bleibt die Verwaltung gesperrt – die Anmeldeseite sagt jetzt aber, dass die CA fehlt, wie es
+  zu beheben ist und wie man per SSH-Tunnel trotzdem hineinkommt (bisher: «nur mit gültigem Gerätezertifikat …
+  Browser neu öffnen», was nicht half). README und Anleitung nennen den Fall.
+
+### Bekannte Einschränkungen
+- **Payrexx ist weiterhin ungetestet.** Alles mit Payrexx (Karte/TWINT mit NFC samt App «FestPOS Tap»,
+  QR-Bestellung am Tisch, Rückerstattungen, Abgleich mit dem Export) lief noch nie gegen ein echtes Payrexx-Konto.
+  Vor dem Einsatz: `docs/testplan-payrexx.md`.
+- **Einrichten mit QR-Code:** Fully-APK und Einstellungsdatei gehen beim Einrichten weiter über `http://` (ohne
+  Kiosk-PIN und Lizenz); ob Fully dabei der FestPOS-CA vertraut, ist an einem echten Handheld noch zu prüfen.
+
 ## [1.3.1]
 
 ### Geändert

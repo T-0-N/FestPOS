@@ -28,6 +28,7 @@ from starlette.datastructures import MutableHeaders
 from pydantic import BaseModel, Field
 
 from . import gast as gast_mod
+from . import leitung as leitung_mod
 from . import web as web_mod
 from . import bon_design
 from . import plan as plan_mod
@@ -45,6 +46,7 @@ from . import gateway as gateway_mod
 from . import umzug as umzug_mod
 from . import passkey as passkey_mod
 from . import messages as messages_mod
+from . import pools as pools_mod
 from . import accounting as accounting_mod
 from . import analysis as analysis_mod
 from . import kds as kds_mod
@@ -103,6 +105,7 @@ def _tick() -> None:
         ("Netz umziehen", umzug_mod.tick),               # vorbereiten, umstellen, bestätigen – jeder Pi
         ("Gateway", gateway_mod.tick),                   # Gateway, DNS, Zeitserver: neuen Stand übernehmen
         ("Saison-Archiv", saison.tick),                  # altes Archiv löschen, wenn ein anderer Pi ein neueres hat
+        ("Leitung", leitung_mod.tick),                   # Leader ohne Geräte-CA o. ä.: Leitung abgeben (leitung.py)
     ):
         try:
             step()
@@ -416,6 +419,11 @@ async def admin_cert_gate(request: Request) -> Response | None:
     Anmeldung) auf dem Verwaltungs-Port. Die Seite admin.html selbst lädt und zeigt dann diese Meldung."""
     path = request.scope.get("path") or request.url.path
     if rt.ready and path.startswith("/api/admin/") and await asyncio.to_thread(admin_cert_needed, request):
+        if Config.phone_certs_missing:
+            # Ohne device-ca.crt kann der Pi kein Zertifikat prüfen (app/serve.py fragt dann gar nicht danach): die
+            # Sperre bleibt, aber die Meldung nennt den Grund und den Notweg statt «Zertifikat wählen»
+            return JSONResponse({"detail": t("err.login.ca_missing"), "error_code": "admin_ca_missing"},
+                                status_code=403)
         return JSONResponse({"detail": t("err.login.cert_required")}, status_code=403)
     return None
 
@@ -653,12 +661,14 @@ async def bootstrap(request: Request):
             # F7: price_cents = Preis jetzt (Zeitpreise), base_price_cents = normaler Preis, promo = Name der Regel
             "products": [{**p, "options": options_mod.loads(p["options"])} for p in pricing_mod.apply_to_products(store, store.query(
                 "SELECT id, name, price_cents, category_id, single_ticket, image_id, sort, options, color, delivery, "
-                "delivery_allowed, delivery_required, soldout, stock, stock_warn, allergens, min_age, by_weight, ean FROM products WHERE active=1 "
+                "delivery_allowed, delivery_required, soldout, stock, stock_warn, allergens, min_age, by_weight, ean, "
+                "pool_id, pool_use FROM products WHERE active=1 "
                 "ORDER BY sort, name"))],
             "tables": [r["label"] for r in store.query("SELECT label FROM tables WHERE label<>'@M' "
                                                          "ORDER BY sort, label")],            # «@M»: Mitnehmen
             "show_history": store.setting("show_history", "1") == "1",
             "show_recent_tables": store.setting("show_recent_tables", "1") == "1",
+            "last_round": store.setting("last_round", "1") == "1",   # «Letzte Runde nochmals» anbieten
             "table_word": store.setting("table_word", "Tisch"),
             "tables_mode": tables_mode(),
             "plan": plan_mod.plan_for_phone(store),               # Tischplan (None = Tischwahl wie früher)
@@ -681,6 +691,7 @@ async def bootstrap(request: Request):
             "extras": extras(store),                              # F1/F2: Eigenverbrauch, Gutscheine, Depot, Menüs
             "depot": depot_mod.for_phone(store),                  # F2: Depot-Arten und Depot pro Produkt (None = aus)
             "menus": menus_mod.for_phone(store),                  # Menü-Produkte (IDs, None = aus)
+            "stock_more": pools_mod.for_phone(store),             # Vorräte und «reicht bis» (None = nicht in Gebrauch)
             "stock_check": stock_mod.check_config(store),          # vor dem Kassieren auf den Server warten
             "can_storno": bool(info) and lb.device_role(store, info) in lb.STORNO_ROLES,
             "can_soldout": bool(info) and lb.device_role(store, info) == "lead",   # Ausverkauft markieren
@@ -1138,7 +1149,9 @@ async def stats():
     season += ["season_check_due"] if await db(saison.check_due) else []   # T51: Archiv einmal im Jahr prüfen
     row["notice_open"] = await db(lambda: betreiber_mod.open_(rt.store))   # Hinweis zur Verantwortung offen (T47)
     row["ticket_lock_note"] = await db(tickets_mod.lock_note, store)    # T87: Sperre auf Ticketing-PIN umgestellt
-    return {**row, "warnings": await db(core_warnings) + warn + dup + unprinted + season, "backup": newest}
+    lead = await db(leitung_mod.warnings)                     # Zertifikate der Pi (Konzept «Bedienbarkeit»)
+    lead += ["printer_other_pi"] if len(Config.peers) > 1 and (await db(status_mod.printer_reach))[1] else []
+    return {**row, "warnings": await db(core_warnings) + warn + dup + unprinted + season + lead, "backup": newest}
 
 
 app.include_router(adm)
@@ -1174,6 +1187,8 @@ app.include_router(ledger.router)
 app.include_router(ledger.admin_router)
 app.include_router(stock_mod.router)
 app.include_router(stock_mod.admin_router)
+app.include_router(pools_mod.router)
+app.include_router(pools_mod.admin_router)
 app.include_router(devices.router)
 app.include_router(devices.admin_router)
 app.include_router(display.admin_router)

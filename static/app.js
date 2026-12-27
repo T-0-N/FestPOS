@@ -193,6 +193,19 @@ const qtyOf = (pid) => Object.values(S.cart).reduce((s, l) => s + (l.pid === pid
 // Ausverkauft und Restmenge (app/stock.py): grau = von Hand ausverkauft oder Restmenge 0; der Server prüft nochmals
 const soldOut = (p) => !!p && (!!p.soldout || p.stock === 0);
 const stockLow = (p) => !!p && p.stock != null && p.stock_warn != null && p.stock <= p.stock_warn;
+// Gemeinsamer Vorrat (app/pools.py): zählt nur und sperrt nie – die Kachel zeigt an der Warnschwelle «noch 8» (Rest
+// durch Verbrauch), rechnerisch leer «evtl. leer». S.boot.stock_more kommt mit der Preisliste und alle 10 Sekunden neu
+const pools = () => S.boot?.stock_more?.pools || [];
+const poolById = (id) => pools().find((v) => v.id === id) || null;
+const poolOf = (p) => (p?.pool_id ? poolById(p.pool_id) : null);
+const poolLeft = (p) => Math.floor(Math.round(poolOf(p).left * 1000) / (p.pool_use || 1000));
+function stockTag(p) {                             // Hinweis auf der Kachel, "" = nichts zu melden
+  if (stockLow(p)) return t("app.stock.tag_left", { count: p.stock });
+  const v = poolOf(p);
+  if (!v || !(v.left <= 0 || (v.warn != null && v.left <= v.warn))) return "";
+  const n = poolLeft(p);
+  return n > 0 ? t("app.stock.tag_left", { count: n }) : t("app.stock.tag_maybe");
+}
 function stockBlock(p, add = 1) {                  // Text, warum nicht (mehr) bestellt werden kann, sonst ""
   if (!p || S.tour) return "";
   if (soldOut(p)) return t("app.stock.soldout", { name: p.name });

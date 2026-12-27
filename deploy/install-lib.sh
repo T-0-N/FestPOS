@@ -18,6 +18,7 @@ FESTPOS_SCRIPTS=(
   "festpos-notfall festpos-notfall 0755"
   "festpos-rqlited festpos-rqlited 0755"
   "festpos-rqcheck.py festpos-rqcheck.py 0755"
+  "festpos-leitwache.py festpos-leitwache 0755"
   "festpos-redirect.py festpos-redirect.py 0755"
   "festpos-display festpos-display 0755"
   "festpos-kiosk.sh festpos-kiosk 0755"
@@ -172,6 +173,9 @@ festpos_install_system() {      # festpos_install_system QUELLE -> Skripte, Dien
     systemctl enable festpos-krypt.service festpos-krypt-pruefen.service >/dev/null 2>&1 || true
     # Netz umziehen (T-0-N/FestPOS#2): ohne Bestätigung über die neue Adresse zurück ins alte Netz
     systemctl enable --now festpos-netz.timer >/dev/null 2>&1 || true
+    # Leitung abgeben, wenn die App auf dem Leader nicht antwortet (nur im Cluster: ConditionPathExists)
+    systemctl enable --now festpos-leitwache.service >/dev/null 2>&1 || true
+    systemctl try-restart festpos-leitwache.service >/dev/null 2>&1 || true   # neue Version nach einem Update
     # Schlüssel aus einer Sicherung, Kartenpaket, auf 3 Pi umstellen, APK vom Stick (Verwaltung, T8)
     systemctl enable --now festpos-wiederherstellen.path >/dev/null 2>&1 || true
     # Ersteinrichtung im Browser (T11): läuft nur ohne festpos.conf (ConditionPathExists)

@@ -61,6 +61,7 @@ PRUEFEN = KDIR / "pruefen"          # umgestellt: beim nächsten Start nur mit d
 GESUND = KDIR / "gesund"            # geöffnet: warten, bis FestPOS läuft
 BESTAETIGT = KDIR / "bestaetigt"    # Datum: Wiederherstellungs-Schlüssel gesichert
 FEHLER = KDIR / "fehler"            # letzter Fehler (Code für die Verwaltung)
+WAECHST = KDIR / "waechst"          # Container wird vergrössert (unterbrochen: beim nächsten Start fertig machen)
 BAUT = KDIR / "im-bau"              # Container wird gerade angelegt (Strom weg: beim nächsten Start wegräumen)
 NEU_ALT = KDIR / "neu-alt"          # neuer Pi: unverschlüsselte Daten, bis der Container eingehängt ist
 RUN = Path(f"{R}/run/festpos-krypt")
@@ -82,12 +83,17 @@ OTP = os.environ.get("FESTPOS_OTP", "rpi-otp-private-key")
 MOUNT = os.environ.get("FESTPOS_MOUNT", "mount")
 UMOUNT = os.environ.get("FESTPOS_UMOUNT", "umount")
 MKFS = os.environ.get("FESTPOS_MKFS", "mkfs.ext4")
+RESIZE2FS = os.environ.get("FESTPOS_RESIZE2FS", "resize2fs")
 FSTRIM = os.environ.get("FESTPOS_FSTRIM", "fstrim")
 SYSTEMCTL = os.environ.get("FESTPOS_SYSTEMCTL", "systemctl")
 HEALTH = os.environ.get("FESTPOS_KRYPT_HEALTH", "https://127.0.0.1:8443/api/health")
 WAIT_S = int(os.environ.get("FESTPOS_KRYPT_WAIT", "600"))
 SIZE = int(os.environ.get("FESTPOS_KRYPT_SIZE", "0"))  # Tests: feste Grösse
+GROW = int(os.environ.get("FESTPOS_KRYPT_GROW", "0"))  # Tests: beim Start auf diese Grösse wachsen
 GIB, MIB = 1 << 30, 1 << 20
+BASE_MAX = 8 * GIB                  # so gross wird der Container von Anfang an höchstens (15 % der Karte)
+KNAPP_FREE = GIB                    # darunter wächst er: ein Update-Paket (bis 600 MB) muss immer Platz haben
+CARD_RESERVE = 3 * GIB              # so viel bleibt beim Wachsen auf der Karte frei (System, Update, Protokolle)
 # Daten benutzen (nur zum Zurückfallen nach dem Start anhalten); festpos-node und rqlite starten erst danach
 SERVICES = ("festpos.service", "festpos-gast.service", "rqlited.service", "festpos-dhcp.service")
 FAST = ["--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000"]           # Schlüssel aus dem Chip: 256 Bit zufällig
@@ -241,18 +247,81 @@ def du(path: Path) -> int:
     return total
 
 
+def grundgroesse(card_total: int) -> int:
+    """15 % der Karte, mindestens 2 GiB, höchstens BASE_MAX (64-GB-Karte: 8 GiB)."""
+    return max(2 * GIB, min(BASE_MAX, int(card_total * 0.15)))
+
+
 def groesse(src: Path) -> int:
-    """Grösse des Containers: Platz für die Daten mehrfach (Datenbank, Archiv, Fully-APK), mindestens 2 GiB,
-    höchstens 60 % des freien Platzes."""
+    """Grösse des Containers: Platz für die Daten mehrfach (Datenbank, Archiv, Fully-APK), mindestens die
+    Grundgrösse der Karte, höchstens 60 % des freien Platzes. Wird er später knapp, wächst er (wachsen)."""
     used = du(src)
     if SIZE:
         return SIZE
-    want = max(2 * GIB, 3 * used + GIB)
-    free = shutil.disk_usage(KDIR if KDIR.exists() else KDIR.parent).free
-    size = min(want, int(free * 0.6))
+    card = shutil.disk_usage(KDIR if KDIR.exists() else KDIR.parent)
+    want = max(grundgroesse(card.total), 3 * used + GIB)
+    size = min(want, int(card.free * 0.6))
     if size < used * 1.5 + 256 * MIB:
         raise Fehler("space")
     return size // MIB * MIB
+
+
+def neue_groesse(size: int, total: int, free: int, card_total: int, card_free: int) -> int:
+    """Auf welche Grösse der Container (size) wachsen soll, 0 = nicht. total/free: Dateisystem darin; card_*: Karte.
+    Knapp ist weniger als 30 % oder KNAPP_FREE frei; dann mindestens die Hälfte dazu – höchstens der halbe freie
+    Platz der Karte, CARD_RESERVE bleibt frei. Weniger als 256 MiB mehr lohnen sich nicht."""
+    if free >= total * 0.3 and free >= KNAPP_FREE:
+        return 0
+    want = max(grundgroesse(card_total), size + size // 2)
+    more = min(want - size, card_free // 2, card_free - CARD_RESERVE) // MIB * MIB
+    return size + more if more >= 256 * MIB else 0
+
+
+def schluessel() -> bytes | None:
+    """Der Schlüssel, mit dem dieser Pi den Container öffnet (Chip oder vorläufig auf der Karte)."""
+    otp = otp_read()
+    if otp and luks_test(chip_key(otp)):
+        return chip_key(otp)
+    if TEMP_KEY.is_file() and luks_test(TEMP_KEY.read_bytes()):
+        return TEMP_KEY.read_bytes()
+    return None
+
+
+def wachsen() -> None:
+    """Beim Start, eingehängt, bevor FestPOS läuft: Container vergrössern, wenn er knapp ist und die Karte Platz hat.
+    Nur anhängen, nie verschieben: Datei verlängern, Zuordnung vergrössern, Dateisystem im Betrieb vergrössern (ext4,
+    mit Journal). Bricht es ab (Strom weg), sind die Daten unverändert; WAECHST bleibt, und der nächste Start macht es
+    fertig – beim Öffnen gilt immer die ganze Datei. Ein Fehler hält den Start nie auf."""
+    if not aktiv() or not shutil.which(RESIZE2FS):
+        return
+    try:
+        if WAECHST.exists():                                  # letztes Mal unterbrochen: Dateisystem nachziehen …
+            must([RESIZE2FS, str(MAPPER)], "resize", 1800)
+            WAECHST.unlink(missing_ok=True)                   # … und neu prüfen, ob es schon reicht
+        size = CONTAINER.stat().st_size
+        fs, card = shutil.disk_usage(FS), shutil.disk_usage(KDIR)
+        new = GROW if GROW > size else 0 if GROW else neue_groesse(size, fs.total, fs.free, card.total, card.free)
+        key = schluessel() if new else None
+        if not key:
+            return
+        write(WAECHST, b"1")
+        fd = os.open(CONTAINER, os.O_WRONLY | os.O_NOFOLLOW)
+        try:
+            os.posix_fallocate(fd, size, new - size)      # belegt den Platz: die Karte läuft nie halb voll
+            os.fsync(fd)
+        except OSError:
+            os.ftruncate(fd, size)                        # noch nichts benutzt: zurück auf die alte Grösse
+            WAECHST.unlink(missing_ok=True)
+            raise Fehler("space") from None
+        finally:
+            os.close(fd)
+        with keyfile(key) as kf:
+            must([CRYPTSETUP, "resize", "--batch-mode", "--key-file", kf, NAME], "luks", 120)
+        log(f"Datenbereich knapp: von {size // MIB} auf {new // MIB} MiB vergrössert")
+        must([RESIZE2FS, str(MAPPER)], "resize", 1800)
+        WAECHST.unlink(missing_ok=True)
+    except (Fehler, OSError) as e:
+        log(f"Datenbereich nicht fertig vergrössert ({getattr(e, 'code', None) or type(e).__name__}) – die Daten sind unverändert")
 
 
 def tree(path: Path) -> dict[str, tuple]:
@@ -718,6 +787,7 @@ def oeffnen() -> int:
         GESUND.touch()                                     # festpos-krypt-pruefen.service prüft, ob FestPOS läuft
         log("umgestellt: Container geht mit dem Chip auf – warte, bis FestPOS läuft")
     if not GESUND.exists():
+        wachsen()                                          # nicht mitten im Umstellen
         einziehen()
     entpacken()
     stand()

@@ -33,6 +33,7 @@ class SettingsIn(BaseModel):
     currency: str | None = Field(default=None, max_length=6)
     show_history: bool | None = None          # Bestellverlauf auf den Handys anzeigen
     show_recent_tables: bool | None = None    # zuletzt bediente Tische unter der Tischeingabe
+    last_round: bool | None = None            # «Letzte Runde nochmals» in der leeren Bestellung anbieten
     table_word: str | None = Field(default=None, pattern=r"^(Tisch|Platz)$")   # Bezeichnung in App/Bon
     tables_mode: str | None = Field(default=None, pattern=r"^(free|warn|strict)$")   # Tischwahl: frei/warnen/erzwingen
     delivery_times: str | None = Field(default=None, max_length=200)  # "Sofort, Pause, Schluss" – erster = Standard
@@ -71,6 +72,7 @@ class SettingsIn(BaseModel):
     tab_mode: str | None = Field(default=None, pattern=r"^(now|open)$")             # sofort abrechnen | Tisch offen lassen
     tab_who: str | None = Field(default=None, pattern=r"^(own|own_lead|any)$")      # wer einen offenen Tisch abrechnet
     tab_idle: int | None = Field(default=None, ge=0, le=600)    # Hinweis «lange nichts bestellt» nach Minuten (0 = nie)
+    tab_move_bon: bool | None = None          # Tisch gewechselt: kurzer Bon für Küche und Bar (app/tabs.py move)
     stock_check: str | None = Field(default=None, pattern=r"^(off|stock|always)$")   # vor dem Kassieren auf den Server warten
     stock_check_wait: int | None = Field(default=None, ge=1, le=10)                   # höchstens so viele Sekunden
     nachbuchen: str | None = Field(default=None, pattern=r"^(off|all|storno)$")       # «Nachbuchen ohne Bon»: wer darf

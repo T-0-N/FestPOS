@@ -80,7 +80,8 @@ function tabAsk(label) {
     ${x.can_pay ? "" : `<p class="muted">${th("app.tab.no_right", { name: tabWho(x.owner_name) })}</p>`}
     <div class="actions">
       <button class="go" data-act="tab-order" data-t="${esc(x.table)}">${th("app.tab.order_more")}</button>
-      ${x.can_pay ? `<button class="alt" data-act="tab-pay" data-id="${x.id}">${th("app.tab.settle", { cur: cur(), amount: chf(x.open) })}</button>` : ""}
+      ${x.can_pay ? `<button class="alt" data-act="tab-pay" data-id="${x.id}">${th("app.tab.settle", { cur: cur(), amount: chf(x.open) })}</button>
+        <button class="alt" data-act="tab-move" data-id="${x.id}">${th("app.move.button", { word: w.one })}</button>` : ""}
     </div>`);
   return true;
 }
@@ -88,6 +89,108 @@ function tabOrder(label) {
   closeSheet();
   tabSkip = true;
   try { setTable(label); } finally { tabSkip = false; }
+}
+
+// ---------- Tisch wechseln: alles Offene (Bestellungen, Zahlungen) an einen freien Tisch – oder zusammenlegen, wenn dort
+// schon ein Tisch offen ist. Nur mit Verbindung; darf, wer abrechnen darf (beim Zusammenlegen beide Tische).
+function openMove(id) {
+  const x = TABS.list.find((y) => y.id === id);
+  closeSheet();
+  if (S.net === "off") { toast(t("app.move.need_net"), true); return; }
+  if (!x) return;
+  // eine Bestellung für diesen Tisch wartet noch im Ausgang: sie käme sonst danach an den alten Tisch
+  if (outbox.some((o) => String(o.table).toLowerCase() === x.table.toLowerCase())) { toast(t("app.move.waiting"), true); flush(); return; }
+  S.move = { id: x.id, from: x.table, v: "", busy: false };
+  go("move");
+}
+const moveGoText = () => (S.move.v ? th("app.move.go", { word: W().title, from: S.move.from, to: S.move.v }) : th("app.move.enter", { word: W().one }));
+function renderMove() {
+  const m = S.move, w = W();
+  if (!m) { S.view = "table"; history.replaceState({ view: "table" }, ""); renderTable(); return; }
+  const others = tabsSorted().filter((x) => x.id !== m.id);
+  const named = (S.boot?.tables || []).filter((x) => !/^\d+$/.test(x) && x.toLowerCase() !== m.from.toLowerCase());
+  app.innerHTML = `<section class="view table-view">
+    ${header(th("app.move.title", { word: w.title, table: m.from }), { back: true, hist: false })}
+    <div class="table-display"><span>${th("app.move.new", { word: w.one })}</span><output id="mvin">${esc(m.v)}</output></div>
+    <p class="mv-info">${th("app.move.info", { word: w.one, table: m.from })}</p>
+    <div class="pad">
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-act="mv-digit" data-d="${n}">${n}</button>`).join("")}
+      <button class="k-fn" data-act="mv-digit" data-d="clear" aria-label="${th("app.table.clear")}">${ICON.clear}</button>
+      <button data-act="mv-digit" data-d="0">0</button>
+      <button class="k-fn" data-act="mv-digit" data-d="del" aria-label="${th("app.common.delete")}">${ICON.del}</button>
+    </div>
+    <div class="spacer"></div>
+    ${named.length ? `<div class="recent" id="mvnamed">${named.map((x) => `<button class="chip" data-act="mv-pick" data-t="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : ""}
+    ${others.length ? `<div class="recent tabstrip" id="mvopen" aria-label="${th("app.tab.strip_title", { many: w.many })}"><span class="ts-l">${th("app.tab.strip")}</span>
+      ${others.map((x) => `<button class="chip ts ${x.mine ? "mine" : "other"}" data-act="mv-pick" data-t="${esc(x.table)}"><b>${esc(x.table)}</b><small>${esc(x.mine ? chf(x.open) : tabWho(x.owner_name))}</small></button>`).join("")}</div>` : ""}
+    <button class="go" data-act="mv-go" ${m.v ? "" : "disabled"}>${moveGoText()}</button>
+  </section>`;
+}
+function moveInput(v) {
+  const m = S.move;
+  if (!m || m.busy) return;
+  m.v = v;
+  buzz(8);
+  $("#mvin").textContent = v;
+  const b = $('[data-act="mv-go"]');
+  b.disabled = !v;
+  b.innerHTML = moveGoText();
+}
+function moveDigit(d) {
+  const v = S.move?.v || "";
+  if (d === "clear") moveInput("");
+  else if (d === "del") moveInput(v.slice(0, -1));
+  else if (v.length < 4) moveInput(v + d);
+}
+async function moveGo({ force = false, merge = null } = {}) {
+  const m = S.move, w = W();
+  if (!m?.v || m.busy) return;
+  closeSheet();
+  if (m.v.toLowerCase() === m.from.toLowerCase()) { toast(t("app.move.same", { word: w.title, table: m.from }), true); return; }
+  const known = S.boot?.tables || [], hit = known.find((x) => x.toLowerCase() === m.v.toLowerCase());
+  m.busy = true;
+  try {
+    await loadTabs(true);                             // ist dort inzwischen ein Tisch offen?
+    if (S.move !== m || S.view !== "move") return;    // inzwischen Zurück
+    const to = tabFor(m.v);
+    if (!hit && !to && known.length && S.boot?.tables_mode === "warn" && !force) {
+      buzz([40, 30, 40]);
+      openSheet(`<h2>${th("app.table.unknown", { word: w.one, table: m.v })}</h2>
+        <div class="actions"><button class="alt" data-act="close-sheet">${th("app.table.retry")}</button>
+          <button class="go" data-act="mv-go" data-force="1">${th("app.table.force", { table: m.v })}</button></div>`);
+      return;
+    }
+    if (to && merge !== to.id) { mergeAsk(m, to); return; }
+    if (!to && merge) { toast(t("app.move.changed"), true); return; }
+    const d = await tabPost(m.id, "move", { table: hit || m.v, ...(to ? { merge: to.id } : {}) });
+    if (!d) { loadTabs(true); return; }
+    if (S.move !== m || S.view !== "move") { loadTabs(true); checkHistory(); return; }   // inzwischen Zurück: nichts umstellen
+    moveDone(m, d.table, !!to);
+  } finally { m.busy = false; }
+}
+function mergeAsk(m, to) {
+  const w = W(), from = TABS.list.find((x) => x.id === m.id);
+  if (!from) { toast(t("app.tab.not_found"), true); return; }
+  if (!to.can_pay) { toast(t("app.move.no_right", { word: w.title, table: to.table, name: tabWho(to.owner_name) }), true); return; }
+  buzz([40, 30, 40]);
+  openSheet(`<h2>${th("app.move.merge_title", { word: w.title, table: to.table })}</h2>
+    <p>${th("app.move.merge_text", { word: w.title, table: to.table })}</p>
+    <div class="mv"><span>${th("app.move.merge_from", { word: w.title, table: from.table })}</span><b>${chf(from.open)}</b>
+      <span>${esc(`${w.title} ${to.table}`)}</span><b>${chf(to.open)}</b>
+      <span class="t">${th("app.move.merge_total", { word: w.title, table: to.table })}</span><b class="t">${cur()} ${chf(from.open + to.open)}</b></div>
+    <div class="actions"><button class="go" data-act="mv-go" data-merge="${to.id}">${th("app.move.merge_go")}</button>
+      <button class="alt" data-act="close-sheet">${th("app.move.merge_other", { word: w.one })}</button></div>`);
+}
+function moveDone(m, table, merged) {
+  const same = (x) => String(x ?? "").toLowerCase() === m.from.toLowerCase(), w = W();
+  if (same(store.get(cartKey("cartTable"), null))) store.set(cartKey("cartTable"), table);   // Ungesendetes geht mit
+  store.set("recentTables", [table, ...store.get("recentTables", []).filter((x) => x !== table && !same(x))].slice(0, 8));
+  S.move = null; S.table = null; S.input = "";
+  buzz(40);
+  history.replaceState({ view: "table" }, ""); S.view = "table"; render();
+  toast(t(merged ? "app.move.merged" : "app.move.done", { word: w.title, from: m.from, to: table }));
+  loadTabs(true);
+  checkHistory();                                     // Verlauf und «Letzte Runde»: Tisch vom Server übernehmen
 }
 
 // Nach «Senden»: der Tisch bleibt offen – kein Kassieren, stattdessen was am Tisch offen ist (T35):

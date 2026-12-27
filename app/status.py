@@ -36,9 +36,38 @@ def backup_state(info: dict | None = None) -> tuple[list[str], dict | None]:
     return backup_mod.warnings({p["id"]: (p.get("info") or {}).get("backup") for p in pis}, single=single)
 
 
+def printer_reach() -> tuple[str | None, dict[int, list[str]]]:
+    """Stufe 3 (nur Warnung): (druckender Pi, {Drucker: [andere Pi, die ihn per Ping erreichen]}) – nur für Drucker,
+    die der druckende Pi nicht erreicht. Kein automatischer Wechsel: meist liegt es am Drucker selbst."""
+    from .monitor import PEER_MAX_AGE
+    printing = Config.node if rt.spooler.is_leader else None
+    pings: dict[str, dict] = {}
+    if not rt.spooler.is_leader:
+        pings[Config.node] = rt.monitor.printer_ping
+    for n in list(rt.monitor.peers):
+        d = (rt.monitor.peer(n, PEER_MAX_AGE) or {}).get("data") or {}
+        if d.get("leader"):
+            if not rt.spooler.is_leader:             # druckt dieser Pi, gilt das – nicht ein älterer Bericht
+                printing = n
+        elif isinstance(d.get("printer_ping"), dict):
+            pings[n] = d["printer_ping"]
+    out: dict[int, list[str]] = {}
+    for pid, chk in rt.monitor.printers.items():
+        if chk.get("online") is False:
+            who = sorted(n for n, pg in pings.items() if pg.get(str(pid)) is True)
+            if who:
+                out[pid] = who
+    return printing, out
+
+
 def warnings(info: dict | None = None) -> list[str]:
-    """Hinweise für Übersicht und Statusanzeige (Codes): Notfall-Passwort, Sicherung …"""
-    return security_warnings() + backup_state(info)[0]
+    """Hinweise für Übersicht und Statusanzeige (Codes): Notfall-Passwort, Sicherung, Zertifikate der Pi,
+    Drucker nur von einem anderen Pi erreichbar …"""
+    from . import leitung
+    out = security_warnings() + backup_state(info)[0] + leitung.warnings()
+    if len(Config.peers) > 1 and printer_reach()[1]:
+        out.append("printer_other_pi")
+    return out
 
 
 # Ampel für die Verwaltung (Seitenleiste, alle 5 s): dieselben Störungen und Hinweise wie die Statusanzeige zu Druckern
@@ -227,7 +256,7 @@ def _with_print(orders: list[dict]) -> None:
         o["print"] = [{"station": k, "state": v} for k, v in per.get(o["id"], {}).items()]
 
 
-_ORDER_COLS = ("SELECT o.id, o.created_at, o.table_label, o.device, o.device_cert, o.test, o.no_print, o.payment, "
+_ORDER_COLS = (f"SELECT o.id, o.created_at, {lb.TABLE_SQL} AS table_label, o.device, o.device_cert, o.test, o.no_print, o.payment, "
                "o.tab_id, o.total_cents - COALESCE((SELECT SUM(amount_cents) FROM cancellations WHERE order_id=o.id),0) "
                "AS total_cents, (SELECT COUNT(*) FROM cancellations WHERE order_id=o.id) AS stornos, "
                "(SELECT SUM(qty) FROM order_items WHERE order_id=o.id AND depot_id IS NULL) AS items FROM orders o ")
@@ -284,12 +313,13 @@ def _status_data(local: bool = False, user: dict | None = None) -> dict:
         "cancellations c JOIN orders o2 ON o2.id=c.order_id WHERE o2.test=0),0) AS total_cents, "
         "MAX(created_at) AS last_at, SUM(created_at >= ?) AS last_hour FROM orders WHERE test=0", (hour_ago,))
     recent = rt.store.query(
-        "SELECT o.id, o.created_at, o.table_label, o.device, o.device_cert, o.test, "
+        f"SELECT o.id, o.created_at, {lb.TABLE_SQL} AS table_label, o.device, o.device_cert, o.test, "
         "o.total_cents - COALESCE((SELECT SUM(amount_cents) FROM cancellations WHERE order_id=o.id),0) AS total_cents, "
         "(SELECT COUNT(*) FROM cancellations WHERE order_id=o.id) AS stornos, "
         "(SELECT SUM(qty) FROM order_items WHERE order_id=o.id AND depot_id IS NULL) AS items FROM orders o ORDER BY o.id DESC LIMIT 40")
     _with_print(recent)
     printers = []
+    printing_pi, reach = printer_reach() if len(Config.peers) > 1 else (None, {})
     for r in ps.queue_status_cached(rt.store):
         if not r["enabled"] or r.get("monitor_only"):   # ausgeschaltet / nur Monitor: nicht auf der Statusanzeige
             continue
@@ -299,7 +329,9 @@ def _status_data(local: bool = False, user: dict | None = None) -> dict:
                          "pending": r["pending"] + r["printing"], "problems": r["failed"] + r["uncertain"],
                          "online": chk.get("online"), "paper_out": chk.get("paper_out"),
                          "paper_near_end": chk.get("paper_near_end"), "cover_open": chk.get("cover_open"),
-                         "error": chk.get("error"), "no_status": chk.get("no_status")})
+                         "error": chk.get("error"), "no_status": chk.get("no_status"),
+                         # Stufe 3: der druckende Pi erreicht ihn nicht, diese anderen Pi schon (Ping)
+                         "reach": reach.get(r["id"]) or None, "printing_pi": printing_pi if reach.get(r["id"]) else None})
     info = cluster_info()                       # Zwischenstand – ein ausgesteckter Pi bremst nicht
     nodes = None
     if info.get("mode") == "rqlite":

@@ -120,7 +120,7 @@ def test_phone_storno_needs_role(client, shop, monkeypatch):
     d = client.get(f"/api/orders/lines?uuid={cu}").json()
     assert d["closed"] is False and d["storno_cents"] == 650 and d["net_cents"] == 650
     assert d["items"] == [{"line_no": 1, "product_id": 1, "name": "Bier 5dl", "options": None, "note": None, "price_cents": 650,
-                           "qty": 2, "cancelled": 1}]
+                           "qty": 2, "cancelled": 1, "counted": False}]
     assert client.get("/api/orders/lines?uuid=unbekannt-123").status_code == 404
     again = client.post("/api/orders/storno", json=body)                             # gleiche Nummer: nur einmal
     assert again.status_code == 200 and again.json()["duplicate"] is True

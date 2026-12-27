@@ -445,6 +445,13 @@ MIGRATIONS = [
 )""",
     "ALTER TABLE ticket_seats ADD COLUMN free_id TEXT",     # T88 vorbereitet: Platz für ein Freibillett
     "CREATE INDEX IF NOT EXISTS idx_ticket_free_used ON ticket_free(used_show)",   # T88: Zähler am Einlass
+    "ALTER TABLE orders ADD COLUMN tab_seq REAL",            # Tische zusammengelegt: Reihenfolge am neuen Tisch (tabs.py)
+    "ALTER TABLE tabs ADD COLUMN merged_into INTEGER",       # … und zu welchem Tisch
+    "ALTER TABLE products ADD COLUMN pool_id INTEGER",       # gemeinsamer Vorrat (app/pools.py)
+    "ALTER TABLE products ADD COLUMN pool_use INTEGER",
+    "ALTER TABLE cancellation_items ADD COLUMN stock_back INTEGER NOT NULL DEFAULT 0",   # Storno «Ware noch da»
+    "ALTER TABLE order_items ADD COLUMN stock_from INTEGER",   # woraus die Position gezählt hat (app/pools.py)
+    "ALTER TABLE order_items ADD COLUMN stock_use INTEGER",
 ]
 
 Params = Sequence[Any]

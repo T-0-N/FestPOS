@@ -316,6 +316,11 @@ function render(s) {
       else if (code === "cover_open") { st = t("status.prn.cover_open"); sub = t("status.prn.close_cover") + wait; problems.push(t("status.prn.p_cover", { name: p.name })); }
       else if (code === "no_status") { st = t("status.prn.no_status"); sub = t("status.prn.check_paper_cover") + wait; problems.push(t("status.prn.p_no_status", { name: p.name })); }
       else if (code === "printer_error") { st = t("status.prn.error"); sub = t("status.prn.restart") + wait; problems.push(t("status.prn.p_error", { name: p.name })); }
+      else if (p.reach?.length) {     // Stufe 3: der druckende Pi erreicht ihn nicht, ein anderer schon (Ping)
+        const pi = p.printing_pi ? piLabel(p.printing_pi) : "?", others = p.reach.map(piLabel).join(", ");
+        st = t("status.prn.down"); sub = t("status.prn.only_others", { pi, others }) + wait;
+        problems.push(t("status.prn.p_only_others", { name: p.name, pi, others }));
+      }
       else { st = t("status.prn.down"); sub = t("status.prn.unreachable") + wait; problems.push(t("status.prn.p_down", { name: p.name })); }
     }
     else if (p.paper_out) { cls = "bad"; st = t("status.prn.paper_out"); problems.push(t("status.prn.p_paper", { name: p.name })); }
@@ -426,7 +431,7 @@ function render(s) {
 
   if (s.security) problems.push(s.security);
   // Ausverkauft und Restmenge an der Warnschwelle (Verwaltung › Preisliste › Bestand)
-  for (const p of s.stock || []) waits.push(p.soldout ? t("status.stock.out", { name: p.name }) : t("status.stock.low", { name: p.name, count: p.stock }));
+  for (const p of s.stock || []) waits.push(stockLine(p));
   // F6: Mitteilung an alle – bleibt sichtbar, auch wenn es Probleme gibt
   const msgs = (s.messages || []).map((m) => t("status.msg.line", { text: m.text }));
   waits.push(...msgs);
@@ -449,6 +454,13 @@ function render(s) {
     { version: s.version, count: s.cluster?.length || 1 });
 }
 
+// Ausverkauft, Restmenge oder Vorrat (unit), mit Uhrzeit, wenn es eine Vorschau gibt (wie _stock_line in status_simple.py)
+function stockLine(p) {
+  if (p.soldout) return t("status.stock.out", { name: p.name });
+  if (p.unit && !p.stock) return t("status.stock.empty", { name: p.name });
+  const count = unitText(p.stock, p.unit);
+  return p.until ? t("status.stock.low_until", { name: p.name, count, time: p.until }) : t("status.stock.low", { name: p.name, count });
+}
 const nobr = (s) => String(s).replace(/ /g, "\u00a0");
 const backupAge = (b) => (b?.last_ok ? Math.max(0, Math.round((Date.now() / 1000 - b.last_ok) / 60)) : null);
 const backupText = (min) => (min < 60 ? t("status.srv.backup", { min }) : t("status.srv.backup_h", { h: Math.floor(min / 60) }));
@@ -495,7 +507,8 @@ const USB_BAD = new Set(["invalid", "unreadable", "failed"]);
 // Hinweise des Servers (warnings): Code -> Text. Für alle sichtbar, darum ohne Einzelheiten (z.B. wie kurz ein Passwort ist)
 const STATUS_WARN = { admin_pw_placeholder: "status.warn.admin_pw", admin_pw_short: "status.warn.admin_pw",
   admin_pw_short_locked: "status.warn.admin_pw",
-  backup_none: "status.warn.backup_none", backup_old: "status.warn.backup_old", backup_failed: "status.warn.backup_failed" };
+  backup_none: "status.warn.backup_none", backup_old: "status.warn.backup_old", backup_failed: "status.warn.backup_failed",
+  pi_ca_missing: "status.warn.pi_ca_missing", pi_certs_differ: "status.warn.pi_certs_differ" };   // leitung.py
 const STATUS_WARN_BAD = new Set(["admin_pw_placeholder", "backup_failed"]);
 let pollTimer = null, polling = false, LAST = null;
 const piLabel = (id) => t("status.cluster.pi", { id: String(/^pi/i.test(id) ? id.replace(/^pi[-_ ]?/i, "") : id).toUpperCase() });
@@ -569,7 +582,8 @@ const Detail = (() => {
       ${row("status.detail.role", n.leader ? t("status.cluster.prints") : t("status.detail.standby"))}
       ${row("status.detail.model", i.model)}${row("status.detail.os", i.os)}${row("status.detail.kernel", i.kernel)}
       ${row("status.detail.uptime", uptime(i.boot))}${row("status.detail.temp", i.temp != null ? `${i.temp} °C` : null)}
-      ${row("status.detail.storage", of(i.disk_free, i.disk_total))}${row("status.detail.ram", of(i.ram_free, i.ram_total))}
+      ${row(i.card_total ? "status.detail.storage_data" : "status.detail.storage", of(i.disk_free, i.disk_total))}
+      ${i.card_total ? row("status.detail.storage_card", of(i.card_free, i.card_total)) : ""}${row("status.detail.ram", of(i.ram_free, i.ram_total))}
       ${row("status.detail.backup", i.backup?.last_ok ? backupText(backupAge(i.backup)) : i.backup ? t("status.detail.backup_none") : null)}
       ${row("status.inet.name", i.net ? inetPi(i.net) : null)}
       ${row("status.detail.version", i.version)}${row("status.detail.as_of", ago(n.info_age))}</dl>`;

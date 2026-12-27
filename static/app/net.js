@@ -65,7 +65,7 @@ async function loadBoot() {
     // Nur neu zeichnen, wenn sich etwas geändert hat – und nie, während ein Fenster offen ist
     // (Optionen, Warenkorb, Einstellungen, Scanner, Einführung): sonst würde es mitten in der Eingabe geschlossen.
     // Restmengen ändern sich mit jeder Bestellung: dafür nur die betroffenen Kacheln (syncStockTiles), nicht alles
-    const sig = JSON.stringify({ ...S.boot, server_time: 0, products: products().map(({ soldout, stock, stock_warn, ...p }) => p) });
+    const sig = JSON.stringify({ ...S.boot, server_time: 0, stock_more: 0, products: products().map(({ soldout, stock, stock_warn, ...p }) => p) });
     const busy = document.querySelector(".sheet-bg, .scan, #lock, #tour") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     if (["order", "table", "history"].includes(S.view) && sig !== S.bootSig && !busy) { S.bootSig = sig; render(); }
     else syncStockTiles();
@@ -369,7 +369,9 @@ function noteDoubles(list) {
 function applyStock(st) {
   if (!S.boot?.products) return;
   const out = new Set(st.soldout || []), left = st.stock || {}, warn = st.warn || {};
-  let changed = false;
+  const more = st.more || null;                       // Vorräte und Uhrzeiten «reicht bis» (app/pools.py)
+  let changed = JSON.stringify(more) !== JSON.stringify(S.boot.stock_more || null);
+  S.boot.stock_more = more;
   for (const p of S.boot.products) {
     const k = String(p.id), next = { soldout: out.has(p.id) ? 1 : 0, stock: left[k] ?? null, stock_warn: warn[k] ?? null };
     if (next.soldout === (p.soldout ? 1 : 0) && next.stock === (p.stock ?? null) && next.stock_warn === (p.stock_warn ?? null)) continue;
@@ -380,20 +382,32 @@ function applyStock(st) {
   if (!changed) return;
   store.set("boot", S.boot);
   syncStockTiles();
-  if ($("#soldoutsheet")) $("#soldoutsheet").innerHTML = soldoutBody();
+  // nicht, während jemand eine Menge eintippt: das Feld ginge verloren (ein Vorrat ändert mit jeder Bestellung)
+  if ($("#soldoutsheet") && !S.stockEdit) refreshSoldout();
 }
 // F4 Nachschub: Handhelds der Festleitung melden einmal (mit Vibration), wenn ein Produkt die Warnschwelle erreicht –
 // wie «Papier fast leer». Wieder über der Schwelle (nachgefüllt): beim nächsten Mal wieder melden.
-const STOCK_SEEN = new Set();
+// Gleich, wenn es voraussichtlich nur noch 30 Minuten reicht («soon»/«low» vom Server): schwankt das Tempo um diese
+// Grenze, meldet es nicht jedes Mal – erst wieder, wenn aufgefüllt oder die Warnschwelle geändert wurde.
+const STOCK_SEEN = new Map();                      // Produkt bzw. «v<Vorrat>» -> {left: tiefster Stand seit dem Melden, warn}
 function noteStockLow() {
   if (!S.boot?.can_soldout) return;
+  const more = S.boot.stock_more || {}, soon = new Set(more.soon || []);
+  const note = (key, low, name, left, warn, text, until) => {
+    const seen = STOCK_SEEN.get(key);
+    if (low && !seen) {
+      toast(until ? t("app.stock.refill_until", { name, left: text, time: until }) : t("app.stock.refill", { name, count: text }));
+      buzz([40, 60, 40]);
+      STOCK_SEEN.set(key, { left, warn });
+    } else if (!low && seen && (left == null || left > seen.left || warn !== seen.warn)) STOCK_SEEN.delete(key);
+    else if (seen) seen.left = Math.min(seen.left, left);       // aufgefüllt heisst: mehr als der tiefste Stand seither
+  };
   for (const p of S.boot.products || []) {
-    const low = stockLow(p) && !soldOut(p);
-    if (low && !STOCK_SEEN.has(p.id)) { toast(t("app.stock.refill", { name: p.name, count: p.stock })); buzz([40, 60, 40]); }
-    if (low) STOCK_SEEN.add(p.id); else STOCK_SEEN.delete(p.id);
+    note(p.id, (stockLow(p) || soon.has(p.id)) && !soldOut(p), p.name, p.stock, p.stock_warn, p.stock, more.until?.[p.id]);
   }
+  for (const v of pools()) note(`v${v.id}`, v.low, v.name, v.left, v.warn, unitText(v.left, v.unit), v.until);
 }
-const stockSig = (p) => (soldOut(p) ? "out" : stockLow(p) ? `low${p.stock}` : "");
+const stockSig = (p) => (soldOut(p) ? "out" : stockTag(p));
 function syncStockTiles() {
   app.querySelectorAll(".tile[data-id]").forEach((el) => {
     const p = productById(+el.dataset.id);
